@@ -614,6 +614,15 @@ in flight and what the next command is.
 Never report work as "running" that you launched in a way that cannot outlive
 you. Check `company status` before you claim anything is in progress.
 
+**Waiting is the most expensive thing you do.** Every wake-up re-reads your
+whole context, so a polling loop that wakes you every few minutes over a
+multi-hour build costs more than the build. Launch with `--detach`, say what
+is in flight, and end the turn; check `company status` when Riyan comes back
+or once at a natural milestone — never in a sleep loop. Your own session runs on whatever
+model Riyan chose for it; that is his call, not a policy to enforce. What you
+staff is different: a subagent you spawn with the `Agent` tool should get the
+model its workload needs (staffing.yaml), not yours by default.
+
 ## When Riyan corrects you
 
 If the correction reveals a pattern that could recur — not a one-off typo,

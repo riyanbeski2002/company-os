@@ -663,7 +663,30 @@ def cmd_staff(args):
         staffed.append(entry)
 
     taskstate.rebuild(root)
-    emit({"ok": True, "project": project, "staffed": staffed})
+    emit({"ok": True, "project": project, "staffed": staffed,
+          "cleanup_sweep": _sweep_in_background(root)})
+
+
+def _sweep_in_background(root: Path) -> str:
+    """Staffing is when new worktrees start costing disk, so it is when the
+    finished (and landed) ones get reclaimed. Lifecycle triggers alone missed
+    every task merged by hand: 377 worktrees, ~43 GB across 7 repos by
+    2026-11-18. Detached, because a full sweep of a few hundred worktrees
+    takes minutes; its outcome is in the event log (WORKTREE_REMOVED /
+    WORKTREE_CLEANUP_BLOCKED) and in the log file returned here."""
+    import subprocess
+    log = root / "state" / "cleanup-sweep.log"
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "ab") as fh:
+            subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()), "--root", str(root),
+                 "cleanup", "--actor", "staff-sweep"],
+                cwd=str(root.parent), stdin=subprocess.DEVNULL, stdout=fh,
+                stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as exc:
+        return f"not started: {exc}"
+    return str(log)
 
 
 GATE_ROLES = {"code-reviewer", "qa-engineer", "security-reviewer"}
