@@ -92,6 +92,15 @@ def matches(path: str, pattern: str) -> bool:
     return False
 
 
+# Same set as hooks/policy.py SECRET_GLOBS (a test keeps them equal). Here so
+# tools/company code (worktree setup) can refuse to hand secrets to workers.
+SECRET_GLOBS = (
+    "**/.env", "**/.env.*", "**/secrets/**", "**/keys/**",
+    "**/id_rsa*", "**/*.pem", "**/credentials.json",
+    "**/secrets.json", "**/secrets.yaml", "**/secrets.yml",
+)
+
+
 def matches_any(path: str, patterns) -> str | None:
     for p in patterns or ():
         if matches(path, p):

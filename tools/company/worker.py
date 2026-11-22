@@ -345,24 +345,38 @@ def _default_base(repo: Path) -> str:
     return "HEAD"
 
 
-def _copy_worktree_includes(repo: Path, wt: Path) -> None:
+def _copy_worktree_includes(repo: Path, wt: Path) -> list[str]:
     """Carry gitignored local config into the worktree.
 
     Claude Code does this for worktrees it creates itself; ours are plain git
-    worktrees, so we do it here.
+    worktrees, so we do it here. Never a secret file (pathrules.SECRET_GLOBS):
+    the guard stops an agent reading .env, but not the worker's own test code
+    or a `node -e` one-liner, so a copied .env handed real secrets to every
+    worker (finos, 22 Nov; Riyan, ESC-025 A). A project gives workers a
+    test-only configuration instead. Returns the paths skipped.
     """
+    import pathrules
     spec = repo / ".worktreeinclude"
+    skipped: list[str] = []
     if not spec.exists():
-        return
+        return skipped
     for line in spec.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         for src in repo.glob(line):
             if src.is_file():
+                rel = src.relative_to(repo).as_posix()
+                if pathrules.matches_any(rel, pathrules.SECRET_GLOBS):
+                    skipped.append(rel)
+                    continue
                 dst = wt / src.relative_to(repo)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(src.read_bytes())
+    if skipped:
+        print(f"company: not copying secret file(s) into the worktree: {', '.join(skipped)} "
+              f"(ESC-025; give workers a test-only configuration)", file=sys.stderr)
+    return skipped
 
 
 def _link_loaded_skills(repo: Path, wt: Path) -> None:

@@ -2,8 +2,9 @@
 """PreToolUse hook: no worker reads a secret, ever (D5's ownership guard did
 not cover this — it only watches Write/Edit/NotebookEdit).
 
-A worker's worktree legitimately contains `.env` — `.worktreeinclude` copies
-it in so the app and its test suite can run. That is not the same as an agent
+A worker's worktree no longer gets `.env` from `.worktreeinclude` (ESC-025:
+secret files are never copied in), but one can still arrive another way, and
+the PM's own checkout has the real one. Neither means an agent
 being allowed to `Read` or `Grep` it: file contents an agent reads sit in its
 transcript, and from there can end up in a report, a commit message, or an
 escalation. The global settings on this machine had zero deny rules for this

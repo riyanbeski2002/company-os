@@ -2,8 +2,8 @@
 guard only ever watched Write/Edit/NotebookEdit; this closes the read side).
 
 The global settings on this machine had `"deny": []` — nothing stopped a
-worker from reading `.env` straight into its transcript, even though
-`.worktreeinclude` deliberately copies `.env` in so the app can *run*.
+worker from reading `.env` straight into its transcript, even when one is
+present (`.worktreeinclude` no longer copies it in, ESC-025, but it can arrive another way).
 Running with it and reading its contents are different things.
 """
 
