@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -798,6 +799,62 @@ def _spawn_detached(argv: list[str], state: Path, project: str):
                                 env={**os.environ, "COMPANY_PROJECT": project})
 
 
+DETACH_WAIT_S = 60.0
+
+
+def _await_detached(proc, root: Path, state: Path, claim_id: str, actor: str,
+                    wait_s: float = DETACH_WAIT_S) -> dict:
+    """Hold `--detach` until the supervisor has either claimed the work or
+    refused it. Returning at fork time reported {"ok": true} for launches
+    that died a second later — eden, 20 Nov: qa and security detached on
+    EDEN-500 right behind code-reviewer both refused ("already working in
+    EDEN-500's worktree") and the task sat 42h with nothing showing it.
+
+    Started = this actor's fresh claim on claim_id, or its live pid with
+    started_task == claim_id. Still neither after wait_s (queued on the
+    concurrency cap, or slow gate services) is reported as pending, not as
+    started."""
+    import slots
+    t0 = time.time()
+    claim = root / "state" / "claims" / f"{claim_id}.claim"
+    while True:
+        rc = proc.poll()
+        if rc is not None:
+            if rc == 0:
+                return {"state": "finished"}
+            err = (state / "detached.err").read_text(errors="replace").strip().splitlines()
+            msg = next((l[len("error: "):] for l in reversed(err) if l.startswith("error: ")),
+                       err[-1] if err else f"supervisor exited {rc}")
+            return {"state": "refused", "error": msg, "exit_code": rc}
+        try:
+            if claim.read_text().strip() == actor and claim.stat().st_mtime >= t0 - 1:
+                return {"state": "started"}
+        except OSError:
+            pass
+        try:
+            pid = int((state / "pid").read_text())
+            if ((state / "started_task").read_text().strip() == claim_id
+                    and (state / "pid").stat().st_mtime >= t0 - 1 and slots._alive(pid)):
+                return {"state": "started"}
+        except (OSError, ValueError):
+            pass
+        if time.time() - t0 >= wait_s:
+            return {"state": "pending"}
+        time.sleep(0.25)
+
+
+def _emit_detached(proc, root, state, claim_id, actor, extra: dict):
+    launch = _await_detached(proc, root, state, claim_id, actor)
+    out = {"detached": True, "actor": actor, "supervisor_pid": proc.pid,
+           "result_file": str(state / "detached.json"), **extra, **launch}
+    if launch["state"] == "refused":
+        emit({"ok": False, **out}, 1)
+    if launch["state"] == "pending":
+        out["note"] = (f"not claimed after {int(DETACH_WAIT_S)}s (queued or still starting); "
+                       f"a later refusal lands in {state / 'detached.err'}")
+    emit({"ok": True, **out})
+
+
 def cmd_run(args):
     """Launch a Tier-2 worker for one task and supervise it to completion."""
     import packet as packet_mod
@@ -892,9 +949,9 @@ def cmd_run(args):
 
         state = root / "state" / "workers" / actor
         proc = _spawn_detached(argv, state, task["project"])
-        emit({"ok": True, "detached": True, "task": task["id"], "actor": actor,
-              "supervisor_pid": proc.pid, "result_file": str(state / "detached.json"),
-              "note": "poll `company status`; the worker survives this turn ending"})
+        _emit_detached(proc, root, state, task["id"], actor,
+                       {"task": task["id"],
+                        "note": "poll `company status`; the worker survives this turn ending"})
 
     import slots
     import staffing
@@ -1045,9 +1102,9 @@ def cmd_gate_group(args):
 
         state = root / "state" / "workers" / actor
         proc = _spawn_detached(argv, state, project)
-        emit({"ok": True, "detached": True, "group": args.group, "actor": actor,
-              "supervisor_pid": proc.pid, "result_file": str(state / "detached.json"),
-              "note": "poll `company status`; the review survives this turn ending"})
+        _emit_detached(proc, root, state, f"gate-group-{args.group}-{args.role}", actor,
+                       {"group": args.group,
+                        "note": "poll `company status`; the review survives this turn ending"})
 
     # Same concurrency cap as a solo gate — a group launch is still one
     # process, but nothing before this enforced budgets.yaml's cap on it.
