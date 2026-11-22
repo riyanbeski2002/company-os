@@ -131,7 +131,7 @@ class TestLauncherSignedVerdicts(unittest.TestCase):
                                    data={"cmd": "t", "exit_code": 0}, evidence={"log": "t"}))
 
     def _launch(self, actor, role="code-reviewer", tasks=("TASK-1",), verdict="pass",
-                sha="a" * 40):
+                sha="a" * 40, blocked=False):
         """What worker.launch()/launch_group() do around the gate run."""
         import gatesig
         import worker
@@ -147,6 +147,8 @@ class TestLauncherSignedVerdicts(unittest.TestCase):
                if group else {"verdict": verdict})
         if verdict is None:
             out = {}
+        if blocked:
+            out.update(blocked=True, blocked_reason="sandbox refused npm and initdb")
         worker.record_verdicts(self.log, self.key, role, actor, "p", ws["seq"],
                                [{"id": t} for t in tasks], {"structured_output": out},
                                0, self.root / "out.json", {t: sha for t in tasks})
@@ -166,6 +168,28 @@ class TestLauncherSignedVerdicts(unittest.TestCase):
         return [e for e in self.log.read() if e["event"] == name][-1]
 
     # --- the real path ------------------------------------------------------
+
+    def test_a_blocked_gate_records_no_verdict_and_leaves_the_commit_open(self):
+        # eden, EDEN-510: a "could not execute" fail locked the commit against
+        # its own re-review once the environment was fixed.
+        self._implemented()
+        self._launch("code-reviewer-1", verdict="fail", blocked=True)
+        names = [e["event"] for e in self.log.read()]
+        self.assertNotIn("REVIEW_FAILED", names)
+        self.assertIn("did not execute: sandbox refused npm and initdb",
+                      self._last("GATE_NO_VERDICT")["data"]["reason"])
+        self.assertNotEqual(self._reasons(), [])
+        import render
+        why = render.gates_with_no_verdict(self.log.read())["TASK-1"]
+        self.assertIn("sandbox refused npm and initdb", why)
+        self._launch("code-reviewer-1", verdict="pass")
+        self.assertEqual(self._reasons(), [])
+
+    def test_a_blocked_pass_is_not_a_pass(self):
+        self._implemented()
+        self._launch("code-reviewer-1", verdict="pass", blocked=True)
+        self.assertNotIn("REVIEW_PASSED", [e["event"] for e in self.log.read()])
+        self.assertNotEqual(self._reasons(), [])
 
     def test_a_launched_reviewer_passing_in_structured_output_satisfies_the_gate(self):
         self._implemented()

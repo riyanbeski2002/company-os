@@ -240,6 +240,14 @@ def record_verdicts(log: EventLog, gate_key: bytes, role: str, actor: str, proje
     verdicts = gatesig.structured_verdicts(result.get("structured_output"), ids)
     ran_clean = exit_code == 0 and not result.get("is_error")
     extra = {"gate_group": group_id} if group_id else {}
+    # A gate that couldn't execute (its sandbox refused npm, initdb, ...)
+    # judged nothing, so neither verdict polarity is recorded. A FAILED here
+    # would lock the commit against its own re-review (eden, EDEN-510: a
+    # "Not run" fail, then a pass on the same SHA refused as verdict-shopping).
+    so = result.get("structured_output")
+    blocked = isinstance(so, dict) and so.get("blocked") is True
+    if blocked:
+        verdicts = {}
     missing = []
     for t in tasks:
         v = verdicts.get(t["id"])
@@ -261,8 +269,9 @@ def record_verdicts(log: EventLog, gate_key: bytes, role: str, actor: str, proje
             except EvidenceError as exc:  # e.g. a PASS on the commit it already failed
                 reason = str(exc)
         else:
-            reason = None
-        if v is None and any(e.get("event") == fail_ev and e.get("task") == t["id"]
+            reason = (f"gate blocked, did not execute: {str(so.get('blocked_reason') or 'no reason given')[:300]}"
+                      if blocked else None)
+        if v is None and not blocked and any(e.get("event") == fail_ev and e.get("task") == t["id"]
                              and e.get("actor") == actor for e in log.read()):
             continue  # the worker recorded its own FAILED: still a verdict. Its
             # own PASSED never is — anything in its process tree can write one.

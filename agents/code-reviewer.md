@@ -121,6 +121,12 @@ In a gate group, answer every task instead, one entry each:
 Run inline (no launcher), end your reply with the same verdict for the PM; it
 does not count toward DONE until a launched gate gives it.
 
+If you could not execute what the verdict needs (the sandbox refused a
+command, a service would not start), do not fail for that: set
+`"blocked": true` and `"blocked_reason"`. It records no verdict and leaves
+the commit open for a re-run once the environment is fixed. A fail means you
+judged the work and it falls short; never use blocked to dodge one.
+
 Passing is an assertion of fact: your findings and summary are its evidence. If you are not confident,
 fail it with specific reasons — a false pass is far more expensive than a
 second round.

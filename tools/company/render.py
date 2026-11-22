@@ -150,6 +150,10 @@ def gates_with_no_verdict(events: list[dict], tasks: list[dict] | None = None,
         if ev.get("event") != "GATE_NO_VERDICT":
             continue
         data = ev.get("data") or {}
+        if str(data.get("reason") or "").startswith("gate blocked"):
+            out[tid] = (f"{ev.get('actor')} ({data.get('role')}) {data['reason']} — "
+                        f"fix the environment, then re-run the gate on the same commit.")
+            continue
         out[tid] = (
             f"{ev.get('actor')} ({data.get('role')}) exited cleanly but emitted "
             f"neither of {data.get('expected_one_of')} — the review did not happen, "

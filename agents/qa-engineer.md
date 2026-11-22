@@ -102,6 +102,12 @@ does not count toward DONE until a launched gate gives it.
 Always report the exit code you actually observed. A red run recorded honestly
 is useful; a red run reported as green corrupts every decision downstream.
 
+If you could not execute what the verdict needs (the sandbox refused a
+command, a service would not start), do not fail for that: set
+`"blocked": true` and `"blocked_reason"`. It records no verdict and leaves
+the commit open for a re-run once the environment is fixed. A fail means you
+judged the work and it falls short; never use blocked to dodge one.
+
 Pass only criteria you verified. List anything you could not verify and why —
 "unknown" is a legitimate finding, a guess is not.
 
