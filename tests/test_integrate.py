@@ -40,6 +40,34 @@ class TestDetectConcurrentGlobConflicts(unittest.TestCase):
         }
         self.assertEqual(integrate.detect_concurrent_glob_conflicts(tasks, "T-1"), [])
 
+    def _eden(self):
+        return {
+            "T-1": {"id": "T-1", "status": "REVIEW", "owned_globs": ["tests/**/staff/**"]},
+            "T-2": {"id": "T-2", "status": "REVIEW", "owned_globs": ["tests/**/svg/**"]},
+        }
+
+    def test_pattern_overlap_with_disjoint_changed_files_is_not_a_conflict(self):
+        tasks = self._eden()
+        self.assertEqual(len(integrate.detect_concurrent_glob_conflicts(tasks, "T-1")), 1)
+        changed = {"T-1": ["tests/unit/staff/a.test.ts"], "T-2": ["tests/unit/svg/b.test.ts"]}
+        self.assertEqual(integrate.detect_concurrent_glob_conflicts(tasks, "T-1", changed), [])
+
+    def test_a_shared_or_trespassing_file_is_still_a_conflict(self):
+        tasks = self._eden()
+        shared = {"T-1": ["tests/staff/svg/x.ts"], "T-2": ["tests/staff/svg/x.ts"]}
+        got = integrate.detect_concurrent_glob_conflicts(tasks, "T-1", shared)
+        self.assertEqual(got[0]["files"], ["tests/staff/svg/x.ts"])
+        into_theirs = {"T-1": ["tests/staff/svg/y.ts"], "T-2": []}
+        self.assertEqual(integrate.detect_concurrent_glob_conflicts(tasks, "T-1", into_theirs)[0]
+                         ["files"], ["tests/staff/svg/y.ts"])
+
+    def test_unknown_changed_files_fall_back_to_the_pattern_answer(self):
+        tasks = self._eden()
+        got = integrate.detect_concurrent_glob_conflicts(tasks, "T-1",
+                                                         {"T-1": ["a"], "T-2": None})
+        self.assertEqual(len(got), 1)
+        self.assertIn("theirs", got[0])
+
     def test_unknown_task_id_returns_no_conflicts_not_a_crash(self):
         self.assertEqual(integrate.detect_concurrent_glob_conflicts({}, "T-nope"), [])
 

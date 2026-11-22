@@ -1301,6 +1301,15 @@ def cmd_integrate(args):
             continue
 
         conflicts = integrate_mod.detect_concurrent_glob_conflicts(tasks, tid)
+        if conflicts:  # pattern overlap: judge it by the files actually changed
+            changed = {}
+            for i in {tid} | {c["task"] for c in conflicts}:
+                try:
+                    br = tasks[i].get("branch")
+                    changed[i] = integrate_mod.changed_paths(repo, br) if br else None
+                except RuntimeError:
+                    changed[i] = None
+            conflicts = integrate_mod.detect_concurrent_glob_conflicts(tasks, tid, changed)
         if conflicts and not args.force:
             EventLog(root).append(make_event(
                 event="TASK_BLOCKED", actor=args.actor, project=task["project"], task=tid,

@@ -29,11 +29,20 @@ INTEGRATION_BRANCH = "integration"
 _CONCURRENT_STATUSES = {"IN_PROGRESS", "REVIEW", "QA", "SECURITY_REVIEW"}
 
 
-def detect_concurrent_glob_conflicts(tasks: dict, target_id: str) -> list[dict]:
+def detect_concurrent_glob_conflicts(tasks: dict, target_id: str,
+                                     changed: dict | None = None) -> list[dict]:
     """Other currently-active tasks whose owned_globs overlap `target_id`'s.
 
     `tasks` is a fold()-shaped dict of task_id -> task view. Pure function,
     no I/O -- the caller already has the task list from taskstate.fold().
+
+    `changed` (task id -> files its branch changed, or None if unknown)
+    narrows a pattern overlap to a real one: eden, 22 Nov, every task owned
+    some tests/**/<x>/** glob, so every pair "overlapped" and no fully
+    gated task could merge while another was open. With both sides' files
+    known, a pair conflicts only if they changed a common file, or one
+    side changed a file inside the other's owned globs. Unknown files on
+    either side keep the pattern-only answer (fail closed).
     """
     target = tasks.get(target_id)
     if not target:
@@ -43,14 +52,30 @@ def detect_concurrent_glob_conflicts(tasks: dict, target_id: str) -> list[dict]:
     for other_id, other in tasks.items():
         if other_id == target_id or other.get("status") not in _CONCURRENT_STATUSES:
             continue
-        for ours in target.get("owned_globs") or ():
-            for theirs in other.get("owned_globs") or ():
-                if pathrules.globs_overlap(ours, theirs):
-                    key = (other_id, ours, theirs)
-                    if key not in seen_pairs:
-                        seen_pairs.add(key)
-                        conflicts.append({"task": other_id, "status": other.get("status"),
-                                          "ours": ours, "theirs": theirs})
+        pairs = [(ours, theirs) for ours in target.get("owned_globs") or ()
+                 for theirs in other.get("owned_globs") or ()
+                 if pathrules.globs_overlap(ours, theirs)]
+        if not pairs:
+            continue
+        ours_files = (changed or {}).get(target_id)
+        theirs_files = (changed or {}).get(other_id)
+        if ours_files is not None and theirs_files is not None:
+            files = sorted(set(ours_files) & set(theirs_files)
+                           | {f for f in ours_files
+                              if pathrules.matches_any(f, other.get("owned_globs"))}
+                           | {f for f in theirs_files
+                              if pathrules.matches_any(f, target.get("owned_globs"))})
+            if not files:
+                continue
+            conflicts.append({"task": other_id, "status": other.get("status"),
+                              "files": files})
+            continue
+        for ours, theirs in pairs:
+            key = (other_id, ours, theirs)
+            if key not in seen_pairs:
+                seen_pairs.add(key)
+                conflicts.append({"task": other_id, "status": other.get("status"),
+                                  "ours": ours, "theirs": theirs})
     return conflicts
 
 
