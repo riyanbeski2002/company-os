@@ -585,13 +585,13 @@ class TestPlanSurfacesPriorWork(unittest.TestCase):
                                     "fix": "assert ownership before attach"},
                               evidence={"log": "e"}))
 
-    def plan(self, title, *flags):
+    def plan(self, title, *flags, tid="P-NEW"):
         import json
         import os
         import subprocess
         env = {k: v for k, v in os.environ.items()
                if k not in ("COMPANY_ACTOR", "COMPANY_PROJECT")}
-        spec = {"project": "p", "request": "r", "tasks": [{"id": "P-NEW", "title": title}]}
+        spec = {"project": "p", "request": "r", "tasks": [{"id": tid, "title": title}]}
         r = subprocess.run([sys.executable, str(HERE.parent / "tools" / "company" / "cli.py"),
                             "--root", str(self.root), "plan", *flags],
                            capture_output=True, text=True, env=env, input=json.dumps(spec))
@@ -618,6 +618,15 @@ class TestPlanSurfacesPriorWork(unittest.TestCase):
         code, plan = self.plan("Rotate webhook signing secret", "--allow-duplicate")
         self.assertEqual(code, 0)
         self.assertTrue(plan["ok"])
+
+    def test_an_id_already_in_the_log_is_refused(self):
+        # eden, EDEN-505: planned over a merged task; staff reused its branch.
+        for tid in ("P-OLD", "P-LIVE"):
+            code, plan = self.plan("Add dark mode to the dashboard", "--allow-duplicate", tid=tid)
+            self.assertEqual(code, 3, tid)
+            self.assertFalse(plan["ok"])
+            self.assertEqual([x["task"] for x in plan["task_ids_already_taken"]], [tid])
+            self.assertIn(tid, plan["refusal"])
 
     def test_unrelated_title_surfaces_nothing(self):
         code, plan = self.plan("Add dark mode to the dashboard")

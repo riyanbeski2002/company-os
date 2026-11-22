@@ -625,8 +625,16 @@ def plan_spec(root: Path, spec: dict, *, allow_overlap: bool = False,
     # missed real incidents (finos-5a: same fix staffed 3x across 3 waves;
     # resolve-os: 18 tasks across 6 waves in ~29h, each wave its own PR).
     events = EventLog(root).read()
-    existing = [t for t in taskstate.load(root, events).values()
-               if t.get("project") == project]
+    all_tasks = taskstate.load(root, events)
+    existing = [t for t in all_tasks.values() if t.get("project") == project]
+    # A planned id that already has TASK_CREATED is not new work: `staff`
+    # skips it and hands back the old task's worktree and branch (eden,
+    # EDEN-505: planned over a task merged the day before, and the PM
+    # committed onto the stale merged branch). Ids are log-wide.
+    taken = [{"task": t["id"], "project": all_tasks[t["id"]].get("project"),
+              "status": all_tasks[t["id"]].get("status"),
+              "title": all_tasks[t["id"]].get("title")}
+             for t in planned if t["id"] in all_tasks]
 
     cross_plan_joins = staffing.join_existing_gate_groups(planned, existing)
     default_group_id, default_grouped_tasks = staffing.default_gate_group(planned, project)
@@ -659,9 +667,18 @@ def plan_spec(root: Path, spec: dict, *, allow_overlap: bool = False,
         "similar_resolved_work": similar_resolved,
         "matching_lessons": matching_lessons,
         "matching_capabilities": matching_capabilities,
+        "task_ids_already_taken": taken,
     }
 
-    if collisions and not allow_overlap:
+    if taken:
+        plan["ok"] = False
+        plan["refusal"] = (
+            "task id(s) already exist in the event log: "
+            + ", ".join(f"{x['task']} ({x['status']}, {x['title']!r})" for x in taken)
+            + " — pick unused ids; `company staff` would reuse the old task's "
+            "worktree and branch instead of creating new work"
+        )
+    elif collisions and not allow_overlap:
         plan["ok"] = False
         plan["refusal"] = (
             "parallel tasks have overlapping file ownership — sequence them with "
