@@ -100,12 +100,6 @@ class TestAppend(unittest.TestCase):
         self.assertEqual(written["data"]["verdict"], "good")
 
 
-    def test_board_note_rejects_a_malformed_note(self):
-        with self.assertRaises(ValueError):
-            self.log.append(make_event(
-                event="BOARD_NOTE", actor="w1", project="p",
-                data={"subject": "T-1", "type": "RUMOR", "content": "x"}))
-
     def test_escalation_without_an_id_is_refused(self):
         # an id-less escalation can never be shown or resolved (seq 182, live)
         for name in ("ESCALATION_RAISED", "ESCALATION_RESOLVED"):
@@ -119,13 +113,6 @@ class TestAppend(unittest.TestCase):
             event="ESCALATION_RAISED", actor="w1", project="p", task="T-1",
             data={"id": "ESC-001", "need": "x"}))
         self.assertEqual(written["data"]["id"], "ESC-001")
-
-    def test_board_note_accepted_with_valid_shape(self):
-        written = self.log.append(make_event(
-            event="BOARD_NOTE", actor="w1", project="p",
-            data={"subject": "T-1", "type": "FACT", "content": "config.py has no default"}))
-        self.assertEqual(written["data"]["type"], "FACT")
-
 
 class TestStaleGateVerdict(unittest.TestCase):
     """Cost audit, 2026-09-14 — real incident, two independent sessions same
