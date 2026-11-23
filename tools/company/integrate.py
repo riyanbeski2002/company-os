@@ -230,16 +230,22 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
 
 def paths_the_merge_changes(repo: Path, branch: str, base: str = INTEGRATION_BRANCH,
                             cwd: Path | None = None) -> list[str]:
-    """changed_paths, minus files whose content at `branch` already equals
-    `base`'s, which a merge cannot change. With several merge bases git picks
-    one, and an older one reports a dependency's file as this branch's change:
-    refactor-v3 RF-08 (23 Nov) was refused for tests/test_cliutil.py, byte-
-    identical on both sides, because the chosen base predated RF-01's fix."""
+    """The files merging `branch` into `base` would actually change: the diff
+    between `base` and the merged tree (git merge-tree, which touches no
+    worktree). A three-dot diff answers a different question. With several
+    merge bases git picks one, and an older one reports a dependency's file,
+    or a file `base` already moved past, as this branch's change: refactor-v3
+    (23 Nov) refused RF-08 for tests/test_cliutil.py (identical on both sides)
+    and RF-10 for tools/company/cli.py (the merge changes nothing in it). If
+    the merge conflicts or merge-tree fails, fall back to the three-dot list."""
     paths = changed_paths(repo, branch, base, cwd=cwd)
     if not paths:
         return paths
-    r = _git(repo, "diff", "--name-only", "--no-renames", base, branch, "--", *paths, cwd=cwd)
-    if r.returncode != 0:
-        return paths  # can't prove a no-op: keep the conservative answer
-    differ = set(r.stdout.splitlines())
-    return [p for p in paths if p in differ]
+    r = _git(repo, "merge-tree", "--write-tree", "--no-messages", base, branch, cwd=cwd)
+    tree = r.stdout.splitlines()[0].strip() if r.returncode == 0 and r.stdout else ""
+    if not tree:
+        return paths
+    d = _git(repo, "diff", "--name-only", "--no-renames", base, tree, cwd=cwd)
+    if d.returncode != 0:
+        return paths
+    return [line for line in d.stdout.splitlines() if line]

@@ -203,3 +203,26 @@ class TestMergeChangesIgnoresIdenticalFiles(unittest.TestCase):
                                    return_value=["same.txt", "mine.txt"]):
                 got = integrate_mod.paths_the_merge_changes(repo, "task/1")
             self.assertEqual(got, ["mine.txt"])
+
+    def test_a_file_only_base_moved_past_is_not_a_change(self):
+        """RF-10: cli.py differed only because integration already had newer
+        main commits; merging the task changes nothing in it."""
+        import subprocess, tempfile
+        from unittest import mock
+        import integrate as integrate_mod
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            def git(*a):
+                subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@t.co"); git("config", "user.name", "t")
+            (repo / "cli.py").write_text("v1\n"); (repo / "mine.txt").write_text("a\n")
+            git("add", "-A"); git("commit", "-qm", "base")
+            git("checkout", "-qb", "task/1")
+            (repo / "mine.txt").write_text("b\n"); git("commit", "-qam", "own work")
+            git("checkout", "-qb", "integration", "main")
+            (repo / "cli.py").write_text("v2\n"); git("commit", "-qam", "newer main fix")
+            with mock.patch.object(integrate_mod, "changed_paths",
+                                   return_value=["cli.py", "mine.txt"]):
+                got = integrate_mod.paths_the_merge_changes(repo, "task/1")
+            self.assertEqual(got, ["mine.txt"])
