@@ -929,6 +929,18 @@ def _stop_the_line(root, task, role, events, actor):
             "fix": f"repair the environment, then relaunch with --env-fixed '<what you fixed>'"}
 
 
+def _origin_decisions(events, task) -> list[str] | None:
+    """R7: a task amended with `--origin ESC-n` carries the escalation it came
+    from, so the worker sees the decision instead of only its id."""
+    import escalations
+    origin = task.get("origin") or ""
+    esc = escalations.all_escalations(events).get(origin)
+    if not esc:
+        return None
+    title = esc["need"]
+    return [f"{origin}: {title} — resolution: {esc.get('resolution') or 'open'}"]
+
+
 def cmd_run(args):
     """Launch a Tier-2 worker for one task and supervise it to completion."""
     import packet as packet_mod
@@ -1007,7 +1019,13 @@ def cmd_run(args):
             max_turns=_resolve_max_turns(args.max_turns, args.role), timeout_s=args.timeout,
             verify=verify_command(root, args.verify),
             baseline=_baseline(root, task.get("project")),
-            handoff_text=handoff_text, lessons=matching_lessons)
+            handoff_text=handoff_text, lessons=matching_lessons,
+            decisions=_origin_decisions(events, task),
+            # ESC-022(1): an implementer relaunched after a failed gate gets
+            # that gate's findings; a gate never sees another gate's.
+            gate_findings=None if args.role in GATE_ROLES else [
+                {"gate": gate, **failed}
+                for gate, failed in (task.get("gates_failed") or {}).items()])
     except (packet_mod.PacketTooLarge, ValueError) as exc:
         die(str(exc), 1)
 
@@ -1106,7 +1124,8 @@ def cmd_gate_group(args):
 
     root = company_root(args)
     repo = root.parent
-    all_tasks = taskstate.load(root)
+    group_events = EventLog(root).read()
+    all_tasks = taskstate.load(root, group_events)
 
     group_tasks = [t for t in all_tasks.values() if t.get("gate_group") == args.group]
     if args.tasks:
@@ -1178,7 +1197,8 @@ def cmd_gate_group(args):
         why=args.why or "Requested by the CEO.",
         diff_summary=diff_summary, verify=verify_command(root, args.verify),
         baseline=baseline, max_turns=_resolve_max_turns(args.max_turns, args.role),
-        timeout_s=args.timeout)
+        timeout_s=args.timeout,
+        decisions={t["id"]: _origin_decisions(group_events, t) for t in group_tasks})
 
     if args.dry_run:
         emit({"ok": True, "group": args.group, "dry_run": True,
