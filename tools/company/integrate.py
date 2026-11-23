@@ -162,7 +162,7 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
     # Not bypassable with --force: guard_paths.py has no override either, and
     # an out-of-glob change that's genuinely needed is an ownership change to
     # make explicitly, not one to wave through here.
-    outside = paths_outside_ownership(changed_paths(repo, target, cwd=wt), task)
+    outside = paths_outside_ownership(paths_the_merge_changes(repo, target, cwd=wt), task)
     if outside:
         log.append(make_event(
             event="TASK_BLOCKED", actor=actor, project=task["project"], task=task["id"],
@@ -238,3 +238,20 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
     return {**result, "merged": True, "commit": sha,
             "test_exit_code": measured["exit_code"], "accepted_because": why,
             "test_log": str(out_file)}
+
+
+def paths_the_merge_changes(repo: Path, branch: str, base: str = INTEGRATION_BRANCH,
+                            cwd: Path | None = None) -> list[str]:
+    """changed_paths, minus files whose content at `branch` already equals
+    `base`'s, which a merge cannot change. With several merge bases git picks
+    one, and an older one reports a dependency's file as this branch's change:
+    refactor-v3 RF-08 (23 Nov) was refused for tests/test_cliutil.py, byte-
+    identical on both sides, because the chosen base predated RF-01's fix."""
+    paths = changed_paths(repo, branch, base, cwd=cwd)
+    if not paths:
+        return paths
+    r = _git(repo, "diff", "--name-only", "--no-renames", base, branch, "--", *paths, cwd=cwd)
+    if r.returncode != 0:
+        return paths  # can't prove a no-op: keep the conservative answer
+    differ = set(r.stdout.splitlines())
+    return [p for p in paths if p in differ]
