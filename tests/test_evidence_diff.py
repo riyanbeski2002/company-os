@@ -159,6 +159,41 @@ class TestNoopDiffRejected(unittest.TestCase):
         self.assertIn("0 commits ahead", r.stderr)
         self.assertFalse(marker.exists())
 
+    def _create_owned_task(self):
+        r = self._run("event", "TASK-1", "TASK_CREATED",
+                      "--data", json.dumps({"title": "t", "tier": 2, "base": "main",
+                                            "worktree": str(self.worktree),
+                                            "owned_globs": ["mine/**"]}),
+                      actor_env="company-pm")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_commit_holding_only_a_dependencys_work_is_rejected(self):
+        """RF-08, 23 Nov: merged its dependency, cited that commit, and never
+        committed its own staged change."""
+        self._create_owned_task()
+        (self.worktree / "dep.txt").write_text("dependency work\n")
+        _git("add", ".", cwd=self.worktree)
+        _git("commit", "-q", "-m", "dependency's commit", cwd=self.worktree)
+        (self.worktree / "mine").mkdir()
+        (self.worktree / "mine" / "x.py").write_text("x = 1\n")
+        _git("add", ".", cwd=self.worktree)  # staged, never committed
+        sha = _git("rev-parse", "HEAD", cwd=self.worktree)
+        r = self._run("event", "TASK-1", "IMPLEMENTATION_READY",
+                      "--evidence", sha, actor_env="backend-engineer-1")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("changes none of this task's owned files", r.stderr)
+
+    def test_a_commit_touching_an_owned_file_is_accepted(self):
+        self._create_owned_task()
+        (self.worktree / "mine").mkdir()
+        (self.worktree / "mine" / "x.py").write_text("x = 1\n")
+        _git("add", ".", cwd=self.worktree)
+        _git("commit", "-q", "-m", "own work", cwd=self.worktree)
+        sha = _git("rev-parse", "HEAD", cwd=self.worktree)
+        r = self._run("event", "TASK-1", "IMPLEMENTATION_READY",
+                      "--evidence", sha, actor_env="backend-engineer-1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_unresolvable_sha_is_also_rejected(self):
         """A garbage SHA must not slip through just because it isn't 0-ahead —
         `git rev-list` failing outright is exactly as untrustworthy."""

@@ -378,6 +378,24 @@ def _reject_noop_diff(root: Path, task_id: str, sha: str) -> str | None:
             f"{worktree} — a worktree with no new commits is not completed work, no "
             f"matter what the test run reports."
         )
+    owned = task.get("owned_globs") or []
+    if owned:
+        # Commits ahead of base can all be a dependency's: refactor-v3 RF-08
+        # (23 Nov) merged task/rf-02, cited rf-02's commit, and its own work
+        # sat staged and uncommitted while RF-09 and RF-19 merged a branch
+        # without it. The cited commit must change at least one file this
+        # task owns.
+        import pathrules
+        d = gitutil.git_trusted(root.parent, "diff", "--no-ext-diff", "--name-only",
+                                "--end-of-options", f"{base}...{sha}",
+                                capture_output=True, text=True)
+        changed = [f for f in d.stdout.splitlines() if f.strip()]
+        if d.returncode == 0 and not any(pathrules.matches_any(f, owned) for f in changed):
+            return (
+                f"IMPLEMENTATION_READY refused: {sha} changes none of this task's owned "
+                f"files ({', '.join(owned)}) relative to {base!r} — the commits ahead of "
+                f"base are someone else's work. Commit your own change and cite that SHA."
+            )
     return None
 
 
