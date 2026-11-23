@@ -13,6 +13,7 @@ from pathlib import Path
 
 from eventlog import EventLog, make_event
 import pathrules
+import sandboxrun
 
 INTEGRATION_BRANCH = "integration"
 
@@ -170,6 +171,17 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
         return {**result, "merged": False, "reason": "diff outside owned globs",
                 "detail": outside}
 
+    # The suite that decides is confined (sandboxrun): it must not read the gate
+    # key or the user's credentials, nor write to .git or the company root.
+    # Refuse before merging, so there is nothing to undo.
+    try:
+        sandbox_mode, profile = sandboxrun.suite_sandbox(wt, repo, company_root)
+    except sandboxrun.SandboxUnavailable as exc:
+        log.append(make_event(
+            event="TASK_BLOCKED", actor=actor, project=task["project"], task=task["id"],
+            data={"stage": "integration", "reason": str(exc)}))
+        return {**result, "merged": False, "reason": str(exc)}
+
     merge = _git(repo, "merge", "--no-ff", "--no-edit",
                  "-m", f"Integrate {task['id']}: {task.get('title', '')}",
                  target, cwd=wt)
@@ -189,7 +201,7 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
     # process incident CTO reproduced against `company baseline`. Same bug
     # class, same fix: process-group tracking and kill.
     import baseline as baseline_mod
-    measured = baseline_mod.measure(wt, test_command)
+    measured = baseline_mod.measure(wt, test_command, sandbox=profile)
     log_path = Path(company_root) / "state" / "workers" / actor
     log_path.mkdir(parents=True, exist_ok=True)
     out_file = log_path / f"integration-{task['id']}.log"
@@ -199,7 +211,7 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
     log.append(make_event(
         event="TEST_RUN", actor=actor, project=task["project"], task=task["id"],
         data={"cmd": test_command, "exit_code": measured["exit_code"], "failures": failures,
-              "stage": "integration"},
+              "stage": "integration", "sandbox": sandbox_mode},
         evidence={"log": str(out_file)}))
 
     # On a repo that was already red, "green" means "added no failures". The
