@@ -1841,6 +1841,7 @@ by_category:
   - wide-trace-open-higgsfield
   - yihui-dev-awesome-opus5-5-videos
   - yuvalsuede-agent-media-skill
+  - ae-builder
   - motion-as-code
   - motion-vocabulary
   - opportunity-research-loop
@@ -25370,6 +25371,20 @@ units:
   pairs_with: []
   source_commit: 3896eddbc527fd5031c7ebb9f787748f1c070d28
   content_shape: markdown_only
+- unit_id: ae-builder
+  registry_id: ae-builder
+  type: skill
+  path: skills/ae-builder
+  name: ae-builder
+  description: 'Use to turn an animation (code, MP4, storyboard or HTML/canvas) into an After Effects
+    ExtendScript that rebuilds it as a clean, hand-editable project: rigs, keyframes fitted to match the
+    source easing exactly, slider-driven expressions a non-coder can steer, and a delivery zip that already
+    contains the fonts and assets. Also use when a user reports an error from running a rebuild script,
+    or says the rebuilt easing doesn''t match the original.'
+  category: uncategorized
+  pairs_with: []
+  source_commit: null
+  content_shape: scripts_executables
 - unit_id: motion-as-code
   registry_id: motion-as-code
   type: skill
