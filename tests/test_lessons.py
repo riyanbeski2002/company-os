@@ -27,28 +27,28 @@ class TestRecord(unittest.TestCase):
 
     def test_requires_a_pattern(self):
         with self.assertRaises(ValueError):
-            lessons.record(self.root, project="p", pattern="", evidence="e", fix="f")
+            lessons.record(self.root, project="p", pattern="", evidence="e", fix="f", disposition="prose-debt")
 
     def test_requires_a_fix(self):
         """An observation with no fix applied is a complaint, not a lesson."""
         with self.assertRaises(ValueError):
             lessons.record(self.root, project="p", pattern="something happened",
-                           evidence="e", fix="")
+                           evidence="e", fix="", disposition="prose-debt")
 
     def test_requires_evidence(self):
         with self.assertRaises(ValueError):
-            lessons.record(self.root, project="p", pattern="x", evidence="", fix="y")
+            lessons.record(self.root, project="p", pattern="x", evidence="", fix="y", disposition="prose-debt")
 
     def test_records_a_real_lesson(self):
         data = lessons.record(self.root, project="p", pattern="PM polled instead of waiting",
-                              evidence="66 sleep-poll shells observed", fix="documented the fix")
+                              evidence="66 sleep-poll shells observed", fix="documented the fix", disposition="prose-debt")
         self.assertEqual(data["pattern"], "PM polled instead of waiting")
         events = EventLog(self.root).read()
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["event"], "LESSON_RECORDED")
 
     def test_default_actor_is_company_pm(self):
-        lessons.record(self.root, project="p", pattern="x", evidence="e", fix="f")
+        lessons.record(self.root, project="p", pattern="x", evidence="e", fix="f", disposition="prose-debt")
         events = EventLog(self.root).read()
         self.assertEqual(events[0]["actor"], "company-pm")
 
@@ -66,7 +66,7 @@ class TestSourceRef(unittest.TestCase):
 
     def _record(self, **kw):
         return lessons.record(self.root, project="p", pattern="x", evidence="e",
-                              fix="f", **kw)
+                              fix="f", disposition="prose-debt", **kw)
 
     def test_without_a_source_ref_is_valid_and_stores_none(self):
         data = self._record()
@@ -132,38 +132,38 @@ class TestSkillTaggingAndRepeatDetection(unittest.TestCase):
         (self.root / "events").mkdir(parents=True)
 
     def test_a_lesson_can_be_tagged_to_a_skill(self):
-        lessons.record(self.root, project="p", pattern="x", evidence="e", fix="f",
+        lessons.record(self.root, project="p", pattern="x", evidence="e", fix="f", disposition="prose-debt",
                        skill="scroll-animation")
         found = lessons.fold(EventLog(self.root).read(), skill="scroll-animation")
         self.assertEqual(len(found), 1)
 
     def test_fold_by_skill_excludes_untagged_and_other_skills(self):
-        lessons.record(self.root, project="p", pattern="a", evidence="e", fix="f",
+        lessons.record(self.root, project="p", pattern="a", evidence="e", fix="f", disposition="prose-debt",
                        skill="scroll-animation")
-        lessons.record(self.root, project="p", pattern="b", evidence="e", fix="f",
+        lessons.record(self.root, project="p", pattern="b", evidence="e", fix="f", disposition="prose-debt",
                        skill="motion-vocabulary")
-        lessons.record(self.root, project="p", pattern="c", evidence="e", fix="f")
+        lessons.record(self.root, project="p", pattern="c", evidence="e", fix="f", disposition="prose-debt")
         found = lessons.fold(EventLog(self.root).read(), skill="scroll-animation")
         self.assertEqual([l["pattern"] for l in found], ["a"])
 
     def test_one_lesson_on_a_skill_is_not_yet_a_signal(self):
-        lessons.record(self.root, project="p", pattern="x", evidence="e", fix="f",
+        lessons.record(self.root, project="p", pattern="x", evidence="e", fix="f", disposition="prose-debt",
                        skill="scroll-animation")
         signals = lessons.skills_with_repeated_lessons(EventLog(self.root).read())
         self.assertEqual(signals, {})
 
     def test_two_lessons_on_the_same_skill_is_the_signal(self):
-        lessons.record(self.root, project="p", pattern="x", evidence="e", fix="f",
+        lessons.record(self.root, project="p", pattern="x", evidence="e", fix="f", disposition="prose-debt",
                        skill="scroll-animation")
-        lessons.record(self.root, project="p", pattern="y", evidence="e", fix="f",
+        lessons.record(self.root, project="p", pattern="y", evidence="e", fix="f", disposition="prose-debt",
                        skill="scroll-animation")
         signals = lessons.skills_with_repeated_lessons(EventLog(self.root).read())
         self.assertEqual(signals, {"scroll-animation": 2})
 
     def test_lessons_on_different_skills_do_not_combine(self):
-        lessons.record(self.root, project="p", pattern="x", evidence="e", fix="f",
+        lessons.record(self.root, project="p", pattern="x", evidence="e", fix="f", disposition="prose-debt",
                        skill="scroll-animation")
-        lessons.record(self.root, project="p", pattern="y", evidence="e", fix="f",
+        lessons.record(self.root, project="p", pattern="y", evidence="e", fix="f", disposition="prose-debt",
                        skill="motion-vocabulary")
         signals = lessons.skills_with_repeated_lessons(EventLog(self.root).read())
         self.assertEqual(signals, {})
@@ -180,15 +180,15 @@ class TestFold(unittest.TestCase):
     def test_lessons_only_ever_accumulate(self):
         """Unlike an escalation, a lesson is never resolved — the fix already
         happened by the time it's recorded."""
-        lessons.record(self.root, project="p", pattern="a", evidence="e", fix="f")
-        lessons.record(self.root, project="p", pattern="b", evidence="e", fix="f")
+        lessons.record(self.root, project="p", pattern="a", evidence="e", fix="f", disposition="prose-debt")
+        lessons.record(self.root, project="p", pattern="b", evidence="e", fix="f", disposition="prose-debt")
         out = lessons.fold(EventLog(self.root).read())
         self.assertEqual(len(out), 2)
         self.assertEqual([l["pattern"] for l in out], ["a", "b"])
 
     def test_filters_by_project(self):
-        lessons.record(self.root, project="p1", pattern="a", evidence="e", fix="f")
-        lessons.record(self.root, project="p2", pattern="b", evidence="e", fix="f")
+        lessons.record(self.root, project="p1", pattern="a", evidence="e", fix="f", disposition="prose-debt")
+        lessons.record(self.root, project="p2", pattern="b", evidence="e", fix="f", disposition="prose-debt")
         out = lessons.fold(EventLog(self.root).read(), project="p1")
         self.assertEqual([l["pattern"] for l in out], ["a"])
 
@@ -240,14 +240,14 @@ class TestCLI(unittest.TestCase):
         (decoy / "events" / "events.jsonl").touch()
         env = dict(os.environ, COMPANY_ROOT=str(decoy), COMPANY_ACTOR="backend-engineer-1")
         rec = self._run("lesson", "--pattern", "a repeated pattern", "--evidence", "e",
-                        "--fix", "f", "--project", "p", env=env)
+                        "--fix", "f", "--disposition", "prose-debt", "--project", "p", env=env)
         self.assertEqual(rec.returncode, 0, rec.stderr)
         self.assertEqual(EventLog(decoy).read(), [])
         self.assertEqual(len(EventLog(self.repo / ".company").read()), 1)
 
     def test_record_then_list(self):
         rec = self._run("lesson", "--pattern", "a repeated pattern", "--evidence", "e",
-                        "--fix", "f", "--project", "p")
+                        "--fix", "f", "--disposition", "prose-debt", "--project", "p")
         self.assertEqual(rec.returncode, 0, rec.stderr)
 
         listed = self._run("lesson", "--project", "p")
@@ -263,7 +263,7 @@ class TestCLI(unittest.TestCase):
 
     def test_record_with_source_ref(self):
         import json
-        rec = self._run("lesson", "--pattern", "p1", "--evidence", "e", "--fix", "f",
+        rec = self._run("lesson", "--pattern", "p1", "--evidence", "e", "--fix", "f", "--disposition", "prose-debt",
                         "--project", "p", "--source-ref", "test_run:318")
         self.assertEqual(rec.returncode, 0, rec.stderr)
         listed = json.loads(self._run("lesson", "--project", "p").stdout)
@@ -271,7 +271,7 @@ class TestCLI(unittest.TestCase):
 
     def test_malformed_source_ref_is_refused(self):
         for bad in ("vibes:x", "commit:", "6f2fea7"):
-            rec = self._run("lesson", "--pattern", "p1", "--evidence", "e", "--fix", "f",
+            rec = self._run("lesson", "--pattern", "p1", "--evidence", "e", "--fix", "f", "--disposition", "prose-debt",
                             "--project", "p", "--source-ref", bad)
             self.assertEqual(rec.returncode, 2, bad)
         self.assertEqual(EventLog(self.repo / ".company").read(), [])
@@ -281,7 +281,7 @@ class TestCLI(unittest.TestCase):
         for pattern, fix in (("deploy script swallowed the exit code", "propagate it"),
                              ("PM polled instead of waiting", "use idle notices"),
                              ("exit code ignored by deploy wrapper", "check deploy exit code")):
-            self._run("lesson", "--pattern", pattern, "--evidence", "e", "--fix", fix,
+            self._run("lesson", "--pattern", pattern, "--evidence", "e", "--fix", fix, "--disposition", "prose-debt",
                       "--project", "p")
         out = json.loads(self._run("lesson", "--project", "p",
                                    "--search", "deploy exit code").stdout)
@@ -294,10 +294,10 @@ class TestCLI(unittest.TestCase):
         import json
         from eventlog import make_event
         self._run("lesson", "--pattern", "deploy script swallowed the exit code",
-                  "--evidence", "e", "--fix", "propagate the deploy exit code",
+                  "--evidence", "e", "--fix", "propagate the deploy exit code", "--disposition", "prose-debt",
                   "--project", "p", "--source-ref", "commit:6f2fea7")
         self._run("lesson", "--pattern", "PM polled instead of waiting",
-                  "--evidence", "e", "--fix", "use idle notices", "--project", "p")
+                  "--evidence", "e", "--fix", "use idle notices", "--disposition", "prose-debt", "--project", "p")
         EventLog(self.repo / ".company").append(make_event(
             event="TASK_CREATED", actor="company-pm", project="p", task="T-1",
             data={"title": "fix deploy exit code handling", "owner": "backend-engineer"}),
@@ -348,7 +348,7 @@ class TestReadOnlyRolesCannotRecord(unittest.TestCase):
             cwd=self.repo, capture_output=True, text=True, env=env)
 
     def test_a_pure_advisor_cannot_record(self):
-        result = self._run("lesson", "--pattern", "x", "--evidence", "e", "--fix", "f",
+        result = self._run("lesson", "--pattern", "x", "--evidence", "e", "--fix", "f", "--disposition", "prose-debt",
                            "--project", "p", actor="cto-advisor")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(EventLog(self.repo / ".company").read(), [])
@@ -356,22 +356,22 @@ class TestReadOnlyRolesCannotRecord(unittest.TestCase):
     def test_a_task_scoped_reviewer_cannot_record(self):
         """Actor ids for reviewers carry a task suffix (code-reviewer-201),
         not an exact role-name match — the check must handle that."""
-        result = self._run("lesson", "--pattern", "x", "--evidence", "e", "--fix", "f",
+        result = self._run("lesson", "--pattern", "x", "--evidence", "e", "--fix", "f", "--disposition", "prose-debt",
                            "--project", "p", actor="code-reviewer-201")
         self.assertNotEqual(result.returncode, 0)
 
     def test_company_pm_can_still_record(self):
-        result = self._run("lesson", "--pattern", "x", "--evidence", "e", "--fix", "f",
+        result = self._run("lesson", "--pattern", "x", "--evidence", "e", "--fix", "f", "--disposition", "prose-debt",
                            "--project", "p", actor="company-pm")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_an_implementer_can_still_record(self):
-        result = self._run("lesson", "--pattern", "x", "--evidence", "e", "--fix", "f",
+        result = self._run("lesson", "--pattern", "x", "--evidence", "e", "--fix", "f", "--disposition", "prose-debt",
                            "--project", "p", actor="backend-engineer-101")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_read_only_role_can_still_list(self):
-        self._run("lesson", "--pattern", "x", "--evidence", "e", "--fix", "f",
+        self._run("lesson", "--pattern", "x", "--evidence", "e", "--fix", "f", "--disposition", "prose-debt",
                  "--project", "p", actor="company-pm")
         result = self._run("lesson", "--project", "p", actor="cto-advisor")
         self.assertEqual(result.returncode, 0, result.stderr)
