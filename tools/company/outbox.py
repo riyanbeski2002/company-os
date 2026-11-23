@@ -10,7 +10,6 @@ WORKER_STARTED, another task's event — becomes an OUTBOX_REJECTED.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -18,7 +17,7 @@ import stat
 from datetime import datetime, timezone
 from pathlib import Path
 
-from eventlog import EventLog, TornTailError, make_event
+from eventlog import EventLog, TornTailError, _flock_with_timeout, make_event
 from escalations import next_id
 
 # What a worker legitimately writes, read off the `company` verbs and hooks
@@ -52,6 +51,9 @@ MAX_OUTBOX_BYTES = 1 << 20
 # Past this many OUTBOX_REJECTED in one ingest, one summary stands for the rest.
 MAX_REJECTIONS = 20
 _REASON_LIMIT = 200
+# How long ingest waits for a writer still holding the outbox lock. A leftover
+# child holding it forever must not hang the launcher: no verdicts, no WORKER_EXITED.
+LOCK_TIMEOUT = 10.0
 
 
 def _short(value) -> str:
@@ -108,19 +110,21 @@ def _path_refusal(company_root: Path, path: Path) -> str | None:
 
 def _open_outbox(path: Path):
     """Open the outbox read-only without following a symlink at its parent or
-    leaf, and without blocking on a FIFO; return (file, None) or (None, reason).
-    The fd is checked, not the path, so nothing can change between check and read."""
+    leaf, and without blocking on a FIFO; return (file, dir_fd, None) or
+    (None, None, reason). The caller owns dir_fd and closes it. The fds are
+    checked, not the path, so nothing can change between check and read — and
+    the dir fd lets the caller rename inside the directory it checked, without
+    resolving the path again."""
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
         dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError as exc:
-        return None, f"outbox directory cannot be opened: {exc.strerror}"
+        return None, None, f"outbox directory cannot be opened: {exc.strerror}"
     try:
         fd = os.open(path.name, flags, dir_fd=dir_fd)
     except OSError as exc:
-        return None, f"outbox cannot be opened without following a link: {exc.strerror}"
-    finally:
         os.close(dir_fd)
+        return None, None, f"outbox cannot be opened without following a link: {exc.strerror}"
     st = os.fstat(fd)
     reason = None
     if not stat.S_ISREG(st.st_mode):
@@ -133,8 +137,9 @@ def _open_outbox(path: Path):
         reason = f"outbox is larger than {MAX_OUTBOX_BYTES} bytes"
     if reason:
         os.close(fd)
-        return None, reason
-    return os.fdopen(fd, "rb"), None
+        os.close(dir_fd)
+        return None, None, reason
+    return os.fdopen(fd, "rb"), dir_fd, None
 
 
 def ingest(company_root: Path, path: Path, *, actor: str, task_ids,
@@ -172,49 +177,60 @@ def ingest(company_root: Path, path: Path, *, actor: str, task_ids,
                sha256=hashlib.sha256(raw).hexdigest())
 
     refusal = _path_refusal(company_root, path)
-    fh = None
+    fh = dir_fd = None
     if not refusal:
-        fh, refusal = _open_outbox(path)
+        fh, dir_fd, refusal = _open_outbox(path)
     if refusal:
         counts["rejected"] += 1
         record(refusal, outbox=str(path))
         return counts
-    with fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)  # wait out a writer still mid-line
+    try:
+        try:
+            _flock_with_timeout(fh, LOCK_TIMEOUT)  # wait out a writer still mid-line
+        except TimeoutError:
+            counts["rejected"] += 1
+            record("outbox still locked", outbox=str(path))
+            return counts
         data = fh.read(MAX_OUTBOX_BYTES + 1)  # it may have grown since fstat
-    if len(data) > MAX_OUTBOX_BYTES:
-        counts["rejected"] += 1
-        record(f"outbox is larger than {MAX_OUTBOX_BYTES} bytes", outbox=str(path))
+        if len(data) > MAX_OUTBOX_BYTES:
+            counts["rejected"] += 1
+            record(f"outbox is larger than {MAX_OUTBOX_BYTES} bytes", outbox=str(path))
+            return counts
+
+        for line_no, raw in enumerate(data.split(b"\n"), 1):
+            if not raw.strip():
+                continue
+            try:
+                event = json.loads(raw.decode("utf-8", errors="replace"))
+            except ValueError:
+                reject("line is not valid JSON", raw, line_no)
+                continue
+            reason = _refusal(event, actor, task_ids)
+            if reason:
+                reject(reason, raw, line_no)
+                continue
+            event.pop("seq", None)
+            event.pop("spooled", None)
+            if event["event"] == "ESCALATION_RAISED":
+                event = _renumber_escalation(log, event)
+            try:
+                log.append(event)
+            except TornTailError:
+                raise  # the log is unwritable: keep the outbox, lose nothing
+            except ValueError as exc:
+                reject(f"failed validation: {exc}", raw, line_no)
+                continue
+            counts["accepted"] += 1
+
+        if counts["rejected"] > recorded:
+            record(f"{counts['rejected'] - recorded} further lines rejected, not recorded",
+                   suppressed=counts["rejected"] - recorded)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        # Relative to the checked dir fd: the path may have been swapped for a symlink
+        # since, and a rename through it would move something else.
+        new_name = f"{path.name}.ingested-{stamp}"
+        os.rename(path.name, new_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         return counts
-
-    for line_no, raw in enumerate(data.split(b"\n"), 1):
-        if not raw.strip():
-            continue
-        try:
-            event = json.loads(raw.decode("utf-8", errors="replace"))
-        except ValueError:
-            reject("line is not valid JSON", raw, line_no)
-            continue
-        reason = _refusal(event, actor, task_ids)
-        if reason:
-            reject(reason, raw, line_no)
-            continue
-        event.pop("seq", None)
-        event.pop("spooled", None)
-        if event["event"] == "ESCALATION_RAISED":
-            event = _renumber_escalation(log, event)
-        try:
-            log.append(event)
-        except TornTailError:
-            raise  # the log is unwritable: keep the outbox, lose nothing
-        except ValueError as exc:
-            reject(f"failed validation: {exc}", raw, line_no)
-            continue
-        counts["accepted"] += 1
-
-    if counts["rejected"] > recorded:
-        record(f"{counts['rejected'] - recorded} further lines rejected, not recorded",
-               suppressed=counts["rejected"] - recorded)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    path.rename(path.with_name(f"{path.name}.ingested-{stamp}"))
-    return counts
+    finally:
+        fh.close()
+        os.close(dir_fd)

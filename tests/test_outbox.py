@@ -6,6 +6,7 @@ Now EventLog.append spools to $COMPANY_OUTBOX, and only the launcher's
 outbox.ingest appends the lines it accepts.
 """
 
+import fcntl
 import hashlib
 import json
 import os
@@ -266,6 +267,38 @@ class TestHostileOutbox(OutboxCase):
                 mock.patch.object(outbox.os, "fstat", side_effect=small):
             self.assertRefused("larger than")
 
+    def test_a_dir_swapped_for_a_symlink_while_waiting_for_the_lock_is_not_followed(self):
+        """The reviewer's PoC: a worker child holds LOCK_SH, so ingest waits for
+        LOCK_EX; meanwhile it swaps the outbox dir for a symlink to events/. The
+        final rename must not resolve that path and move events.jsonl away."""
+        self.spool(ready())
+        moved = self.box.parent.with_name("be-1-abc.moved")
+        real_lock = outbox._flock_with_timeout
+
+        def swap_then_lock(fh, timeout):
+            self.box.parent.rename(moved)
+            self.box.parent.symlink_to(self.log.path.parent, target_is_directory=True)
+            real_lock(fh, timeout)
+
+        with mock.patch.object(outbox, "_flock_with_timeout", swap_then_lock):
+            self.assertEqual(self.ingest(), {"accepted": 1, "rejected": 0})
+        self.assertEqual(self.names(), ["IMPLEMENTATION_READY"])
+        self.assertEqual(sorted(p.name for p in self.log.path.parent.iterdir()),
+                         [".lock", "events.jsonl"])  # no events.jsonl.ingested-*
+        self.assertEqual(len(list(moved.glob("events.jsonl.ingested-*"))), 1)
+        self.assertFalse((moved / "events.jsonl").exists())
+
+    def test_a_writer_still_holding_the_lock_is_refused_not_waited_on_forever(self):
+        self.spool(ready())
+        with open(self.box, "a") as holder:
+            fcntl.flock(holder, fcntl.LOCK_SH)
+            with mock.patch.object(outbox, "LOCK_TIMEOUT", 0.2):
+                self.assertEqual(self.ingest(), {"accepted": 0, "rejected": 1})
+        (data,) = self.rejections()
+        self.assertEqual(data["reason"], "outbox still locked")
+        self.assertEqual(self.names(), ["OUTBOX_REJECTED"])
+        self.assertTrue(self.box.exists())  # kept, not renamed, never read
+
     def test_a_refused_outbox_outside_the_company_root_is_refused(self):
         other = Path(os.path.realpath(self.tmp.name)) / "elsewhere.jsonl"
         other.write_text(compact(ready()) + "\n")
@@ -398,6 +431,32 @@ class TestLaunchIngests(launch_cases.FakeHarnessCase):
         self.assertEqual(len(self._events("IMPLEMENTATION_READY")), 1)
         self.assertEqual(len(self._events("WORKER_EXITED")), 1)
         self.assertTrue(result["timed_out"] or result["exit_code"] is not None)
+
+    def test_a_child_left_holding_the_outbox_lock_is_killed_before_ingest(self):
+        pidfile = Path(self.tmp.name) / "sleeper.pid"
+        hold = (
+            "import fcntl, os, time\n"
+            "f = open(os.environ['COMPANY_OUTBOX'], 'a')\n"
+            "fcntl.flock(f, fcntl.LOCK_SH)\n"
+            f"open({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+            "time.sleep(60)\n")
+        self._harness(child=(
+            "import os, subprocess, sys, time\n"
+            f"sys.path.insert(0, {str(TOOLS)!r})\n"
+            "from eventlog import EventLog, make_event\n"
+            f"EventLog({str(self.root)!r}).append(make_event(event='IMPLEMENTATION_READY',\n"
+            f"    actor=os.environ['COMPANY_ACTOR'], project='p', task='T-1',\n"
+            f"    evidence={{'commit': {self.sha!r}}}))\n"
+            f"subprocess.Popen([sys.executable, '-c', {hold!r}])\n"
+            f"while not os.path.exists({str(pidfile)!r}) or not open({str(pidfile)!r}).read():\n"
+            "    time.sleep(0.05)\n"))
+        with mock.patch.object(outbox, "LOCK_TIMEOUT", 3):
+            self._launch(timeout=30)
+        self.assertEqual(len(self._events("IMPLEMENTATION_READY")), 1)
+        self.assertEqual(self._events("OUTBOX_REJECTED"), [])
+        self.assertEqual(len(self._events("WORKER_EXITED")), 1)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pidfile.read_text()), 0)
 
     def test_each_launch_gets_a_fresh_outbox_dir(self):
         self._spooling_harness()

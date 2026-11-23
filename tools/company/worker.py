@@ -1043,6 +1043,16 @@ def live_worker_on(company_root: Path, task_id: str) -> str | None:
     return None
 
 
+def _reap_group(proc: subprocess.Popen) -> None:
+    """SIGKILL whatever the worker left in its process group (it runs in its own
+    session), so no detached child can still hold or swap its outbox when the
+    launcher ingests it. Runs on every exit path, before ingest."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def launch(repo: Path, company_root: Path, task: dict, packet: str,
            role: str, actor: str, timeout: int = 1800,
            model_override: str | None = None, effort_override: str | None = None,
@@ -1165,6 +1175,7 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
                 cwd=str(wt),
                 env=env,
                 stdin=subprocess.PIPE, stdout=out, stderr=err, text=True,
+                start_new_session=True,
             )
             (state / "pid").write_text(str(proc.pid))
             (state / "started_task").write_text(task["id"])
@@ -1192,6 +1203,8 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
                 except subprocess.TimeoutExpired:
                     proc.kill()
                 timed_out = True
+            finally:
+                _reap_group(proc)
 
         # Before WORKER_EXITED: once the exit is visible a relaunch may start
         # its own `up` under the same VERIFY_ID, and our `down` must not kill
@@ -1339,6 +1352,7 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
                               sandbox=sandbox, plugin_root=plugin_root),
                 cwd=str(worktree), env=env,
                 stdin=subprocess.PIPE, stdout=out, stderr=err, text=True,
+                start_new_session=True,
             )
             (state / "pid").write_text(str(proc.pid))
             (state / "started_task").write_text(claim_id)
@@ -1355,6 +1369,8 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
                 except subprocess.TimeoutExpired:
                     proc.kill()
                 timed_out = True
+            finally:
+                _reap_group(proc)
 
         # Before WORKER_EXITED: once the exit is visible a relaunch may start
         # its own `up` under the same VERIFY_ID, and our `down` must not kill
@@ -1547,7 +1563,8 @@ def launch_readonly(repo: Path, company_root: Path, project: str, packet: str,
     started = time.monotonic()
     with open(out_path, "w") as out, open(err_path, "w") as err:
         proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
-                                stdout=out, stderr=err, text=True)
+                                stdout=out, stderr=err, text=True,
+                                start_new_session=True)
         (state / "pid").write_text(str(proc.pid))
         try:
             proc.communicate(input=worker_input, timeout=timeout)
@@ -1559,6 +1576,8 @@ def launch_readonly(repo: Path, company_root: Path, project: str, packet: str,
             except subprocess.TimeoutExpired:
                 proc.kill()
             timed_out = True
+        finally:
+            _reap_group(proc)
 
     elapsed = round(time.monotonic() - started, 1)
     ingest_outbox(company_root, box, actor=actor, task_ids=[], project=project)
