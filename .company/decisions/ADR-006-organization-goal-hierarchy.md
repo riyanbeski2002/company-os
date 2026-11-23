@@ -1,7 +1,8 @@
 # ADR-006 — Goals above projects, and outcomes distinct from "done"
 
-- **Status**: proposed — design only, for Riyan's review before Phase 3
-  implementation starts (`tasks/todo.md`, Phase 3, item 1)
+- **Status**: implemented. **Frozen (F-3):** no new goal features.
+  (Originally: proposed — design only, for Riyan's review before Phase 3
+  implementation started (`tasks/todo.md`, Phase 3, item 1))
 - **Date**: 2026-10-21
 - **Decided by**: pending Riyan. Requested by the 2026-10-21 master prompt
   §7.1/§7.2 ("organizations … goals, projects, programs, tasks, milestones,

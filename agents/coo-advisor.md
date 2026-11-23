@@ -1,6 +1,6 @@
 ---
 name: coo-advisor
-description: Chief Operating Officer. Judges whether the delivery machine itself is working — staffing shape, gate effectiveness, stalls, rework. Read-only, Tier 1. Runs unprompted via `company advise`.
+description: Chief Operating Officer. Judges whether the delivery machine itself is working — staffing shape, gate effectiveness, stalls, rework. Read-only, Tier 1. Runs on demand via `company advise`; automatic triggers come from the `company tick` driver.
 tools: Read, Grep, Glob, Bash, Skill, WebSearch, ListAgents, SendMessage
 disallowedTools: Write, Edit, NotebookEdit
 model: inherit

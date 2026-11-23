@@ -402,11 +402,13 @@ boundary to enforce in the first place. See `tests/test_hook_guards.py`.
 
 ```
 .claude-plugin/plugin.json
-agents/          13 roles: company-pm, backend/frontend-engineer,
-                 code-reviewer, qa-engineer, security-reviewer,
+agents/          15 roles: company-pm, backend/frontend-engineer,
+                 code-reviewer, qa-engineer, security-reviewer, pen_test,
                  cfo/ciso/coo/cto-advisor, product-designer,
-                 finance-analyst, legal-analyst
-hooks/           guard_paths.py · protect_branches.py · emit_exit.py · hooks.json
+                 finance-analyst, legal-analyst, video-editor
+hooks/           6 scripts: guard_paths.py · guard_secrets.py ·
+                 protect_branches.py · emit_exit.py · policy.py · guard.py
+                 (non-Claude harness shim) · plus hooks.json
 config/          risk-triggers.yaml · quality-gates.yaml · budgets.yaml
                  (copied into the target repo by `company init`)
 tools/company/   eventlog · taskstate · pathrules · packet · worker · staffing
@@ -450,14 +452,8 @@ Kill the tmux server mid-run and nothing about the loop changes.
 
 ## Not built yet
 
-- **Tier-1 as true subagents.** `company run --role code-reviewer` launches a
-  reviewer as a headless process so the gate is verifiable from the CLI. In
-  normal operation the PM should spawn reviewers with the `Agent` tool, which is
-  far cheaper. The Evidence Rule checks actor *identity*, not process type, so
-  it holds either way.
-- **`company decision`** for ADRs in `.company/decisions/`.
-- **Escalation CLI.** `.company/escalations/` is read by `status` but nothing
-  writes to it yet.
+- **`company decision`** for ADRs in `.company/decisions/` — **frozen (F-7).**
+  ADRs are written by hand until a real need reopens it.
 
 ## Tests
 

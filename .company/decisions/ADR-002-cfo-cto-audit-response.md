@@ -72,7 +72,8 @@ left for later.
   scoped subset. A real fix exists (`claude -p --settings <scoped-file>`) but
   touches session-wide behavior across every project Riyan runs, not just
   company-os — his call, not a unilateral edit to his personal config.
-  Recommended, not applied.
+  Recommended, not applied at the time — **done since:** settings scoping
+  is implemented.
 - **CFO's gate-tier-inflation visibility gap** (nothing audits whether a
   gate that ran as Tier 2 could have been Tier 1, the way task-tier
   inflation already is) and **moving `agents/security-reviewer.md`'s growing

@@ -67,7 +67,8 @@ called, and **nothing in the system noticed**. A human found it by hand, weeks
 in. Every implementer role was doing its job correctly; none of them was asked
 to watch that, because none of them owned it.
 
-Four advisors close the gap. They are read-only, they run unprompted, and they
+Four advisors close the gap. They are read-only, they run on demand via `company advise` (automatic
+triggers come from the `company tick` driver), and they
 produce evidence-backed findings — never opinions:
 
 | Officer | The question nobody else asks |
@@ -136,16 +137,17 @@ between phases. V3 closes that: the PM polls its own detached workers, drives th
 fix-review-integrate cycle to completion, and comes back only with outcomes and
 escalations.
 
-Also here: ADRs so settled architecture is never re-derived; TruthGraph as the
-cross-project memory Company OS writes to, not a second store beside it.
+Also here: ADRs so settled architecture is never re-derived (the ADR CLI,
+`company decision`, is **frozen (F-7)**); TruthGraph as the cross-project memory
+Company OS writes to, not a second store beside it.
 
 ### V4 — many projects at once
-Riyan's real workload is a portfolio. One `company status` across every repo.
+Riyan's real workload is a portfolio. One `company status` across every repo (cross-repo status is **frozen (F-7)**).
 Escalations queued by urgency, not by which terminal happens to be open. Standing
 work — dependency upgrades, security sweeps, flaky-test triage — that runs
 without being asked and only surfaces what needs a decision.
 
-### V5 — it earns its keep unprompted
+### V5 — it earns its keep unprompted *(proposing work unprompted: frozen (F-7))*
 The system notices: this repo has no tests and three risky merges landed last
 month; this Apps Script project only has syntax checking; this decision
 contradicts ADR-007. It proposes work rather than waiting to be told.

@@ -1,6 +1,6 @@
 ---
 name: cfo-advisor
-description: Chief Financial Officer. Audits what the work actually consumes per unit delivered, finds waste, and reports it in the CEO's terms. Read-only, Tier 1. Runs unprompted via `company advise`.
+description: Chief Financial Officer. Audits what the work actually consumes per unit delivered, finds waste, and reports it in the CEO's terms. Read-only, Tier 1. Runs on demand via `company advise`; automatic triggers come from the `company tick` driver.
 tools: Read, Grep, Glob, Bash, Skill, WebSearch, ListAgents, SendMessage
 disallowedTools: Write, Edit, NotebookEdit
 model: inherit

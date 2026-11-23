@@ -1348,6 +1348,9 @@ entries:
     checked_at: "2026-10-24"
 
   - id: jakeschincariol-instagram-agent-skill
+    # Registry entry only: nothing loads it (T-077). The three adopted tools were vendored
+    # by hand into 'you know it'; no agent or router reads this entry.
+    wired: false
     type: skill
     category: "content.short-form"
     purpose: "Thirteen Instagram skills with six runnable, dependency-free Python tools. Adopted for three of them: beat timing of a script before you build it (beats.py), hook scoring (hookscore.py), and the humanizer (humanize.py/detect.py/slop.json) which strips em dashes, slop vocabulary and invisible watermark characters from a draft and scores what is left. Also the source of the 1080x1920 platform safe-zone numbers. Nothing in it posts anything."

@@ -48,6 +48,9 @@ their own vigilance to catch it every time.
   new category of self-report — it has to produce the same kind of checkable
   evidence everything else does.
 
+**Frozen (F-3):** no new goal features. The goal hierarchy (ADR-006) is
+implemented as designed and stays as it is.
+
 ## What this deliberately is not
 
 - **Not a hosted product.** No server, no UI, no account system, no

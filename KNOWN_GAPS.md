@@ -54,7 +54,7 @@ predicted outcome of this wiring: nobody is staffed with ownership of the
 deliverable in a worktree with acceptance criteria, and nothing checks a
 render against the brief before the PM can call it done.
 
-**Fix (not yet applied).** Add a `video-editor` entry to `capability-map.yaml`
+**Fixed.** Add a `video-editor` entry to `capability-map.yaml`
 (`kind: agent`, providing e.g. `video_build`), make `video_recreate`'s
 `video_compose`/`animation` step require it instead of (or alongside)
 `hyperframes`, and add `code_review`/`verification`-equivalent steps to both
@@ -91,7 +91,7 @@ scope) — it is a capability that was onboarded and then never connected to
 the thing that is supposed to make it reachable without the user having to
 say how.
 
-**Fix (not yet applied).** Add a `reverse_engineer` playbook kind (match
+**Fixed.** Add a `reverse_engineer` playbook kind (match
 phrases: "reverse engineer", "decompile", "how does this binary/app work",
 "REA this") with a `requires: [reverse_engineering]` step, and a
 `capability-map.yaml` entry for `morluto-rea` providing that tag, `kind: tool`
@@ -129,7 +129,7 @@ closing wiring gaps like #2 as they're found, and (separately, if this keeps
 happening) giving company-pm an explicit "no capability-map entry matches —
 say so and ask, don't default to backend-engineer" rule for the no-match case.
 
-**Fix (not yet applied).** Covered by #2's fix for the REA case specifically.
+**Fixed.** Covered by #2's fix for the REA case specifically.
 Generally: audit `capability-registry.yaml`/`capability-index.yaml` entries
 against `capability-map.yaml` for onboarded-but-unwired capabilities (this is
 the audit Riyan asked to run next), and add a fallback rule to
@@ -179,7 +179,7 @@ correctly and still never load the thing that would have caught the defect,
 because discovering it depends on the worker reading its own agent file's
 prose rather than anything `route()` returns.
 
-**Fix (not yet applied).** Same fix as #1, more specific: once `video-editor`
+**Fixed.** Same fix as #1, more specific: once `video-editor`
 has a `capability-map.yaml` entry (`kind: agent`), add a `video_quality_check`
 `provides` tag for `buildwithdarius-reel-editor` and make it a **required**
 step (not optional) in `video_recreate`/`content_engine` before
