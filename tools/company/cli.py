@@ -28,6 +28,9 @@ from eventlog import (GATE_EVENT, GOAL_EVENTS, ROUTINE_EVENTS, EventLog,  # noqa
 import board  # noqa: E402
 import gatesig  # noqa: E402
 import taskstate  # noqa: E402
+import verbs  # noqa: E402
+from cliutil import (_ensure_signing, _no_commits, _sole_project, company_root,  # noqa: E402,F401
+                     die, emit, find_repo_root, load_project, refuse_inside_worker)
 
 SCAFFOLD = [
     "config", "projects", "tasks", "handoffs", "decisions",
@@ -35,104 +38,7 @@ SCAFFOLD = [
 ]
 
 
-# --- environment ------------------------------------------------------------
-
-def find_repo_root(start: Path | None = None) -> Path:
-    """Locate the git repo root, refusing the two shapes that are never safe."""
-    start = (start or Path.cwd()).resolve()
-    for candidate in [start, *start.parents]:
-        if (candidate / ".git").exists():
-            root = candidate
-            break
-    else:
-        die("not inside a git repository — Company OS requires one")
-
-    if root == Path.home():
-        die(
-            f"refusing to operate on {root} — your home directory is itself a git "
-            f"repository. A worktree operation here would be catastrophic. Run "
-            f"Company OS inside a real project repo."
-        )
-    if _no_commits(root):
-        die(
-            f"refusing to operate on {root} — the repository has no commits, so "
-            f"there is no base to branch task worktrees from. Make an initial "
-            f"commit first."
-        )
-    return root
-
-
-def _no_commits(root: Path) -> bool:
-    import subprocess
-    r = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--verify", "HEAD"],
-        capture_output=True, text=True,
-    )
-    return r.returncode != 0
-
-
-def company_root(args) -> Path:
-    if getattr(args, "root", None):
-        root = Path(args.root).resolve()
-    elif os.environ.get("COMPANY_ROOT"):
-        root = Path(os.environ["COMPANY_ROOT"]).resolve()
-    else:
-        root = find_repo_root() / ".company"
-    _ensure_signing(root)
-    return root
-
-
-def _ensure_signing(root: Path) -> None:
-    """ESC-002: the first `company` command the PM runs on a project (any
-    command, outside a launched worker) creates the signing key, which
-    carries the existing log over as signed snapshots (gatesig.migrate).
-    From then on only PM-signed task state counts. A worker never gets
-    here with a key: $COMPANY_ACTOR is set, and its sandbox can't read or
-    create .company/secrets anyway."""
-    if os.environ.get("COMPANY_ACTOR") or not (root / "events").is_dir() \
-            or gatesig.key_path(root).exists():
-        return
-    try:
-        gatesig.load_key(root, create=True)
-    except (OSError, ValueError):
-        # Can't create it here, or the log is corrupt/torn (doctor and
-        # backup must still run to report that): nothing is signed yet,
-        # and the next command tries again.
-        return
-    taskstate.rebuild(root)  # the views now reflect the signed snapshots
-
-
-def die(msg: str, code: int = 1):
-    print(f"error: {msg}", file=sys.stderr)
-    raise SystemExit(code)
-
-
-def emit(obj, exit_code: int = 0):
-    sys.stdout.write(canonical(obj))
-    raise SystemExit(exit_code)
-
-
-def _sole_project(root: Path) -> str | None:
-    projects = sorted((root / "projects").glob("*.json"))
-    return projects[0].stem if len(projects) == 1 else None
-
-
-def load_project(root: Path, project: str | None) -> str:
-    if project:
-        return project
-    env = os.environ.get("COMPANY_PROJECT")
-    if env:
-        return env
-    sole = _sole_project(root)
-    if sole:
-        return sole
-    # Resolvable only from --project, $COMPANY_PROJECT, or a sole project:
-    # say which projects made it ambiguous (ht-workspace has two, and
-    # `escalate --project-wide` read as if it always demanded --project).
-    known = sorted(p.stem for p in (root / "projects").glob("*.json"))
-    die("--project is required (or set COMPANY_PROJECT)"
-        + (f": {len(known)} projects are configured ({', '.join(known)}), so none "
-           f"is implied" if known else ": no project is configured yet"))
+_refuse_inside_worker = refuse_inside_worker
 
 
 # --- verbs ------------------------------------------------------------------
@@ -775,7 +681,30 @@ def cmd_staff(args):
         staffed.append(entry)
 
     taskstate.rebuild(root)
-    emit({"ok": True, "project": project, "staffed": staffed})
+    emit({"ok": True, "project": project, "staffed": staffed,
+          "cleanup_sweep": _sweep_in_background(root)})
+
+
+def _sweep_in_background(root: Path) -> str:
+    """Staffing is when new worktrees start costing disk, so it is when the
+    finished (and landed) ones get reclaimed. Lifecycle triggers alone missed
+    every task merged by hand: 377 worktrees, ~43 GB across 7 repos by
+    2026-11-18. Detached, because a full sweep of a few hundred worktrees
+    takes minutes; its outcome is in the event log (WORKTREE_REMOVED /
+    WORKTREE_CLEANUP_BLOCKED) and in the log file returned here."""
+    import subprocess
+    log = root / "state" / "cleanup-sweep.log"
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "ab") as fh:
+            subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()), "--root", str(root),
+                 "cleanup", "--actor", "staff-sweep"],
+                cwd=str(root.parent), stdin=subprocess.DEVNULL, stdout=fh,
+                stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as exc:
+        return f"not started: {exc}"
+    return str(log)
 
 
 GATE_ROLES = {"code-reviewer", "qa-engineer", "security-reviewer"}
@@ -890,6 +819,70 @@ def _emit_detached(proc, root, state, claim_id, actor, extra: dict):
     emit({"ok": True, **out})
 
 
+def _branch_moved(worker_mod, repo, task, tip=None):
+    """(ready, tip) when the task branch has commits its latest
+    IMPLEMENTATION_READY did not name (ESC-022): a gate judges the branch tip,
+    so it would judge work nobody declared ready. None when they agree, there
+    is no READY yet, or the branch can't be read. Short SHAs compare by prefix."""
+    ready = (task.get("evidence") or {}).get("diff")
+    if not ready:
+        return None
+    try:
+        tip = tip or worker_mod.branch_sha(repo, task.get("branch"))
+    except worker_mod.WorkerError:
+        return None
+    return None if tip.startswith(ready) or ready.startswith(tip) else (ready, tip)
+
+
+def _moved_refusal(task_id, ready, tip):
+    return {"task": task_id, "ready": ready, "tip": tip,
+            "fix": f"company event {task_id} IMPLEMENTATION_READY --evidence {tip}"}
+
+
+def _gate_preflight(tasks, task, role, why):
+    """A-10: a solo gate launch of a task that could share one is refused, so a
+    gate is not paid per task by default. The refusal names the fix; an explicit
+    --why is the override (the default packet text doesn't count)."""
+    if role not in GATE_ROLES or why:
+        return None
+    group = task.get("gate_group")
+    if group:
+        members = [t["id"] for t in tasks.values()
+                   if t.get("gate_group") == group and t.get("project") == task.get("project")]
+        if len(members) < 2:
+            return None
+        return {"refusal": f"{task['id']} shares gate_group {group!r} with {len(members) - 1} "
+                           f"other task(s): one gate launch should cover them",
+                "fix": f"company gate-group {group} --role {role}  "
+                       f"(or pass --why to gate {task['id']} alone)"}
+    return {"refusal": f"{task['id']} has no gate_group, so nothing says it can't share its "
+                       f"gate with sibling tasks",
+            "fix": f"give it a gate_group and run `company gate-group <g> --role {role}`, "
+                   f"or pass --why to gate it alone"}
+
+
+def _stop_the_line(root, task, role, events, actor):
+    """R4: refusal body for a relaunch after two environment failures, raising
+    the one escalation that says so (none while one is already open)."""
+    import escalations as esc_mod
+    import stopline
+    hit = stopline.classify(events, task["id"], role)
+    if not hit:
+        return None
+    esc_id = next((e["id"] for e in esc_mod.open_escalations(root).values()
+                   if e.get("task") == task["id"] and e.get("need", "").startswith("stop the line:")),
+                  None)
+    if not esc_id:
+        esc_id = esc_mod.raise_escalation(
+            root, project=task["project"], actor=actor, kind="risk", task=task["id"],
+            need=f"stop the line: fix the environment {role} keeps failing on before "
+                 f"relaunching {task['id']}",
+            detail=hit["reason"])["id"]
+    return {"refusal": f"stop the line: {hit['reason']}", "seqs": hit["seqs"],
+            "escalation": esc_id,
+            "fix": f"repair the environment, then relaunch with --env-fixed '<what you fixed>'"}
+
+
 def cmd_run(args):
     """Launch a Tier-2 worker for one task and supervise it to completion."""
     import packet as packet_mod
@@ -915,6 +908,15 @@ def cmd_run(args):
         taskstate.rebuild(root)
         emit({"ok": False, "task": task["id"], "waiting_on": unmet,
               "hint": "let the dependency publish a CONTRACT_PUBLISHED event, or pass --force"}, 3)
+
+    # Launch preflight (A-10, R4). A dry run launches nothing, so it isn't refused.
+    if not args.dry_run:
+        refusal = _gate_preflight(tasks, task, args.role, args.why)
+        if not refusal and not args.env_fixed:
+            refusal = _stop_the_line(root, task, args.role, events,
+                                     args.actor or task.get("owner") or "pm")
+        if refusal:
+            emit({"ok": False, "task": task["id"], **refusal}, 3)
 
     # ESC-026 (Riyan, 2026-09-11: "go with A"). Computed before render() —
     # not after, where it used to live — because find_handoff needs the
@@ -943,6 +945,13 @@ def cmd_run(args):
         review_sha = _gate_review_sha(repo, root, task, args.role, worker_mod)
     except worker_mod.WorkerError as exc:
         die(str(exc), 1)
+    moved = None if args.dry_run or review_sha is None else _branch_moved(
+        worker_mod, repo, task, tip=review_sha)
+    if moved:
+        emit({"ok": False, **_moved_refusal(task["id"], *moved),
+              "refusal": f"{task['id']}'s branch moved after IMPLEMENTATION_READY "
+                         f"(ready {moved[0]}, tip {moved[1]}): the gate would judge "
+                         f"a commit nobody declared ready"}, 3)
     try:
         body = packet_mod.render(
             task, why=args.why or "Requested by the CEO.",
@@ -975,6 +984,8 @@ def cmd_run(args):
             argv += ["--why", args.why]
         if args.force:
             argv += ["--force"]
+        if args.env_fixed:
+            argv += ["--env-fixed", args.env_fixed]
         if args.max_concurrent:
             argv += ["--max-concurrent", str(args.max_concurrent)]
         if args.model:
@@ -1092,6 +1103,16 @@ def cmd_gate_group(args):
                        for t in group_tasks}
     except worker_mod.WorkerError as exc:
         die(str(exc), 1)
+    moved = []
+    for t in group_tasks:
+        hit = _branch_moved(worker_mod, repo, t, tip=review_shas[t["id"]])
+        if hit:
+            moved.append(_moved_refusal(t["id"], *hit))
+    if moved:
+        emit({"ok": False, "group": args.group, "moved": moved,
+              "refusal": "branch moved after IMPLEMENTATION_READY for "
+                         f"{', '.join(m['task'] for m in moved)}: a gate would judge "
+                         "commits nobody declared ready"}, 3)
     try:
         wt = gategroup.build_group_review(repo, root, args.group, group_tasks, base,
                                           role=args.role, shas=review_shas)
@@ -1235,17 +1256,30 @@ def cmd_status(args):
     early_warning = {k: v for k, v in render.detect_early_warning_tasks(tasks, blockers).items()
                       if k not in stalls}
 
+    import worker as worker_mod
+    moved = {}
+    for t in tasks:
+        hit = None if (t.get("evidence") or {}).get("merged") else \
+            _branch_moved(worker_mod, root.parent, t)
+        if hit:
+            moved[t["id"]] = {"ready": hit[0], "tip": hit[1]}
+
     if args.json:
         emit({"project": project, "progress": render.project_progress(tasks),
               "progress_pct": render.project_progress_pct(tasks),
               "tasks": tasks, "escalations": _escalations(root, project),
-              "stalled": stalls, "early_warning": early_warning})
+              "stalled": stalls, "early_warning": early_warning,
+              "branch_moved_after_ready": moved})
     print(render.status(project or "all projects", tasks, _escalations(root, project), stalls,
                         gate_key=_gate_key(root)))
     if early_warning:
         print("\nEarly warning (not yet critical):")
         for task_id, reason in early_warning.items():
             print(f"  {task_id}: {reason}")
+    for task_id, m in moved.items():
+        print(f"{task_id}: branch moved after IMPLEMENTATION_READY (ready {m['ready']}, "
+              f"tip {m['tip']}) -- company event {task_id} IMPLEMENTATION_READY "
+              f"--evidence {m['tip']}")
     raise SystemExit(0)
 
 
@@ -2259,20 +2293,6 @@ def cmd_team(args):
 
 # --- goals (ADR-006) -------------------------------------------------------
 
-def _refuse_inside_worker(verb: str, group: str = "goal",
-                          why: str = "goals are set and assessed by Riyan or the PM, "
-                                     "never by the work being measured"):
-    """A launched Tier-2 worker defining its own objective, or grading its own
-    outcome, is self-certification; one scheduling a routine is a worker
-    choosing its own future work. $COMPANY_ACTOR is set only by the launcher,
-    so its presence is the one actor boundary enforceable today."""
-    actor = os.environ.get("COMPANY_ACTOR")
-    if actor:
-        command = " ".join(part for part in ("company", group, verb) if part)
-        die(f"`{command}` refuses to run inside a launched worker "
-            f"($COMPANY_ACTOR={actor!r}) — {why}.", 2)
-
-
 def _json_arg(name: str, raw: str | None):
     if raw is None:
         return None
@@ -2783,6 +2803,9 @@ def build_parser():
                          "(required when launching from a `claude -p` PM)")
     rn.add_argument("--force", action="store_true",
                     help="launch even with unmet dependencies")
+    rn.add_argument("--env-fixed", metavar="TEXT",
+                    help="relaunch past a stop-the-line refusal (two environment failures "
+                         "in a row): say what was fixed")
     rn.add_argument("--dry-run", action="store_true",
                     help="render and measure the packet without launching")
     rn.set_defaults(fn=cmd_run)
@@ -3173,6 +3196,7 @@ def build_parser():
     sp.add_argument("--actor", help="defaults to $COMPANY_ACTOR or $CLAUDE_CODE_SESSION_ID")
     sp.set_defaults(fn=cmd_session_ping)
 
+    verbs.register_all(sub)
     return p
 
 

@@ -18,11 +18,11 @@
 policy:
   # The PM's own session model — separate from tier0 (which is Tier-0 *work*,
   # read by the PM but not a launch flag). This row is what `claude --agent
-  # company-pm` should launch with. Not read by any code today (session model
-  # is chosen at launch, outside worker.py) — it exists so the policy is
-  # written down and the next session has something to check against, the
-  # same reasoning tier0's note already gives for staying documented even
-  # unread. Decided 2026-09-11 (Riyan) after one PM session ran on
+  # company-pm` should launch with. Advisory only: company-pm.md stays `model: inherit`
+  # — Riyan picks the inline session's model himself (2026-11-19: "inline
+  # will still be opus 5.5 or whatever i choose"). Policy here governs what
+  # gets STAFFED, never his own session.
+  # Decided 2026-09-11 (Riyan) after one PM session ran on
   # `opus[1m]` for 3 days without a /clear: 850 turns, context grew to 562k
   # (85% of all cache-read tokens spent above the 200k long-context line),
   # ~$478 for coordination — more than all 46 Sonnet Tier-2 workers on the
@@ -61,6 +61,20 @@ policy:
     # session this was decided. Effort stays high — only the model changed.
     # If gate quality regresses on genuinely hard reviews, escalate back up
     # per-task via a recorded judgment call, not by reverting this default.
+
+  # A rebuild, not a first build (Riyan, 2026-11-19): "regular build or
+  # backend engineer first builds it with sonnet — because the plan the
+  # engineer uses covers everything and the plan is made in opus". Once a
+  # task has a REVIEW_FAILED / QA_FAILED / SECURITY_REVIEW_FAILED /
+  # TASK_FAILED, the next implementer launch on it uses this row instead of
+  # the tier2 one (staffing.retry_policy; WORKER_STARTED records why in
+  # model_reason). Gate roles never use it. A repo turns it off with
+  # `tier2_retry: null` in its own copy (a copy that omits the key inherits
+  # this row); `company run --model` still overrides it.
+  tier2_retry:
+    model: opus
+    effort: high
+    thinking: on
 
 # Per-role overrides on top of the tier/gated row above (2026-08-25, cost
 # audit — `company costs` showed code-reviewer and qa-engineer as the two

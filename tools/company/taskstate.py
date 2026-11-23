@@ -77,7 +77,15 @@ FIELDS_FROM_DATA = (
     # copied when present — absence means ungoaled, so no historical task
     # view gains a key it never had.
     "goal",
+    # origin: the ESC/decision id this task came from (`company amend --origin`).
+    "origin",
 )
+
+# What a PM-signed TASK_AMENDED may change on a staffed task (`company amend`).
+# Never status, gates, evidence or the gate floors: amending a task must not
+# be a way to launder a verdict.
+AMENDABLE = frozenset({"owned_globs", "forbidden_globs", "acceptance_criteria",
+                       "depends_on", "gate_group", "origin"})
 
 
 def fold(events: list[dict], gate_key: bytes | None = None) -> dict[str, dict]:
@@ -192,6 +200,18 @@ def fold(events: list[dict], gate_key: bytes | None = None) -> dict[str, dict]:
             task.pop("gates_failed", None)
             if ev.get("_pm_signed"):
                 task["created_signed"] = True
+
+        elif name == "TASK_AMENDED":
+            # Counts only PM-signed (gatesig.PM_EVENTS). Touches the
+            # definition fields in AMENDABLE and nothing a gate or the
+            # status depends on; the change is kept on the view.
+            changes = data.get("changes")
+            changes = changes if isinstance(changes, dict) else {}
+            fields = sorted(f for f in changes if f in AMENDABLE)
+            for field in fields:
+                task[field] = changes[field]
+            task.setdefault("amendments", []).append(
+                {"seq": ev.get("seq"), "reason": data.get("reason"), "fields": fields})
 
         elif name == "TASK_ASSIGNED":
             task["owner"] = data.get("owner", task.get("owner"))

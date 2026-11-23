@@ -19,7 +19,13 @@ must hold or the worktree is reported, never forced:
                   forged ownership record can't widen the reach.
   W3 no owner     no live worker, no fresh claim, no process with its cwd inside.
   W4 terminal     the task is DONE / MERGED / ABANDONED. FAILED is kept: it is
-                  the state a retry resumes from.
+                  the state a retry resumes from. Or *landed*: the task is
+                  IMPLEMENTATION_READY, its HEAD is already in the default
+                  branch (merged by hand, outside `company integrate`), and
+                  the worktree is clean — removing it loses nothing, and a
+                  relaunch re-creates it (worker.ensure_worktree). Without
+                  this, a repo whose merges happen by hand kept every
+                  worktree forever (finos, 2026-11: 62 such tasks, ~9 GB).
   W5 clean        `git status` succeeds and shows nothing but what ensure_worktree
                   itself provisioned. A status that FAILS counts as dirty — the
                   ECC lifecycle this borrows from (worktree-lifecycle/git.js @
@@ -52,6 +58,8 @@ MANAGED_DIR = "worktrees"
 INTEGRATION_NAME = "_integration"  # integrate.py's long-lived merge target
 SCRATCH_PREFIX = "_gate-group-"    # gategroup.py's per-review scratch
 TERMINAL = {"DONE", "MERGED", "ABANDONED"}
+LANDABLE = {"IMPLEMENTATION_READY"}  # W4's landed case; never READY/IN_PROGRESS,
+                                     # whose fresh worktrees also sit on main
 CHECKPOINT_NS = "refs/company/checkpoints"
 
 # Inherited from a git hook (or `git commit` running the pre-commit suite),
@@ -257,10 +265,13 @@ def _assess(repo, company_root, c, entry, tasks, includes, holders_fn) -> dict:
         return {**c, "action": "keep", "reasons": ["not created by company-os"]}
     if entry["locked"]:
         return {**c, "action": "blocked", "reasons": ["worktree is locked"]}
+    landed = False
     if c["kind"] == "task":
         status = (tasks.get(c["task"]) or {}).get("status")
         if status not in TERMINAL:
-            return {**c, "action": "keep", "reasons": [f"task is {status or 'unknown'}"]}
+            landed = status in LANDABLE and _landed(repo, c["head"])
+            if not landed:
+                return {**c, "action": "keep", "reasons": [f"task is {status or 'unknown'}"]}
         owner = _live_owner(company_root, c["task"])
         if owner:
             return {**c, "action": "blocked", "reasons": [owner]}
@@ -277,7 +288,33 @@ def _assess(repo, company_root, c, entry, tasks, includes, holders_fn) -> dict:
             c["provisioned"].append(rel)
         else:
             c["dirty"] = True
+    if landed and c["dirty"]:
+        # Not terminal: uncommitted changes may be work in progress, so no
+        # checkpoint-and-force here — only a clean landed worktree goes.
+        return {**c, "action": "keep",
+                "reasons": ["task is IMPLEMENTATION_READY with uncommitted changes"]}
     return c
+
+
+def _landed(repo: Path, head: str | None) -> bool:
+    """HEAD is reachable from the default branch (origin/HEAD's target, else
+    main/master) — never from whatever the main checkout happens to be on.
+    Reads git only through the main checkout (ESC-014): a worker's HEAD is a
+    SHA in the shared object store, so no `-C <worktree>` is needed."""
+    if not head:
+        return False
+    import gitutil
+
+    def git(*args):
+        return gitutil.git_trusted(repo, *args, capture_output=True, text=True)
+
+    r = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    names = [r.stdout.strip().split("/", 1)[-1]] if r.returncode == 0 and r.stdout.strip() else []
+    for name in names + ["main", "master"]:
+        if git("rev-parse", "-q", "--verify", f"refs/heads/{name}").returncode == 0:
+            return git("merge-base", "--is-ancestor", head,
+                       f"refs/heads/{name}").returncode == 0
+    return False
 
 
 def _snapshot_tree(repo: Path, wt: Path, exclude: list[str]) -> str:
