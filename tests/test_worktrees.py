@@ -251,6 +251,92 @@ class TestActiveAndUnsafeWorktreesAreProtected(WorktreeCase):
         self.assertIn(str(stray), [b["path"] for b in report["blocked"]])
 
 
+class TestLandedWorktrees(WorktreeCase):
+    """W4's landed case: work merged by hand (outside `company integrate`)
+    never made the task terminal, so its worktree was kept forever."""
+
+    def _merge(self, branch):
+        _git(self.repo, *ID, "merge", "-q", "--no-edit", branch)
+
+    def test_clean_landed_implementation_ready_is_removed_branch_kept(self):
+        wt, branch = self._staffed("TASK-1")
+        sha = self._commit_in(wt)
+        self._status("TASK-1", "IMPLEMENTATION_READY")
+        self._merge(branch)
+        report = self._cleanup()
+        self.assertFalse(wt.exists())
+        self.assertEqual([r["path"] for r in report["removed"]], [str(wt)])
+        self.assertEqual(_git(self.repo, "rev-parse", branch).stdout.strip(), sha)
+
+    def test_not_yet_merged_is_kept(self):
+        wt, _ = self._staffed("TASK-1")
+        self._commit_in(wt)
+        self._status("TASK-1", "IMPLEMENTATION_READY")
+        self._cleanup()
+        self.assertTrue(wt.exists())
+
+    def test_landed_but_dirty_is_kept_not_checkpointed(self):
+        wt, branch = self._staffed("TASK-1")
+        self._commit_in(wt)
+        self._status("TASK-1", "IMPLEMENTATION_READY")
+        self._merge(branch)
+        (wt / "more.py").write_text("y = 2\n")
+        report = self._cleanup()
+        self.assertTrue(wt.exists())
+        self.assertEqual(report["removed"], [])
+        self.assertEqual(_git(self.repo, "for-each-ref", worktrees.CHECKPOINT_NS).stdout, "")
+
+    def test_fresh_ready_task_on_main_is_kept(self):
+        # A just-staffed worktree's HEAD is main's tip — "in main" trivially.
+        for status in ("READY", "IN_PROGRESS"):
+            wt, _ = self._staffed(f"T-{status}", status=status)
+            self._cleanup()
+            self.assertTrue(wt.exists(), status)
+
+    def test_landed_means_the_default_branch_not_the_current_checkout(self):
+        wt, branch = self._staffed("TASK-1")
+        self._commit_in(wt)
+        self._status("TASK-1", "IMPLEMENTATION_READY")
+        _git(self.repo, "checkout", "-q", "-b", "release")
+        self._merge(branch)  # landed in release, not in main
+        self._cleanup()
+        self.assertTrue(wt.exists())
+
+    def test_landed_check_never_runs_git_in_the_worktree(self):
+        # ESC-014: the check runs in the PM's process, so it reads the branch
+        # from the main checkout, never `git -C <worktree>`.
+        from unittest import mock
+        wt, branch = self._staffed("TASK-1")
+        self._commit_in(wt)
+        self._status("TASK-1", "IMPLEMENTATION_READY")
+        self._merge(branch)
+        c = {"head": _git(wt, "rev-parse", "HEAD").stdout.strip()}
+        real_run, argvs = subprocess.run, []
+
+        def spy(argv, *a, **kw):
+            argvs.append(list(argv))
+            return real_run(argv, *a, **kw)
+
+        with mock.patch.object(worktrees.subprocess, "run", side_effect=spy):
+            self.assertTrue(worktrees._landed(self.repo, c["head"]))
+        self.assertTrue(argvs)
+        forbidden = {str(wt), os.path.realpath(wt)}
+        for argv in argvs:
+            for i, a in enumerate(argv[:-1]):
+                if a == "-C":
+                    self.assertNotIn(argv[i + 1], forbidden, argv)
+
+    def test_relaunch_recreates_it(self):
+        wt, branch = self._staffed("TASK-1")
+        sha = self._commit_in(wt)
+        self._status("TASK-1", "IMPLEMENTATION_READY")
+        self._merge(branch)
+        self._cleanup()
+        wt2, _ = worker.ensure_worktree(self.repo, self.root,
+                                        {"id": "TASK-1", "project": "p", "title": "TASK-1"})
+        self.assertEqual(_git(wt2, "rev-parse", "HEAD").stdout.strip(), sha)
+
+
 class TestCrashRecovery(WorktreeCase):
     def test_dirty_terminal_worktree_is_checkpointed_before_removal(self):
         wt, branch = self._staffed("TASK-1")
@@ -385,6 +471,26 @@ class TestCli(WorktreeCase):
         r = subprocess.run([sys.executable, str(self.CLI), "--root", str(self.root), *args],
                            capture_output=True, text=True)
         return r.returncode, json.loads(r.stdout[r.stdout.find("{"):])
+
+    def test_staffing_sweeps_landed_worktrees_in_the_background(self):
+        import json, time
+        wt, branch = self._staffed("OLD-1")
+        self._commit_in(wt)
+        self._status("OLD-1", "IMPLEMENTATION_READY")
+        _git(self.repo, *ID, "merge", "-q", "--no-edit", branch)
+        (self.root / "projects").mkdir(parents=True, exist_ok=True)
+        (self.root / "projects" / "p.json").write_text(json.dumps(
+            {"project": "p", "tasks": [{"id": "NEW-1", "title": "n", "tier": 2}]}))
+        code, out = self._run("staff", "--project", "p")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out["cleanup_sweep"].endswith("cleanup-sweep.log"))
+        for _ in range(100):
+            if not wt.exists():
+                break
+            time.sleep(0.1)
+        self.assertFalse(wt.exists(), "the landed worktree was not swept")
+        self.assertTrue((self.root / "worktrees" / "NEW-1").exists(),
+                        "the sweep must not touch the task just staffed")
 
     def test_advancing_to_abandoned_removes_the_worktree(self):
         wt, _ = self._staffed("TASK-1")

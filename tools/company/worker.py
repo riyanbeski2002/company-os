@@ -1086,6 +1086,12 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
 
         policy_cfg = staffing.load_config(company_root, "staffing.yaml")
         policy = dict(staffing.model_policy(policy_cfg, tier=2, gated=bool(task.get("gates")), role=role))
+        model_reason = "first build" if role not in GATE_VERDICT_EVENTS else "gate"
+        if role not in GATE_VERDICT_EVENTS:
+            retry = staffing.retry_policy(policy_cfg, log.read(), task["id"])
+            if retry:
+                policy.update(retry[0])
+                model_reason = retry[1]
         if model_override:
             policy["model"] = model_override
         if effort_override:
@@ -1093,7 +1099,8 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
 
         event_data = {"role": role, "tier": 2, "branch": branch, "worktree": str(wt),
                       "timeout_s": timeout, "model": policy.get("model"),
-                      "effort": policy.get("effort"), "harness": harness_spec["_name"],
+                      "effort": policy.get("effort"), "model_reason": model_reason,
+                      "harness": harness_spec["_name"],
                       "guards": harness_spec["_guards"],
                       "provider": harness_spec["_provider"]["_name"]}
         if model_override or effort_override or skip_permissions:
