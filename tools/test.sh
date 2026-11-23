@@ -17,4 +17,14 @@ set -e
 cd "$(dirname "$0")/.."
 for v in $(env | sed -n 's/^\(COMPANY_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
-exec python3 -m unittest discover -q tests "$@"
+# The guard hooks log a blocked command to $COMPANY_ROOT, or else to the
+# .company/ of the repo they run in. ~20 tests drive policy.check_bash from
+# this checkout, so every suite run appended fake BRANCH_GUARD_BLOCKED events
+# ("dropdb finos", actor "unknown") to the LIVE log: 61 of them by 23 Nov.
+# In the integration worktree the same writes created a .company/events/ that
+# made test_goals treat it as a real log and fail. Point them at a throwaway.
+SCRATCH=$(mktemp -d)
+trap 'rm -rf "$SCRATCH"' EXIT
+mkdir -p "$SCRATCH/.company/events"
+export COMPANY_ROOT="$SCRATCH/.company"
+python3 -m unittest discover -q tests "$@"

@@ -55,11 +55,46 @@ class TestRunnerHasNoAmbientIdentity(unittest.TestCase):
                 "import os, unittest\n"
                 "class E(unittest.TestCase):\n"
                 "    def test_clean(self):\n"
-                "        self.assertEqual([k for k in os.environ if k.startswith('COMPANY_')], [])\n")
+                "        leaked = [k for k in os.environ if k.startswith('COMPANY_') and k != 'COMPANY_ROOT']\n"
+                "        self.assertEqual(leaked, [])\n"
+                "        self.assertNotIn('backend-engineer', os.environ.get('COMPANY_ROOT', ''))\n")
             env = {**os.environ, "COMPANY_ACTOR": "backend-engineer-1", "COMPANY_TASK": "T-1"}
             r = subprocess.run(["sh", str(tools / "test.sh")], env=env,
                                capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_guard_events_from_tests_never_reach_the_checkouts_log(self):
+        """policy.check_bash logs to $COMPANY_ROOT; the runner points it at a
+        throwaway so a suite run can't append to the live events.jsonl."""
+        with tempfile.TemporaryDirectory() as d:
+            tools, tests = Path(d) / "tools", Path(d) / "tests"
+            tools.mkdir(); tests.mkdir()
+            (tools / "test.sh").write_text((ROOT / "tools" / "test.sh").read_text())
+            (tests / "test_root.py").write_text(
+                "import os, unittest\n"
+                "from pathlib import Path\n"
+                "class R(unittest.TestCase):\n"
+                "    def test_root(self):\n"
+                "        r = Path(os.environ['COMPANY_ROOT'])\n"
+                "        self.assertTrue((r / 'events').is_dir())\n"
+                f"        self.assertFalse(str(r).startswith({str(Path(d))!r}))\n")
+            r = subprocess.run(["sh", str(tools / "test.sh")], capture_output=True,
+                               text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_init_with_root_leaves_the_current_repo_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            cwd_repo, target = Path(d) / "here", Path(d) / "there" / ".company"
+            cwd_repo.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=cwd_repo, check=True)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("COMPANY_")}
+            r = subprocess.run([sys.executable, str(ROOT / "tools" / "company" / "cli.py"),
+                                "--root", str(target), "init"], cwd=cwd_repo, env=env,
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue((target / "events" / "events.jsonl").exists())
+            self.assertFalse((cwd_repo / ".company").exists())
+            self.assertFalse((cwd_repo / ".gitignore").exists())
 
     def test_hook_and_verify_both_use_the_runner(self):
         self.assertIn("tools/test.sh", (ROOT / "tools" / "git-hooks" / "pre-commit").read_text())

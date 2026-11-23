@@ -44,8 +44,17 @@ _refuse_inside_worker = refuse_inside_worker
 # --- verbs ------------------------------------------------------------------
 
 def cmd_init(args):
-    repo = find_repo_root()
-    root = repo / ".company"
+    # Honour an explicit --root. It used to init the repo you ran it from
+    # regardless: tests calling `init --root <tmp>` from this checkout
+    # created .company/events and tasks/ here, and the integration worktree
+    # then looked like a real log (refactor-v3, 23 Nov). $COMPANY_ROOT is
+    # deliberately not consulted: init means "set up this repo".
+    if getattr(args, "root", None):
+        root = Path(args.root).resolve()
+        repo = root.parent
+    else:
+        repo = find_repo_root()
+        root = repo / ".company"
     for rel in SCAFFOLD:
         (root / rel).mkdir(parents=True, exist_ok=True)
     (root / "events" / "events.jsonl").touch(exist_ok=True)
