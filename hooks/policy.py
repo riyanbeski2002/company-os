@@ -203,8 +203,6 @@ RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\brm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+)+"
                 r"(?:/|~|\$HOME|\.\.?|/[A-Za-z0-9_.-]+)/?\*?(?:\s|$)"),
      "recursive delete of a root, home, or top-level path"),
-    (re.compile(r"\bgit\s+(commit|add)\b.*(\.env\b|\.env\.|id_rsa|\.pem\b|credentials\.json|secrets?\.(json|ya?ml))"),
-     "committing a secret or environment file"),
     (re.compile(r"\b%s\b[^;|&\n]*%s" % (SECRET_READ_TOOLS, SECRET_FILE_PATTERN)),
      "reading a secret or environment file's contents via shell "
      "(the Read/Grep tools are already blocked for this — see guard_secrets.py)"),
@@ -313,6 +311,33 @@ _QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
 _DB_CLIENT_RE = re.compile(_DB_CLIENT, re.I)
 
 
+class _GitCommitSecret:
+    """A RULES entry for `git add` / `git commit` naming a secret file. It
+    judges the git command's own arguments, segment by segment: a commit
+    message or -F file that mentions `.env`, or a `.env` written by another
+    command on the same line (`git commit -m wip; echo X > .env`), is not a
+    secret being committed."""
+
+    _GIT = re.compile(
+        r"^\s*(?:[(){]\s*|(?:then|do|else|if|while|until|time|!)\s+)*"
+        r"(?:\w+=(?:\"(?:\\.|[^\"\\])*\"|'[^']*'|\S*)\s+)*"
+        r"git\s+(?:commit|add)\b")
+    # -m/--message/-F/--file and its value, also inside a cluster (`-am wip`).
+    _MESSAGE = re.compile(
+        r"(?<!\S)(?:--(?:message|file)(?:=|\s+)|-[a-zA-Z]*[mF]\s*)"
+        r"(?:\"(?:\\.|[^\"\\])*\"|'[^']*'|\S+)")
+    _SECRET = re.compile(
+        r"\.env\b|\.env\.|id_rsa|\.pem\b|credentials\.json|secrets?\.(?:json|ya?ml)")
+
+    def search(self, command: str):
+        for seg in _segments(command):
+            if self._GIT.match(seg):
+                m = self._SECRET.search(self._MESSAGE.sub(" ", seg))
+                if m:
+                    return m
+        return None
+
+
 DB_RULES: list[tuple] = [
     (_PerSegment(r"\bsupabase\s+db\s+reset\b"),
      "destructive database operation (supabase db reset)"),
@@ -346,6 +371,7 @@ DB_RULES: list[tuple] = [
      "destructive database operation (docker compose down -v deletes database volumes)"),
 ]
 RULES += DB_RULES
+RULES.append((_GitCommitSecret(), "committing a secret or environment file"))
 
 
 # Absolute-path write targets. The ownership hook only sees Write/Edit/
