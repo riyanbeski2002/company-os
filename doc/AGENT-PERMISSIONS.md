@@ -30,9 +30,13 @@ from `agents/*.md` and `worker.py` rather than trusting this prose.
 | `cfo-advisor` | 1 | none | **no** | `Read,Grep,Glob,Bash` | `Skill`, `WebSearch`, `ListAgents`, `SendMessage` |
 | `coo-advisor` | 1 | none | **no** | `Read,Grep,Glob,Bash` | `Skill`, `WebSearch`, `ListAgents`, `SendMessage` |
 | `pen_test` | 1 | none | **no** | `Read,Grep,Glob,Bash` | `Skill`, `WebSearch`, `ListAgents`, `SendMessage` |
-| `finance-analyst` | 1 | none | yes | n/a (not launched by worker.py's headless path) | `Skill`, `WebSearch`, `ListAgents`, `SendMessage` |
-| `legal-analyst` | 1 | none | **Write only — `Edit` is explicitly disallowed** | n/a | `Skill`, `WebSearch`, `ListAgents`, `SendMessage` |
+| `finance-analyst` (business plugin) | 1 | none | yes | n/a (not launched by worker.py's headless path) | `Skill`, `WebSearch`, `ListAgents`, `SendMessage` |
+| `legal-analyst` (business plugin) | 1 | none | **Write only — `Edit` is explicitly disallowed** | n/a | `Skill`, `WebSearch`, `ListAgents`, `SendMessage` |
 | `product-designer` | 1 | none | Write only (no Bash/Edit) | n/a | `Skill`, `WebSearch`, `ListAgents`, `SendMessage` |
+
+`finance-analyst` and `legal-analyst` ship in the optional business plugin
+(`plugins/business/agents/`), not core `agents/`; load it with
+`claude --plugin-dir plugins/business`.
 
 ## What's consistent across every role
 

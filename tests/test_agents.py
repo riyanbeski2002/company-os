@@ -9,13 +9,23 @@ A finding that only lives in a report comes back. A finding that becomes a test
 does not.
 """
 
+import json
 import unittest
 from pathlib import Path
 
-AGENTS = sorted((Path(__file__).resolve().parent.parent / "agents").glob("*.md"))
+ROOT = Path(__file__).resolve().parent.parent
+BUSINESS_AGENTS_DIR = ROOT / "plugins" / "business" / "agents"
+BUSINESS_ROLES = ("finance-analyst", "legal-analyst")
+AGENTS = sorted((ROOT / "agents").glob("*.md")) + sorted(BUSINESS_AGENTS_DIR.glob("*.md"))
 
 READONLY = {"code-reviewer", "qa-engineer", "security-reviewer",
             "cto-advisor", "ciso-advisor", "cfo-advisor", "coo-advisor"}
+
+
+def agent_path(name: str) -> Path:
+    """Where a role's definition lives: core `agents/`, or the business plugin."""
+    base = BUSINESS_AGENTS_DIR if name in BUSINESS_ROLES else ROOT / "agents"
+    return base / f"{name}.md"
 
 
 def frontmatter(path: Path) -> dict:
@@ -173,7 +183,7 @@ class TestAgentDefinitions(unittest.TestCase):
         for name in ("backend-engineer", "frontend-engineer", "code-reviewer",
                      "qa-engineer", "security-reviewer", "product-designer",
                      "finance-analyst", "legal-analyst"):
-            text = (AGENTS[0].parent / f"{name}.md").read_text(encoding="utf-8")
+            text = agent_path(name).read_text(encoding="utf-8")
             self.assertIn("Keep your own context small", text)
 
 
@@ -208,7 +218,7 @@ class TestResearchPresentOptionsBuild(unittest.TestCase):
 
     def test_every_role_presents_options_before_building_or_deciding(self):
         for name, marker in self.MARKERS.items():
-            text = (AGENTS[0].parent / f"{name}.md").read_text(encoding="utf-8")
+            text = agent_path(name).read_text(encoding="utf-8")
             self.assertIn(marker, text, f"{name}.md is missing its options-first section")
 
     def test_every_role_backs_its_section_with_a_worked_example(self):
@@ -222,8 +232,32 @@ class TestResearchPresentOptionsBuild(unittest.TestCase):
         that every section now has the same concreteness, not just the 3
         that happened to start with it."""
         for name in self.MARKERS:
-            text = (AGENTS[0].parent / f"{name}.md").read_text(encoding="utf-8")
+            text = agent_path(name).read_text(encoding="utf-8")
             self.assertIn("Example:", text, f"{name}.md has no worked example")
+
+
+class TestBusinessPlugin(unittest.TestCase):
+    """finance-analyst and legal-analyst are an optional business plugin, not
+    core roles: core `agents/` must not carry them, and the plugin must be
+    loadable on its own (`claude --plugin-dir plugins/business`)."""
+
+    def test_business_roles_live_only_in_the_plugin(self):
+        for name in BUSINESS_ROLES:
+            self.assertFalse((ROOT / "agents" / f"{name}.md").exists(), name)
+            self.assertTrue((BUSINESS_AGENTS_DIR / f"{name}.md").is_file(), name)
+
+    def test_plugin_manifest_names_the_business_plugin(self):
+        manifest = json.loads(
+            (ROOT / "plugins" / "business" / ".claude-plugin" / "plugin.json")
+            .read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "company-os-business")
+        self.assertEqual(manifest["version"], "0.1.0")
+        self.assertTrue(manifest["description"])
+
+    def test_plugin_readme_explains_how_to_use_it(self):
+        text = (ROOT / "plugins" / "business" / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--plugin-dir", text)
+        self.assertIn("~/.claude/agents", text)
 
 
 class TestInstallDiscoverability(unittest.TestCase):

@@ -1,0 +1,8 @@
+{
+  "name": "company-os-business",
+  "version": "0.1.0",
+  "description": "Optional business roles for company-os: finance-analyst (DCF/LBO/comps, 3-statement models, decks) and legal-analyst (contract and NDA review that assists, never replaces, licensed counsel).",
+  "author": {
+    "name": "Riyan"
+  }
+}

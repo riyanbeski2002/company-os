@@ -402,10 +402,11 @@ boundary to enforce in the first place. See `tests/test_hook_guards.py`.
 
 ```
 .claude-plugin/plugin.json
-agents/          15 roles: company-pm, backend/frontend-engineer,
+agents/          13 roles: company-pm, backend/frontend-engineer,
                  code-reviewer, qa-engineer, security-reviewer, pen_test,
-                 cfo/ciso/coo/cto-advisor, product-designer,
-                 finance-analyst, legal-analyst, video-editor
+                 cfo/ciso/coo/cto-advisor, product-designer, video-editor
+plugins/business/ optional business plugin: finance-analyst, legal-analyst
+                 (its own agents/ and .claude-plugin/plugin.json; see its README)
 hooks/           6 scripts: guard_paths.py · guard_secrets.py ·
                  protect_branches.py · emit_exit.py · policy.py · guard.py
                  (non-Claude harness shim) · plus hooks.json
