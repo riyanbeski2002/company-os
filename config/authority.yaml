@@ -1,0 +1,29 @@
+# The one authority table (D-9): what an agent may do alone, what needs a
+# human, and what no one may do without one. tools/company/authority.py
+# renders it into Claude Code permission patterns
+# (`company authority settings`; worker.sandbox_settings for every worker).
+#
+# A project may ADD patterns in <company_root>/config/authority.yaml; it can
+# never remove one. A project file that omits an entry still gets it.
+#
+#   auto   read, and write inside the task's worktree. Needs no entry: it is
+#          what Claude Code allows by default.
+#   ask    outward-facing or hard to undo: git push, merge to main, deploy,
+#          spend, external messages. A PM session is asked; a headless worker
+#          has nobody to ask, so its ask tier is rendered as deny.
+#   never_without_human
+#          destructive database operations. Enforced by hooks/policy.py
+#          DB_RULES for every actor, with no project override, so nothing is
+#          listed here and a project file's entries for this tier are ignored.
+tiers:
+  auto: []
+  ask:
+    - "Bash(git push:*)"
+    - "Bash(gh pr merge:*)"
+    - "Bash(vercel deploy:*)"
+    - "Bash(vercel --prod:*)"
+    - "Bash(npm publish:*)"
+    - "Bash(gh release create:*)"
+    - "Bash(gh pr comment:*)"
+    - "Bash(gh issue comment:*)"
+  never_without_human: []
