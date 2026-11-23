@@ -20,6 +20,8 @@ other sessions."
 from __future__ import annotations
 
 import json
+import os
+import socket
 import time
 from pathlib import Path
 
@@ -113,6 +115,66 @@ def list_active(company_root: Path) -> list[dict]:
         out.append(record)
     out.sort(key=lambda r: r["age_s"])
     return out
+
+
+class OrchestratorHeld(Exception):
+    """Another actor holds a fresh orchestrator lock."""
+
+    def __init__(self, holder: dict):
+        self.holder = holder
+        super().__init__(f"orchestrator lock held by {holder['actor']!r}")
+
+
+def _lock_path(company_root: Path) -> Path:
+    return Path(company_root) / "state" / "orchestrator.json"
+
+
+def orchestrator(company_root: Path) -> dict | None:
+    """The actor currently orchestrating this checkout, or None. A lock whose
+    holder stopped refreshing it for STALE_AFTER_S is not a holder — a PM that
+    died without calling `done` must not wedge the checkout."""
+    try:
+        record = json.loads(_lock_path(company_root).read_text(encoding="utf-8"))
+        age = time.time() - float(record["ts"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if age > STALE_AFTER_S:
+        return None
+    return {**record, "age_s": round(age)}
+
+
+def acquire_orchestrator(company_root: Path, actor: str,
+                         take_over: str | None = None) -> dict:
+    """Take, or refresh, the one-orchestrator-per-checkout lock. A fresh lock
+    held by someone else raises OrchestratorHeld unless `take_over` gives a
+    reason, which is recorded. The holder refreshing its own lock keeps the
+    reason it originally took over with."""
+    holder = orchestrator(company_root)
+    mine = holder is not None and holder["actor"] == actor
+    if holder and not mine and not (take_over and take_over.strip()):
+        raise OrchestratorHeld(holder)
+    reason = holder.get("take_over_reason") if mine else (take_over or "").strip() or None
+    record = {"actor": actor, "ts": time.time(), "host": socket.gethostname(),
+              "take_over_reason": reason}
+    p = _lock_path(company_root)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+    tmp.write_text(canonical(record), encoding="utf-8")
+    os.replace(tmp, p)  # a concurrent reader never sees a half-written lock
+    return record
+
+
+def release_orchestrator(company_root: Path, actor: str | None) -> bool:
+    """Drop the lock if `actor` holds it. Never releases someone else's."""
+    p = _lock_path(company_root)
+    try:
+        record = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not actor or record.get("actor") != actor:
+        return False
+    p.unlink(missing_ok=True)
+    return True
 
 
 def ping_via_tmux(target: str, message: str, actor: str | None) -> str:
