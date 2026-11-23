@@ -553,6 +553,8 @@ def build_env(repo: Path, company_root: Path, task: dict, actor: str,
         "COMPANY_REPO": str(worktree),
         "COMPANY_MAIN_REPO": str(repo),
         "COMPANY_PROJECT": task.get("project", ""),
+        # Lets hooks/emit_exit.py defer to this process's own WORKER_EXITED.
+        "COMPANY_LAUNCHER_PID": str(os.getpid()),
         "PATH": f"{PLUGIN_ROOT / 'bin'}:{env.get('PATH', '')}",
     })
     if plugin_root is not None:

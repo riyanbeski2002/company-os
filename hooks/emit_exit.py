@@ -31,10 +31,29 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "company"))
 
 
+def _launcher_alive() -> bool:
+    """True while the launcher that spawned this worker is still running.
+
+    SessionEnd fires *before* worker.py writes its own WORKER_EXITED, so the
+    per-session_id check below finds nothing and most sessions logged two
+    exits. While the launcher lives, its event (which carries tokens) is the
+    authoritative one and this hook stays silent; the fallback only matters
+    when the launcher itself died.
+    """
+    try:
+        pid = int(os.environ.get("COMPANY_LAUNCHER_PID", ""))
+        os.kill(pid, 0)
+    except (ValueError, ProcessLookupError):
+        return False
+    except PermissionError:
+        return True  # exists, just not ours to signal
+    return True
+
+
 def main() -> None:
     task_id = os.environ.get("COMPANY_TASK")
     root = os.environ.get("COMPANY_ROOT")
-    if not task_id or not root:
+    if not task_id or not root or _launcher_alive():
         sys.exit(0)
 
     try:
