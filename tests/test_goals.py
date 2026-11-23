@@ -581,7 +581,10 @@ class TestCli(GoalCase):
 
 # --- migration safety (ADR-006 Consequences) ---------------------------------
 
-@unittest.skipUnless((REAL_COMPANY / "events" / "events.jsonl").exists(),
+# A worktree has no derived tasks/ view, and other tests leave a stray
+# events.jsonl there — the log alone is not a real project to replay.
+@unittest.skipUnless((REAL_COMPANY / "events" / "events.jsonl").exists()
+                     and (REAL_COMPANY / "tasks").is_dir(),
                      "no real event log in this checkout")
 class TestRealLogReplaysUnchanged(unittest.TestCase):
     """Against a COPY of this repo's own log: never the live .company/."""
