@@ -1,5 +1,5 @@
 data_classification: INTERNAL
-default_branch: pen-test-native-va
+default_branch: main
 stack:
 - python
 verify: sh tools/test.sh
