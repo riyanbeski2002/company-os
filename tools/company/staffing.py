@@ -98,6 +98,7 @@ def evaluate(config: dict, request: str = "", paths=None,
     """
     fired = []
     downgraded = []
+    keyword_only = []
     gates: list[str] = []
     presentational = config.get("presentational_paths") or []
 
@@ -121,6 +122,11 @@ def evaluate(config: dict, request: str = "", paths=None,
             "matched_path": ph,
             "gates": trigger.get("gates", []),
         })
+        if kw and not ph:
+            # R10: still fires (the bar never drops, D-12) — but surfaced, so
+            # the PM can see which forced gates rest on a word alone.
+            keyword_only.append({"trigger": trigger["name"], "matched_keyword": kw,
+                                 "gates": trigger.get("gates", [])})
         for gate in trigger.get("gates", []):
             if gate not in gates:
                 gates.append(gate)
@@ -138,6 +144,7 @@ def evaluate(config: dict, request: str = "", paths=None,
             recommended_tier = 0
 
     return {"gates": gates, "triggers_fired": fired, "downgraded_triggers": downgraded,
+            "keyword_only_triggers": keyword_only,
             "fast_path": fast_path, "recommended_tier": recommended_tier}
 
 

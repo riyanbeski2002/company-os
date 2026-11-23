@@ -457,9 +457,19 @@ def cmd_plan(args):
     try:
         plan = plan_spec(root, spec, allow_overlap=args.allow_overlap,
                          allow_tier_escalation=args.allow_tier_escalation,
-                         allow_duplicate=args.allow_duplicate)
+                         allow_duplicate=args.allow_duplicate,
+                         require_criteria=not args.allow_no_criteria)
     except ValueError as exc:
         die(str(exc), 1)
+    if plan["ok"] and not args.replace_plan:
+        # ESC-022(2): re-planning a project silently replaced a plan whose
+        # tasks were never staffed, and the PM lost them.
+        lost = _unstaffed_in_saved_plan(root, plan)
+        if lost:
+            plan["ok"] = False
+            plan["refusal"] = (
+                f"unstaffed plan would be overwritten: {', '.join(lost)} — "
+                "run `company staff` first or pass --replace-plan")
     if not plan["ok"]:
         emit(plan, 3)
 
@@ -470,11 +480,28 @@ def cmd_plan(args):
     emit(plan)
 
 
+def _unstaffed_in_saved_plan(root: Path, plan: dict) -> list[str]:
+    """Ids in the project's saved plan with no TASK_CREATED in the log that
+    the new plan drops. Ids the new plan keeps are not lost, just re-planned."""
+    saved = root / "projects" / f"{plan['project']}.json"
+    if not saved.exists():
+        return []
+    try:
+        old = json.loads(saved.read_text(encoding="utf-8")).get("tasks") or []
+    except ValueError:
+        return []
+    created = taskstate.load(root, EventLog(root).read())
+    keep = {t["id"] for t in plan["tasks"]}
+    return [t["id"] for t in old if t["id"] not in created and t["id"] not in keep]
+
+
 def plan_spec(root: Path, spec: dict, *, allow_overlap: bool = False,
-              allow_tier_escalation: bool = False, allow_duplicate: bool = False) -> dict:
+              allow_tier_escalation: bool = False, allow_duplicate: bool = False,
+              require_criteria: bool = False) -> dict:
     """The body of `company plan`, callable by `company routine fire`: the
     staffing plan for `spec`, with `ok` False and a `refusal` when a check
-    refuses it. Writes nothing. Raises ValueError for a malformed spec or a
+    refuses it. `require_criteria` (R7, `company plan` only) refuses a tier-2
+    task with no acceptance_criteria. Writes nothing. Raises ValueError for a malformed spec or a
     goal that can't be linked."""
     import staffing
     cfg = staffing.load_config(root, "risk-triggers.yaml")
@@ -492,7 +519,7 @@ def plan_spec(root: Path, spec: dict, *, allow_overlap: bool = False,
     if not tasks:
         raise ValueError("plan spec needs a non-empty 'tasks' list")
 
-    planned, forced, unreasoned_escalations = [], [], []
+    planned, forced, unreasoned_escalations, keyword_only_gates = [], [], [], []
     for task in tasks:
         verdict = staffing.evaluate(cfg, f"{request} {task.get('title', '')}",
                                     task.get("owned_globs"),
@@ -525,6 +552,12 @@ def plan_spec(root: Path, spec: dict, *, allow_overlap: bool = False,
             task["goal"] = goal
         task["triggers_fired"] = [t["trigger"] for t in verdict["triggers_fired"]]
         task["fast_path"] = verdict["fast_path"]
+        if verdict["keyword_only_triggers"]:
+            task["keyword_only_triggers"] = verdict["keyword_only_triggers"]
+            keyword_only_gates += [
+                {"task": task["id"], "trigger": k["trigger"],
+                 "keyword": k["matched_keyword"], "gates": k["gates"]}
+                for k in verdict["keyword_only_triggers"]]
         if verdict["downgraded_triggers"]:
             # A keyword matched but every owned path was presentational
             # content -- recorded on the task itself, not just the one-off
@@ -591,6 +624,7 @@ def plan_spec(root: Path, spec: dict, *, allow_overlap: bool = False,
         "project": project, "request": request, "tasks": planned,
         "staffing": band, "tier2_workers": len(tier2),
         "gates_forced_by_risk_table": forced,
+        "keyword_only_gates": keyword_only_gates,
         "predicted_file_overlap": collisions,
         "tier_escalations_without_reason": unreasoned_escalations,
         "cross_plan_gate_joins": cross_plan_joins,
@@ -602,6 +636,7 @@ def plan_spec(root: Path, spec: dict, *, allow_overlap: bool = False,
         "matching_capabilities": matching_capabilities,
         "task_ids_already_taken": taken,
     }
+    no_criteria = [t["id"] for t in tier2 if not _has_criteria(t)] if require_criteria else []
 
     if taken:
         plan["ok"] = False
@@ -611,6 +646,12 @@ def plan_spec(root: Path, spec: dict, *, allow_overlap: bool = False,
             + " — pick unused ids; `company staff` would reuse the old task's "
             "worktree and branch instead of creating new work"
         )
+    elif no_criteria:
+        plan["ok"] = False
+        plan["refusal"] = (
+            f"tier-2 task(s) without acceptance_criteria: {', '.join(no_criteria)} — "
+            "a worker and its reviewer need a stated bar; add a non-empty "
+            "'acceptance_criteria' list, or pass --allow-no-criteria")
     elif collisions and not allow_overlap:
         plan["ok"] = False
         plan["refusal"] = (
@@ -635,6 +676,11 @@ def plan_spec(root: Path, spec: dict, *, allow_overlap: bool = False,
     else:
         plan["ok"] = True
     return plan
+
+
+def _has_criteria(task: dict) -> bool:
+    crit = task.get("acceptance_criteria")
+    return isinstance(crit, list) and any(str(c).strip() for c in crit)
 
 
 def _task_created_data(task: dict) -> dict:
@@ -2803,6 +2849,11 @@ def build_parser():
     pl.add_argument("--allow-duplicate", action="store_true",
                     help="plan anyway despite a title closely matching a still-live "
                          "task already in this project (finos-5a, cost audit)")
+    pl.add_argument("--allow-no-criteria", action="store_true",
+                    help="plan anyway despite a tier-2 task with no acceptance_criteria (R7)")
+    pl.add_argument("--replace-plan", action="store_true",
+                    help="overwrite the project's saved plan even though it lists "
+                         "tasks never staffed (ESC-022)")
     pl.set_defaults(fn=cmd_plan)
 
     sf = sub.add_parser("staff", help="apply a plan: tasks, branches, worktrees")
