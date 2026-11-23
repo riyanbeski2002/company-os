@@ -10,7 +10,12 @@ parity) implemented 2026-10-30; codex's shim passed the live smoke test
 capability catalogue and the agy output adapter done (2026-10-31). agy and
 opencode stay catalogued only; tasks/todo.md lists what blocks each.
 M4 (providers.yaml, key_ref, redaction, classification gate) implemented
-2026-10-31 for the claude harness; see §4.5 "As built". M5 not started.
+2026-10-31 for the claude harness; see §4.5 "As built". M5 part 1 and run 1 are
+done; agy is installed but parked (see Frozen, below).
+
+**Frozen (D-5, 2026-11-22).** Vendor-harness work — codex output-schema, agy,
+opencode, gemini, keychain, M5 run 2 — waits for a trigger (price, outage,
+better model). The seam, parse, guards and consult stay.
 
 Evidence base: a full read of `tools/company/{harness,worker,integrate,gategroup,sessions,slots,eventlog}.py`,
 `config/harness.yaml`, `hooks/*`; a repo-wide sweep for Claude-specific
