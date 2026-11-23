@@ -27,6 +27,7 @@ REGISTRY = {e["id"]: e for e in
 INDEX_UNITS = {u["unit_id"]: u for u in
                yaml.safe_load((ROOT / "config" / "capability-index.yaml").read_text())["units"]}
 AGENTS = {p.stem for p in (ROOT / "agents").glob("*.md")}
+BUSINESS_AGENTS = {p.stem for p in (ROOT / "plugins" / "business" / "agents").glob("*.md")}
 NATIVE_SKILLS = {p.name for p in (ROOT / "skills").iterdir() if p.is_dir()}
 
 
@@ -40,7 +41,7 @@ class MapIntegrityTest(unittest.TestCase):
             kind, ref = e["kind"], e["ref"]
             with self.subTest(id=e["id"]):
                 if kind == "agent":
-                    self.assertIn(ref, AGENTS)
+                    self.assertIn(ref, AGENTS | BUSINESS_AGENTS)
                 elif kind == "native_skill":
                     self.assertIn(ref, NATIVE_SKILLS)
                 elif kind == "catalog_unit":
@@ -847,6 +848,31 @@ class KnownGapsClosedTest(unittest.TestCase):
                 prepared_ids = {a.get("map_id") for a in plan["prepare_actions"]}
                 offered_ids = {c["id"] for c in plan["needs_confirmation"]}
                 self.assertEqual(prepared_ids & offered_ids, set())
+
+
+class BusinessPluginRoutingTest(unittest.TestCase):
+    """finance-analyst and legal-analyst moved to plugins/business. The map
+    routes by role name, so it must not carry a path to either, and the
+    runtime copy under .company/config must not drift from the shipped one."""
+
+    ROLES = ("finance-analyst", "legal-analyst")
+
+    def test_business_roles_resolve_from_the_plugin_not_core(self):
+        for role in self.ROLES:
+            with self.subTest(role=role):
+                self.assertNotIn(role, AGENTS)
+                self.assertIn(role, BUSINESS_AGENTS)
+
+    def test_map_and_playbooks_route_by_role_name_not_path(self):
+        for name in ("capability-map.yaml", "playbooks.yaml"):
+            text = (ROOT / "config" / name).read_text()
+            for role in self.ROLES:
+                self.assertNotIn(f"agents/{role}", text, f"{name} names a path to {role}")
+
+    def test_runtime_config_copies_are_byte_identical(self):
+        for name in ("capability-map.yaml", "playbooks.yaml"):
+            self.assertEqual((ROOT / "config" / name).read_bytes(),
+                             (ROOT / ".company" / "config" / name).read_bytes(), name)
 
 
 if __name__ == "__main__":
