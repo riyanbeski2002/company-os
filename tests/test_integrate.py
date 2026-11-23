@@ -176,3 +176,30 @@ class TestIntegrateRefusesOutOfGlobDiff(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMergeChangesIgnoresIdenticalFiles(unittest.TestCase):
+    """refactor-v3 RF-08, 23 Nov: with several merge bases git chose an old one
+    and the three-dot diff listed tests/test_cliutil.py, byte-identical on both
+    sides, as RF-08's change, refusing it for 'diff outside owned globs'."""
+
+    def test_a_file_identical_on_both_sides_is_not_a_change(self):
+        import subprocess, tempfile
+        from unittest import mock
+        import integrate as integrate_mod
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            def git(*a):
+                subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@t.co"); git("config", "user.name", "t")
+            (repo / "same.txt").write_text("x\n"); (repo / "mine.txt").write_text("a\n")
+            git("add", "-A"); git("commit", "-qm", "base")
+            git("branch", "integration")
+            git("checkout", "-qb", "task/1")
+            (repo / "mine.txt").write_text("b\n")
+            git("commit", "-qam", "own work")
+            with mock.patch.object(integrate_mod, "changed_paths",
+                                   return_value=["same.txt", "mine.txt"]):
+                got = integrate_mod.paths_the_merge_changes(repo, "task/1")
+            self.assertEqual(got, ["mine.txt"])
