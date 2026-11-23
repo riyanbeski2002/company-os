@@ -11,12 +11,5 @@
 
 set -e
 cd "$(git rev-parse --show-toplevel)"
-echo "pre-commit: running the test suite (python3 -m unittest discover -q tests)..."
-# git sets GIT_DIR/GIT_INDEX_FILE/GIT_WORK_TREE for this hook's own commit in
-# progress. Several tests shell out to `git init`/`git worktree add` in their
-# own temp repos; inheriting those vars points that unrelated git command at
-# this commit's (temporary) index, failing with "index file open failed:
-# Not a directory". Unset them so the test suite's git calls are unaffected.
-env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY \
-    -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
-    python3 -m unittest discover -q tests
+echo "pre-commit: running the test suite (tools/test.sh)..."
+exec tools/test.sh

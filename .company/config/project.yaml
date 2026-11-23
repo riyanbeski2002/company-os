@@ -2,6 +2,6 @@ data_classification: INTERNAL
 default_branch: pen-test-native-va
 stack:
 - python
-verify: python3 -m unittest discover -q tests
+verify: sh tools/test.sh
 verify_strategy: python-unittest
 verify_strength: behaviour

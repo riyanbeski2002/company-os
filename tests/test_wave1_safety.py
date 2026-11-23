@@ -102,7 +102,13 @@ class PenTestAuthorization(unittest.TestCase):
                 self.send_response(302); self.send_header("Location", "http://evil.test/x")
                 self.end_headers()
             def log_message(self, *a): pass
-        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        try:
+            srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        except PermissionError:
+            # An implementer's sandbox denies binding even localhost (worker.py
+            # sandbox_settings: only gate roles get allowLocalBinding), so
+            # these run for real in the gate's verify run and on a plain shell.
+            self.skipTest("local port binding denied by the worker sandbox")
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
         return f"http://127.0.0.1:{srv.server_port}/"
@@ -112,20 +118,8 @@ class PenTestAuthorization(unittest.TestCase):
         self.assertEqual(r.status, 302)
 
     def test_redirect_to_an_unlisted_host_is_refused(self):
-        import http.server, threading
-        class H(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(302); self.send_header("Location", "http://evil.test/x")
-                self.end_headers()
-            def log_message(self, *a): pass
-        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        try:
-            with self.assertRaises(core.UnauthorizedTarget):
-                core.Client().request("GET", f"http://127.0.0.1:{srv.server_port}/",
-                                      allow_redirects=True)
-        finally:
-            srv.shutdown(); srv.server_close()
+        with self.assertRaises(core.UnauthorizedTarget):
+            core.Client().request("GET", self._redirector(), allow_redirects=True)
 
     def test_workflow_refuses_before_any_step(self):
         script = ROOT / "skills" / "pen_test" / "scripts" / "workflow.sh"

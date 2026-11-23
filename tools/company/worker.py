@@ -227,6 +227,23 @@ def branch_sha(repo: Path, branch: str | None) -> str:
     return sha
 
 
+def record_implementer_blocked(log: EventLog, actor: str, task: dict, result: dict) -> bool:
+    """An implementer that ends its run with `"blocked": true` gets a
+    TASK_BLOCKED carrying its reason. Before this the claim lived only in
+    detached.json: the task read IN_PROGRESS and nothing watching the log saw
+    it. 22 Nov: all four refactor-v3 workers blocked on a failing pre-commit
+    hook and sat 25h as "in progress"."""
+    so = result.get("structured_output")
+    if not (isinstance(so, dict) and so.get("blocked") is True):
+        return False
+    log.append(make_event(
+        event="TASK_BLOCKED", actor=actor, project=task.get("project", ""),
+        task=task["id"],
+        data={"reason": str(so.get("blocked_reason") or "no reason given")[:500],
+              "source": "structured_output"}))
+    return True
+
+
 def record_verdicts(log: EventLog, gate_key: bytes, role: str, actor: str, project: str,
                     ws_seq: int, tasks: list[dict], result: dict, exit_code: int | None,
                     out_path: Path, commits: dict[str, str],
@@ -1190,6 +1207,8 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
             record_verdicts(log, gate_key, role, actor, task.get("project", ""),
                             started_ev["seq"], [task], result, proc.returncode, out_path,
                             commits)
+        else:
+            record_implementer_blocked(log, actor, task, result)
 
         return {
             "actor": actor, "task": task["id"], "role": role, "branch": branch,
