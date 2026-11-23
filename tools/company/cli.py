@@ -828,6 +828,70 @@ def _emit_detached(proc, root, state, claim_id, actor, extra: dict):
     emit({"ok": True, **out})
 
 
+def _branch_moved(worker_mod, repo, task, tip=None):
+    """(ready, tip) when the task branch has commits its latest
+    IMPLEMENTATION_READY did not name (ESC-022): a gate judges the branch tip,
+    so it would judge work nobody declared ready. None when they agree, there
+    is no READY yet, or the branch can't be read. Short SHAs compare by prefix."""
+    ready = (task.get("evidence") or {}).get("diff")
+    if not ready:
+        return None
+    try:
+        tip = tip or worker_mod.branch_sha(repo, task.get("branch"))
+    except worker_mod.WorkerError:
+        return None
+    return None if tip.startswith(ready) or ready.startswith(tip) else (ready, tip)
+
+
+def _moved_refusal(task_id, ready, tip):
+    return {"task": task_id, "ready": ready, "tip": tip,
+            "fix": f"company event {task_id} IMPLEMENTATION_READY --evidence {tip}"}
+
+
+def _gate_preflight(tasks, task, role, why):
+    """A-10: a solo gate launch of a task that could share one is refused, so a
+    gate is not paid per task by default. The refusal names the fix; an explicit
+    --why is the override (the default packet text doesn't count)."""
+    if role not in GATE_ROLES or why:
+        return None
+    group = task.get("gate_group")
+    if group:
+        members = [t["id"] for t in tasks.values()
+                   if t.get("gate_group") == group and t.get("project") == task.get("project")]
+        if len(members) < 2:
+            return None
+        return {"refusal": f"{task['id']} shares gate_group {group!r} with {len(members) - 1} "
+                           f"other task(s): one gate launch should cover them",
+                "fix": f"company gate-group {group} --role {role}  "
+                       f"(or pass --why to gate {task['id']} alone)"}
+    return {"refusal": f"{task['id']} has no gate_group, so nothing says it can't share its "
+                       f"gate with sibling tasks",
+            "fix": f"give it a gate_group and run `company gate-group <g> --role {role}`, "
+                   f"or pass --why to gate it alone"}
+
+
+def _stop_the_line(root, task, role, events, actor):
+    """R4: refusal body for a relaunch after two environment failures, raising
+    the one escalation that says so (none while one is already open)."""
+    import escalations as esc_mod
+    import stopline
+    hit = stopline.classify(events, task["id"], role)
+    if not hit:
+        return None
+    esc_id = next((e["id"] for e in esc_mod.open_escalations(root).values()
+                   if e.get("task") == task["id"] and e.get("need", "").startswith("stop the line:")),
+                  None)
+    if not esc_id:
+        esc_id = esc_mod.raise_escalation(
+            root, project=task["project"], actor=actor, kind="risk", task=task["id"],
+            need=f"stop the line: fix the environment {role} keeps failing on before "
+                 f"relaunching {task['id']}",
+            detail=hit["reason"])["id"]
+    return {"refusal": f"stop the line: {hit['reason']}", "seqs": hit["seqs"],
+            "escalation": esc_id,
+            "fix": f"repair the environment, then relaunch with --env-fixed '<what you fixed>'"}
+
+
 def cmd_run(args):
     """Launch a Tier-2 worker for one task and supervise it to completion."""
     import packet as packet_mod
@@ -853,6 +917,15 @@ def cmd_run(args):
         taskstate.rebuild(root)
         emit({"ok": False, "task": task["id"], "waiting_on": unmet,
               "hint": "let the dependency publish a CONTRACT_PUBLISHED event, or pass --force"}, 3)
+
+    # Launch preflight (A-10, R4). A dry run launches nothing, so it isn't refused.
+    if not args.dry_run:
+        refusal = _gate_preflight(tasks, task, args.role, args.why)
+        if not refusal and not args.env_fixed:
+            refusal = _stop_the_line(root, task, args.role, events,
+                                     args.actor or task.get("owner") or "pm")
+        if refusal:
+            emit({"ok": False, "task": task["id"], **refusal}, 3)
 
     # ESC-026 (Riyan, 2026-09-11: "go with A"). Computed before render() —
     # not after, where it used to live — because find_handoff needs the
@@ -881,6 +954,13 @@ def cmd_run(args):
         review_sha = _gate_review_sha(repo, root, task, args.role, worker_mod)
     except worker_mod.WorkerError as exc:
         die(str(exc), 1)
+    moved = None if args.dry_run or review_sha is None else _branch_moved(
+        worker_mod, repo, task, tip=review_sha)
+    if moved:
+        emit({"ok": False, **_moved_refusal(task["id"], *moved),
+              "refusal": f"{task['id']}'s branch moved after IMPLEMENTATION_READY "
+                         f"(ready {moved[0]}, tip {moved[1]}): the gate would judge "
+                         f"a commit nobody declared ready"}, 3)
     try:
         body = packet_mod.render(
             task, why=args.why or "Requested by the CEO.",
@@ -913,6 +993,8 @@ def cmd_run(args):
             argv += ["--why", args.why]
         if args.force:
             argv += ["--force"]
+        if args.env_fixed:
+            argv += ["--env-fixed", args.env_fixed]
         if args.max_concurrent:
             argv += ["--max-concurrent", str(args.max_concurrent)]
         if args.model:
@@ -1030,6 +1112,16 @@ def cmd_gate_group(args):
                        for t in group_tasks}
     except worker_mod.WorkerError as exc:
         die(str(exc), 1)
+    moved = []
+    for t in group_tasks:
+        hit = _branch_moved(worker_mod, repo, t, tip=review_shas[t["id"]])
+        if hit:
+            moved.append(_moved_refusal(t["id"], *hit))
+    if moved:
+        emit({"ok": False, "group": args.group, "moved": moved,
+              "refusal": "branch moved after IMPLEMENTATION_READY for "
+                         f"{', '.join(m['task'] for m in moved)}: a gate would judge "
+                         "commits nobody declared ready"}, 3)
     try:
         wt = gategroup.build_group_review(repo, root, args.group, group_tasks, base,
                                           role=args.role, shas=review_shas)
@@ -1173,17 +1265,30 @@ def cmd_status(args):
     early_warning = {k: v for k, v in render.detect_early_warning_tasks(tasks, blockers).items()
                       if k not in stalls}
 
+    import worker as worker_mod
+    moved = {}
+    for t in tasks:
+        hit = None if (t.get("evidence") or {}).get("merged") else \
+            _branch_moved(worker_mod, root.parent, t)
+        if hit:
+            moved[t["id"]] = {"ready": hit[0], "tip": hit[1]}
+
     if args.json:
         emit({"project": project, "progress": render.project_progress(tasks),
               "progress_pct": render.project_progress_pct(tasks),
               "tasks": tasks, "escalations": _escalations(root, project),
-              "stalled": stalls, "early_warning": early_warning})
+              "stalled": stalls, "early_warning": early_warning,
+              "branch_moved_after_ready": moved})
     print(render.status(project or "all projects", tasks, _escalations(root, project), stalls,
                         gate_key=_gate_key(root)))
     if early_warning:
         print("\nEarly warning (not yet critical):")
         for task_id, reason in early_warning.items():
             print(f"  {task_id}: {reason}")
+    for task_id, m in moved.items():
+        print(f"{task_id}: branch moved after IMPLEMENTATION_READY (ready {m['ready']}, "
+              f"tip {m['tip']}) -- company event {task_id} IMPLEMENTATION_READY "
+              f"--evidence {m['tip']}")
     raise SystemExit(0)
 
 
@@ -2707,6 +2812,9 @@ def build_parser():
                          "(required when launching from a `claude -p` PM)")
     rn.add_argument("--force", action="store_true",
                     help="launch even with unmet dependencies")
+    rn.add_argument("--env-fixed", metavar="TEXT",
+                    help="relaunch past a stop-the-line refusal (two environment failures "
+                         "in a row): say what was fixed")
     rn.add_argument("--dry-run", action="store_true",
                     help="render and measure the packet without launching")
     rn.set_defaults(fn=cmd_run)
