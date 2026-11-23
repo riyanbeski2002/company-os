@@ -106,6 +106,15 @@ triggers:
   # ADR-002 closed, found while scoping ADR-006, which is about to add new
   # logic to exactly these two files: an edit there matched no trigger and
   # would have shipped ungated.
+  # 2026-11-22 (A-6): extended to the rest of company-os's own enforcement
+  # code — tools/company/** (gatesig, integrate, gitutil, routines,
+  # escalations, ...), agents/*.md (role prompts), bin/company, the git hooks,
+  # every .company/config/** file, and the config files that set budgets,
+  # harnesses, providers, playbooks, capability mapping, authority and
+  # authorized targets. Each decides who may do what or what gets reviewed, yet
+  # matched no trigger. config/ is listed file by file, never as "config/**":
+  # this table is the plugin default for client repos, where config/ is
+  # ordinary app code.
   - name: governance-mechanism
     keywords: [pretooluse hook, guard_paths, guard_secrets, protect_branches,
               quality-gates.yaml, risk-triggers.yaml, staffing.yaml,
@@ -116,7 +125,13 @@ triggers:
     paths: ["hooks/**", "config/quality-gates.yaml", "config/risk-triggers.yaml",
            "**/.company/config/project.yaml",
            "config/staffing.yaml", "**/worker.py", "**/staffing.py", "**/cli.py",
-           "**/taskstate.py", "**/eventlog.py"]
+           "**/taskstate.py", "**/eventlog.py",
+           "tools/company/**", "agents/*.md", "bin/company", "tools/git-hooks/**",
+           "**/.company/config/**",
+           "config/budgets.yaml", "config/harness.yaml", "config/providers.yaml",
+           "config/playbooks.yaml", "config/capability-map.yaml",
+           "config/capability-registry.yaml", "config/authority.yaml",
+           "config/authorized-targets.yaml"]
     gates: [review, security]
 
   # 2026-08-24, CTO audit: a version bump in a dependency manifest is the
