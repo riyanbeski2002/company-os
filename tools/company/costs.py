@@ -34,6 +34,26 @@ def _backfilled_tokens(events: list[dict]) -> dict:
     return out
 
 
+def dedupe_worker_exits(events: list[dict]) -> list[dict]:
+    """Keep only the LAST WORKER_EXITED per (actor, session_id).
+
+    Historical logs carry two exits for most sessions: the SessionEnd hook's
+    bare fallback, then the launcher's token-carrying one. The later is the
+    real one. Exits without a session_id are all kept; other events and
+    order are untouched.
+    """
+    last = {}
+    for i, ev in enumerate(events):
+        if ev.get("event") == "WORKER_EXITED":
+            sid = (ev.get("data") or {}).get("session_id")
+            if sid:
+                last[(ev.get("actor"), sid)] = i
+    return [ev for i, ev in enumerate(events)
+            if ev.get("event") != "WORKER_EXITED"
+            or not (ev.get("data") or {}).get("session_id")
+            or last[(ev.get("actor"), ev["data"]["session_id"])] == i]
+
+
 def aggregate(events: list[dict], project: str | None = None) -> dict:
     by_actor: dict[str, dict] = {}
     by_task: dict[str, dict] = {}
@@ -46,7 +66,7 @@ def aggregate(events: list[dict], project: str | None = None) -> dict:
     runs_with_backfilled_tokens = 0
     backfilled = _backfilled_tokens(events)
 
-    for ev in events:
+    for ev in dedupe_worker_exits(events):
         if ev.get("event") != "WORKER_EXITED":
             continue
         if project and ev.get("project") != project:
