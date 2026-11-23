@@ -127,7 +127,8 @@ class TestIntegrateMergesTheReviewedCommit(unittest.TestCase):
                                         task="T-1", data={"role": role}),
                              finalize=gatesig.sign_started(self.key, ["T-1"], commits))
         worker.record_verdicts(self.log, self.key, role, actor, "p", ws["seq"], [{"id": "T-1"}],
-                               {"structured_output": {"verdict": "pass"}}, 0,
+                               {"structured_output": {"verdict": "pass", "findings": ["tools/x.py:12 — checked the boundary"],
+                                       "criteria_met": ["c1"]}}, 0,
                                self.root / "out.json", commits)
 
     def _integrate(self):

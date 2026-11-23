@@ -73,7 +73,10 @@ class FakeHarnessCase(unittest.TestCase):
         structured = None
         if verdict:
             structured = {"summary": "s", "blocked": False,
-                          "verdict": "pass" if verdict.endswith("_PASSED") else "fail"}
+                          "verdict": "pass" if verdict.endswith("_PASSED") else "fail",
+                          # a pass must cite evidence (ESC-022)
+                          "findings": ["tools/x.py:12 — checked the boundary"],
+                          "criteria_met": ["c1"]}
         script = Path(self.tmp.name) / "fake_harness.py"
         script.write_text(
             "import json, os, subprocess, sys, time\n"

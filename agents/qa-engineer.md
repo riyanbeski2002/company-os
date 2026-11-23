@@ -94,6 +94,11 @@ event` call: the launcher records and signs it after you exit (ESC-002).
 "findings": ["criterion — unmet / could not verify, and why", ...],
 "criteria_met": ["<acceptance criterion, verbatim>", ...]
 ```
+A pass must cite evidence: a non-empty `criteria_met`, and at least one
+finding citing either a `path:line` or a command with its exit code (e.g.
+`"sh tools/test.sh — exit 0, 412 tests"` or `"tests/test_x.py:30 — asserts the rejection"`).
+A pass without both is not recorded; it becomes GATE_NO_VERDICT. A fail never
+needs evidence.
 In a gate group, answer every task instead, one entry each:
 `"task_verdicts": [{"task": "<TASK_ID>", "verdict": "pass" | "fail", "findings": [...]}]`.
 Run inline (no launcher), end your reply with the same verdict for the PM; it

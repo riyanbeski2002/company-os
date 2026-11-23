@@ -21,6 +21,7 @@ import uuid
 from pathlib import Path
 
 from eventlog import EventLog, EvidenceError, make_event
+import gate_evidence
 import gatesig
 import harness
 import outbox
@@ -270,7 +271,10 @@ def record_verdicts(log: EventLog, gate_key: bytes, role: str, actor: str, proje
     missing = []
     for t in tasks:
         v = verdicts.get(t["id"])
-        if v and (v["verdict"] == "fail" or ran_clean):
+        problem = gate_evidence.pass_problem(role, v) if v and ran_clean else None
+        if problem:  # ESC-022: an uncited pass is no verdict, and no fail either
+            reason = f"pass without evidence: {problem}"
+        elif v and (v["verdict"] == "fail" or ran_clean):
             event = pass_ev if v["verdict"] == "pass" else fail_ev
             commit = commits[t["id"]]
             evidence = {"log": str(out_path), "commit": commit}

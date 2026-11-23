@@ -88,6 +88,10 @@ with no `verdict` is recorded as GATE_NO_VERDICT.
 "verdict": "pass" | "fail",
 "findings": ["severity — issue — location — path from input to impact", ...]
 ```
+A pass must cite evidence: at least one finding containing a `path:line`
+(e.g. `"info — tools/x.py:12 — user input reaches a parameterised query only"`).
+A pass without one is not recorded; it becomes GATE_NO_VERDICT. A fail never
+needs a citation.
 In a gate group, answer every task instead, one entry each:
 `"task_verdicts": [{"task": "<TASK_ID>", "verdict": "pass" | "fail", "findings": [...]}]`.
 Run inline (no launcher), end your reply with the same verdict for the PM; it

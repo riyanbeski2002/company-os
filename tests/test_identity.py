@@ -143,8 +143,10 @@ class TestLauncherSignedVerdicts(unittest.TestCase):
             task=None if group else tasks[0],
             data={"role": role, **({"tasks": tasks} if group else {})}),
             finalize=gatesig.sign_started(self.key, tasks, {t: sha for t in tasks}))
-        out = ({"task_verdicts": [{"task": t, "verdict": verdict} for t in tasks]}
-               if group else {"verdict": verdict})
+        # a pass must cite evidence (ESC-022); one finding satisfies every role
+        cited = {"findings": ["tools/x.py:12 — checked the boundary"], "criteria_met": ["c1"]}
+        out = ({"task_verdicts": [{"task": t, "verdict": verdict, **cited} for t in tasks]}
+               if group else {"verdict": verdict, **cited})
         if verdict is None:
             out = {}
         if blocked:

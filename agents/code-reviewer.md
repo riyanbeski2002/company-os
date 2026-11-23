@@ -116,6 +116,10 @@ event` call: the launcher records and signs it after you exit (ESC-002).
 "verdict": "pass" | "fail",
 "findings": ["file:line — what is wrong and why", ...]
 ```
+A pass must cite evidence: at least one finding containing a `path:line`
+(e.g. `"tools/x.py:12 — checked the boundary: an empty list returns early"`).
+A pass without one is not recorded; it becomes GATE_NO_VERDICT. A fail never
+needs a citation.
 In a gate group, answer every task instead, one entry each:
 `"task_verdicts": [{"task": "<TASK_ID>", "verdict": "pass" | "fail", "findings": [...]}]`.
 Run inline (no launcher), end your reply with the same verdict for the PM; it
