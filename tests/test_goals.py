@@ -598,9 +598,20 @@ class TestRealLogReplaysUnchanged(unittest.TestCase):
         # Views are written by the keyed fold once the log is signed (ESC-002);
         # replay the same way, with the key, when the real repo has one.
         key = REAL_COMPANY / "secrets" / "gate.key"
-        if key.exists():
+        try:
+            key_bytes = key.read_bytes()
+        except OSError:
+            key_bytes = None
+        if key_bytes is not None:
             (self.root / "secrets").mkdir(mode=0o700)
-            shutil.copy(key, self.root / "secrets" / "gate.key")
+            (self.root / "secrets" / "gate.key").write_bytes(key_bytes)
+        elif '"pm_mac"' in (self.root / "events" / "events.jsonl").read_text(encoding="utf-8"):
+            # A signed log whose key this run can't read: `company baseline`
+            # and `integrate` run the suite under Seatbelt (RF-06), which
+            # denies secrets/ by design. An unkeyed replay can't reproduce
+            # keyed views, so there is nothing true to compare here.
+            self.tmp.cleanup()
+            self.skipTest("signed log, signing key unreadable (sandboxed run)")
 
     def tearDown(self):
         self.tmp.cleanup()
