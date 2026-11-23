@@ -684,9 +684,34 @@ def _task_created_data(task: dict) -> dict:
     return data
 
 
+def _check_orchestrator(args) -> None:
+    """One orchestrator per checkout (R9). Called first by staff, run,
+    gate-group, integrate and waive: the holder refreshes its lock, a second
+    session is refused. Skipped inside a worker, and for a caller with no
+    session identity. Identity is $CLAUDE_CODE_SESSION_ID rather than --actor:
+    run/gate-group/integrate use --actor for a worker id or a fixed default,
+    which would make every invocation look like a different orchestrator — and
+    a detached child inherits the session id, so it passes as its holder."""
+    import sessions
+    actor = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if os.environ.get("COMPANY_ACTOR") or not actor:
+        return
+    root = company_root(args)
+    try:
+        sessions.acquire_orchestrator(root, actor)
+    except sessions.OrchestratorHeld as exc:
+        h = exc.holder
+        die(f"another session is orchestrating this checkout: {h['actor']!r} "
+            f"on {h.get('host', '?')}, last active {h['age_s']}s ago. Two "
+            "orchestrators staff overlapping work and merge over each other. "
+            "To take over: company session announce --orchestrator "
+            '--take-over "<reason>"', 3)
+
+
 def cmd_staff(args):
     """Apply a plan: create tasks in the log and their worktrees on disk."""
     import worker as worker_mod
+    _check_orchestrator(args)
     root = company_root(args)
     repo = root.parent
     project = load_project(root, args.project)
@@ -945,6 +970,7 @@ def cmd_run(args):
     import packet as packet_mod
     import worker as worker_mod
 
+    _check_orchestrator(args)
     root = company_root(args)
     repo = root.parent
     events = EventLog(root).read()
@@ -1113,6 +1139,8 @@ def cmd_gate_group(args):
     import worker as worker_mod
     import gategroup
     import packet as packet_mod
+
+    _check_orchestrator(args)
 
     # args.group lands directly in a worktree path and a git branch name
     # (gategroup.py) — unvalidated, "../../anything" would escape
@@ -1366,6 +1394,7 @@ def cmd_integrate(args):
     import staffing
     _refuse_inside_worker(verb="", group="integrate", why=
                           "merging is the PM's decision, never the work being merged")
+    _check_orchestrator(args)
     root = company_root(args)
     repo = root.parent
     tasks = taskstate.load(root)
@@ -2245,6 +2274,7 @@ def cmd_waive(args):
     import worker as worker_mod
     _refuse_inside_worker(verb="", group="waive", why=
                           "waiving a gate is Riyan's decision, never the work's own")
+    _check_orchestrator(args)
     root = company_root(args)
     key = gatesig.load_key(root)
     tasks = taskstate.load(root)
@@ -2686,21 +2716,38 @@ def _session_actor(args) -> str | None:
 
 def cmd_session_announce(args):
     """Record what this top-level session is doing, so a peer session checking
-    `company session list` sees it before staffing overlapping work."""
+    `company session list` sees it before staffing overlapping work. With
+    --orchestrator, also take the checkout's one orchestrator lock."""
     import sessions
     root = company_root(args)
-    globs = [g.strip() for g in args.globs.split(",") if g.strip()] if args.globs else []
-    try:
-        record = sessions.announce(root, _session_actor(args), args.doing, globs)
-    except ValueError as exc:
-        die(str(exc), 1)
-    emit({"ok": True, **record})
+    actor = _session_actor(args)
+    if args.take_over and not args.orchestrator:
+        die("--take-over only applies with --orchestrator", 1)
+    out = {}
+    if args.orchestrator:
+        if not actor:
+            die("an orchestrator needs an actor identity — pass --actor, or run "
+                "where $CLAUDE_CODE_SESSION_ID is set", 1)
+        try:
+            out["orchestrator"] = sessions.acquire_orchestrator(root, actor, args.take_over)
+        except sessions.OrchestratorHeld as exc:
+            h = exc.holder
+            die(f"{h['actor']!r} is orchestrating this checkout (last active "
+                f"{h['age_s']}s ago). To take over, add --take-over \"<reason>\"", 3)
+    if args.doing or not args.orchestrator:
+        globs = [g.strip() for g in args.globs.split(",") if g.strip()] if args.globs else []
+        try:
+            out.update(sessions.announce(root, actor, args.doing, globs))
+        except ValueError as exc:
+            die(str(exc), 1)
+    emit({"ok": True, **out})
 
 
 def cmd_session_list(args):
     root = company_root(args)
     import sessions
-    emit({"ok": True, "sessions": sessions.list_active(root)})
+    emit({"ok": True, "orchestrator": sessions.orchestrator(root),
+          "sessions": sessions.list_active(root)})
 
 
 def cmd_session_done(args):
@@ -2708,7 +2755,8 @@ def cmd_session_done(args):
     root = company_root(args)
     actor = _session_actor(args)
     cleared = sessions.done(root, actor)
-    emit({"ok": True, "actor": actor, "cleared": cleared})
+    released = sessions.release_orchestrator(root, actor)
+    emit({"ok": True, "actor": actor, "cleared": cleared, "released_orchestrator": released})
 
 
 def cmd_session_ping(args):
@@ -3208,7 +3256,12 @@ def build_parser():
     se = sub.add_parser("session", help="who else is active on this checkout, and doing what")
     sesub = se.add_subparsers(dest="sessioncmd", required=True)
     sa = sesub.add_parser("announce", help="record what this session is doing")
-    sa.add_argument("--doing", required=True, help="one line: what this session is working on")
+    sa.add_argument("--doing", help="one line: what this session is working on "
+                                    "(required unless --orchestrator)")
+    sa.add_argument("--orchestrator", action="store_true",
+                    help="take this checkout's one orchestrator lock")
+    sa.add_argument("--take-over", metavar="REASON",
+                    help="with --orchestrator: take the lock from a fresh holder, recording why")
     sa.add_argument("--globs", help="comma-separated globs this session owns, if known")
     sa.add_argument("--actor", help="defaults to $COMPANY_ACTOR or $CLAUDE_CODE_SESSION_ID")
     sa.set_defaults(fn=cmd_session_announce)
