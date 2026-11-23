@@ -1,9 +1,11 @@
 """RF-01: cliutil (worktree-safe root resolution), the verbs/ plug-in
 registry, and the new event names."""
 
+import argparse
 import contextlib
 import io
 import os
+import pkgutil
 import subprocess
 import sys
 import tempfile
@@ -129,7 +131,13 @@ class RegisterAllTests(unittest.TestCase):
         self.assertIn("rf01_bad.noreg", str(cm.exception))
 
     def test_default_package_is_verbs_itself(self):
-        verbs.register_all([])  # ships with __init__.py only: a no-op
+        # Independent of which verb modules exist: real parser, real subparsers.
+        sub = argparse.ArgumentParser().add_subparsers()
+        verbs.register_all(sub)
+        modules = [m for m in pkgutil.iter_modules(verbs.__path__)
+                   if not m.name.startswith("_")]
+        if modules:
+            self.assertTrue(sub.choices, "verb modules registered no subcommand")
 
 
 class ParserAndEventsTests(unittest.TestCase):
