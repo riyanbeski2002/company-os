@@ -20,4 +20,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run the test suite
+        env:
+          # integrate/baseline refuse to run a suite without a Seatbelt
+          # sandbox (macOS only); ubuntu has none, and this checkout is a
+          # throwaway runner with no secrets to protect.
+          COMPANY_ALLOW_UNSANDBOXED_TESTS: "1"
         run: python3 -m unittest discover -q tests

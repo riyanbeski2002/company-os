@@ -27,6 +27,7 @@ import signal
 import subprocess
 from pathlib import Path
 
+import sandboxrun
 from eventlog import EventLog, make_event
 
 # Failure counts, per runner. Falling back to exit code alone is safe but coarse:
@@ -40,8 +41,12 @@ COUNT_PATTERNS = [
 ]
 
 
-def measure(repo: Path, verify: str, timeout: int = 900) -> dict:
+def measure(repo: Path, verify: str, timeout: int = 900,
+            sandbox: str | None = None) -> dict:
     """Run the verify command and describe the result. No judgement, just facts.
+
+    `sandbox` is an SBPL profile (sandboxrun.profile); the command then runs
+    under sandbox-exec. None runs it as-is.
 
     CTO live-reproduced a runaway-process incident: `subprocess.run(...,
     timeout=...)` only kills the immediate shell process on timeout, not any
@@ -51,7 +56,11 @@ def measure(repo: Path, verify: str, timeout: int = 900) -> dict:
     puts the whole tree in its own process group; on timeout we kill the
     group (`os.killpg`), not just the one process Python knows about.
     """
-    proc = subprocess.Popen(verify, shell=True, cwd=str(repo),
+    if sandbox is None:
+        argv, shell = verify, True
+    else:
+        argv, shell = sandboxrun.wrap(verify, sandbox), False
+    proc = subprocess.Popen(argv, shell=shell, cwd=str(repo),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, start_new_session=True)
     try:
@@ -87,6 +96,11 @@ class BaselineInProgress(RuntimeError):
     pass
 
 
+class BaselineSandboxUnavailable(BaselineInProgress):
+    """Cannot run the suite safely here. A BaselineInProgress subclass only so
+    `company baseline` already reports it as a plain refusal."""
+
+
 @contextlib.contextmanager
 def _single_flight(company_root: Path, project: str):
     """Refuse a second concurrent baseline/verify run for the same project
@@ -116,8 +130,14 @@ def record(company_root: Path, repo: Path, *, project: str, verify: str,
            actor: str = "company-cli", ref: str | None = None,
            timeout: int = 900) -> dict:
     """Measure the repo as it stands and write the result to the event log."""
+    try:
+        sandbox_mode, profile = sandboxrun.suite_sandbox(repo, repo, company_root)
+    except sandboxrun.SandboxUnavailable as exc:
+        raise BaselineSandboxUnavailable(
+            f"{exc}: sandbox-exec is missing, so the suite would run with access to "
+            f"secrets. Set {sandboxrun.ALLOW_ENV}=1 to run it anyway.") from exc
     with _single_flight(company_root, project):
-        result = measure(repo, verify, timeout=timeout)
+        result = measure(repo, verify, timeout=timeout, sandbox=profile)
     sha = _head(repo)
     data = {
         "verify": verify,
@@ -125,6 +145,7 @@ def record(company_root: Path, repo: Path, *, project: str, verify: str,
         "failures": result["failures"],
         "green": result["exit_code"] == 0,
         "ref": ref or sha,
+        "sandbox": sandbox_mode,
     }
     log_dir = Path(company_root) / "state"
     log_dir.mkdir(parents=True, exist_ok=True)
