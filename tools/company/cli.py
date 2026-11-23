@@ -28,6 +28,9 @@ from eventlog import (GATE_EVENT, GOAL_EVENTS, ROUTINE_EVENTS, EventLog,  # noqa
 import board  # noqa: E402
 import gatesig  # noqa: E402
 import taskstate  # noqa: E402
+import verbs  # noqa: E402
+from cliutil import (_ensure_signing, _no_commits, _sole_project, company_root,  # noqa: E402,F401
+                     die, emit, find_repo_root, load_project, refuse_inside_worker)
 
 SCAFFOLD = [
     "config", "projects", "tasks", "handoffs", "decisions",
@@ -35,104 +38,7 @@ SCAFFOLD = [
 ]
 
 
-# --- environment ------------------------------------------------------------
-
-def find_repo_root(start: Path | None = None) -> Path:
-    """Locate the git repo root, refusing the two shapes that are never safe."""
-    start = (start or Path.cwd()).resolve()
-    for candidate in [start, *start.parents]:
-        if (candidate / ".git").exists():
-            root = candidate
-            break
-    else:
-        die("not inside a git repository — Company OS requires one")
-
-    if root == Path.home():
-        die(
-            f"refusing to operate on {root} — your home directory is itself a git "
-            f"repository. A worktree operation here would be catastrophic. Run "
-            f"Company OS inside a real project repo."
-        )
-    if _no_commits(root):
-        die(
-            f"refusing to operate on {root} — the repository has no commits, so "
-            f"there is no base to branch task worktrees from. Make an initial "
-            f"commit first."
-        )
-    return root
-
-
-def _no_commits(root: Path) -> bool:
-    import subprocess
-    r = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--verify", "HEAD"],
-        capture_output=True, text=True,
-    )
-    return r.returncode != 0
-
-
-def company_root(args) -> Path:
-    if getattr(args, "root", None):
-        root = Path(args.root).resolve()
-    elif os.environ.get("COMPANY_ROOT"):
-        root = Path(os.environ["COMPANY_ROOT"]).resolve()
-    else:
-        root = find_repo_root() / ".company"
-    _ensure_signing(root)
-    return root
-
-
-def _ensure_signing(root: Path) -> None:
-    """ESC-002: the first `company` command the PM runs on a project (any
-    command, outside a launched worker) creates the signing key, which
-    carries the existing log over as signed snapshots (gatesig.migrate).
-    From then on only PM-signed task state counts. A worker never gets
-    here with a key: $COMPANY_ACTOR is set, and its sandbox can't read or
-    create .company/secrets anyway."""
-    if os.environ.get("COMPANY_ACTOR") or not (root / "events").is_dir() \
-            or gatesig.key_path(root).exists():
-        return
-    try:
-        gatesig.load_key(root, create=True)
-    except (OSError, ValueError):
-        # Can't create it here, or the log is corrupt/torn (doctor and
-        # backup must still run to report that): nothing is signed yet,
-        # and the next command tries again.
-        return
-    taskstate.rebuild(root)  # the views now reflect the signed snapshots
-
-
-def die(msg: str, code: int = 1):
-    print(f"error: {msg}", file=sys.stderr)
-    raise SystemExit(code)
-
-
-def emit(obj, exit_code: int = 0):
-    sys.stdout.write(canonical(obj))
-    raise SystemExit(exit_code)
-
-
-def _sole_project(root: Path) -> str | None:
-    projects = sorted((root / "projects").glob("*.json"))
-    return projects[0].stem if len(projects) == 1 else None
-
-
-def load_project(root: Path, project: str | None) -> str:
-    if project:
-        return project
-    env = os.environ.get("COMPANY_PROJECT")
-    if env:
-        return env
-    sole = _sole_project(root)
-    if sole:
-        return sole
-    # Resolvable only from --project, $COMPANY_PROJECT, or a sole project:
-    # say which projects made it ambiguous (ht-workspace has two, and
-    # `escalate --project-wide` read as if it always demanded --project).
-    known = sorted(p.stem for p in (root / "projects").glob("*.json"))
-    die("--project is required (or set COMPANY_PROJECT)"
-        + (f": {len(known)} projects are configured ({', '.join(known)}), so none "
-           f"is implied" if known else ": no project is configured yet"))
+_refuse_inside_worker = refuse_inside_worker
 
 
 # --- verbs ------------------------------------------------------------------
@@ -2259,20 +2165,6 @@ def cmd_team(args):
 
 # --- goals (ADR-006) -------------------------------------------------------
 
-def _refuse_inside_worker(verb: str, group: str = "goal",
-                          why: str = "goals are set and assessed by Riyan or the PM, "
-                                     "never by the work being measured"):
-    """A launched Tier-2 worker defining its own objective, or grading its own
-    outcome, is self-certification; one scheduling a routine is a worker
-    choosing its own future work. $COMPANY_ACTOR is set only by the launcher,
-    so its presence is the one actor boundary enforceable today."""
-    actor = os.environ.get("COMPANY_ACTOR")
-    if actor:
-        command = " ".join(part for part in ("company", group, verb) if part)
-        die(f"`{command}` refuses to run inside a launched worker "
-            f"($COMPANY_ACTOR={actor!r}) — {why}.", 2)
-
-
 def _json_arg(name: str, raw: str | None):
     if raw is None:
         return None
@@ -3173,6 +3065,7 @@ def build_parser():
     sp.add_argument("--actor", help="defaults to $COMPANY_ACTOR or $CLAUDE_CODE_SESSION_ID")
     sp.set_defaults(fn=cmd_session_ping)
 
+    verbs.register_all(sub)
     return p
 
 

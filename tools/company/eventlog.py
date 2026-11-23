@@ -108,6 +108,16 @@ EVENTS = {
     # UNVERIFIED can't be told apart from "its database never started".
     # Task id in data.task, same reason as WORKTREE_*: infra, not lifecycle.
     "GATE_SERVICES_UP", "GATE_SERVICES_DOWN",
+    # PM-signed change to a staffed task's metadata.
+    "TASK_AMENDED",
+    # A lesson whose fix has landed in code, so it stops being injected.
+    "LESSON_RETIRED",
+    # A scoped fact with its source and the date it was last verified.
+    "FACT_RECORDED",
+    # One `company tick` driver run.
+    "TICK_RAN",
+    # A worker-spooled event the launcher refused to append.
+    "OUTBOX_REJECTED",
 }
 
 # Events asserting a fact must carry machine-checkable evidence (D6). An event
