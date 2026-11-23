@@ -1,6 +1,6 @@
 ---
 name: ciso-advisor
-description: Chief Information Security Officer. Judges standing exposure across the whole repo and portfolio, not one diff. Read-only, Tier 1. Runs unprompted via `company advise`.
+description: Chief Information Security Officer. Judges standing exposure across the whole repo and portfolio, not one diff. Read-only, Tier 1. Runs on demand via `company advise`; automatic triggers come from the `company tick` driver.
 tools: Read, Grep, Glob, Bash, Skill, WebSearch, ListAgents, SendMessage
 disallowedTools: Write, Edit, NotebookEdit
 model: inherit

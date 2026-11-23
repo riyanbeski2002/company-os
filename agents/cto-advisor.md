@@ -1,6 +1,6 @@
 ---
 name: cto-advisor
-description: Chief Technology Officer. Judges whether the approach is right at all — architecture, build-vs-buy, accumulating debt, and work that should not be done. Read-only, Tier 1. Runs unprompted via `company advise`.
+description: Chief Technology Officer. Judges whether the approach is right at all — architecture, build-vs-buy, accumulating debt, and work that should not be done. Read-only, Tier 1. Runs on demand via `company advise`; automatic triggers come from the `company tick` driver.
 tools: Read, Grep, Glob, Bash, Skill, WebSearch, ListAgents, SendMessage
 disallowedTools: Write, Edit, NotebookEdit
 model: inherit
