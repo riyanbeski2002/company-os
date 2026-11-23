@@ -8,6 +8,7 @@ observed here, not the one the worker reported.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -100,11 +101,58 @@ def paths_outside_ownership(paths, task: dict) -> list[dict]:
 
 def changed_paths(repo: Path, branch: str, base: str = INTEGRATION_BRANCH,
                   cwd: Path | None = None) -> list[str]:
-    """Files `branch` changed since it diverged from `base` (three-dot diff)."""
+    """Files `branch` changed since it diverged from `base` (three-dot diff).
+
+    Before the first merge there is no integration branch yet (the worktree
+    is created from main at that point): diff against main then, rather than
+    failing and leaving the caller to guess."""
+    if base == INTEGRATION_BRANCH and _git(
+            repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}",
+            cwd=cwd).returncode != 0:
+        base = "main"
     r = _git(repo, "diff", "--name-only", "--no-renames", f"{base}...{branch}", cwd=cwd)
     if r.returncode != 0:
         raise RuntimeError(f"could not diff {branch} against {base}: {r.stderr.strip()}")
     return [line for line in r.stdout.splitlines() if line]
+
+
+def escaping_symlinks(wt: Path, repo: Path | None = None) -> list[dict]:
+    """Symlinks under `wt` (excluding .git) whose resolved target lies outside it.
+
+    The suite runs in a worktree; a `node_modules -> <main checkout>` link
+    (or .venv, vendor, target...) lets that run write through the link into
+    a tree no gate looked at. Each entry is {"path", "target", "kind"} with
+    kind "dir" or "file". Links are never followed while scanning.
+
+    Links company-os itself creates are exempt: skills/<id> (worker.
+    _link_loaded_skills: a loaded skill, repo/skills/<id> is the same link)
+    and a top-level external/ into the main repo's external/. A link whose
+    target doesn't exist still counts when it points outside: it can be
+    created by the very command about to run.
+    """
+    import worktrees
+    wt_real = os.path.realpath(wt)
+    repo_external = os.path.realpath(Path(repo) / "external") if repo else None
+    out = []
+    for dirpath, dirs, files in os.walk(wt, followlinks=False):
+        if ".git" in dirs:
+            dirs.remove(".git")
+        for name in dirs + files:  # os.walk lists a link-to-dir under dirs, never descends
+            path = Path(dirpath) / name
+            if not path.is_symlink():
+                continue
+            target = os.path.realpath(path)
+            if worktrees._inside(target, wt_real):
+                continue
+            rel = path.relative_to(wt).as_posix()
+            if repo and (
+                    (rel == "external" and target == repo_external)
+                    or (path.parent == Path(wt) / "skills"
+                        and worktrees._is_provisioned(Path(repo), Path(wt), rel, set()))):
+                continue
+            out.append({"path": rel, "target": target,
+                        "kind": "dir" if os.path.isdir(target) else "file"})
+    return sorted(out, key=lambda e: e["path"])
 
 
 def _git(repo: Path, *args, cwd: Path | None = None):
@@ -124,6 +172,23 @@ def ensure_integration_worktree(repo: Path, company_root: Path, base: str = "mai
     if r.returncode != 0:
         raise RuntimeError(f"could not create the integration worktree: {r.stderr.strip()}")
     return wt
+
+
+def _split_links(links: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(directory links to refuse, file links to warn about)."""
+    return ([e for e in links if e["kind"] == "dir"],
+            [e for e in links if e["kind"] != "dir"])
+
+
+def _refuse_links(log, result: dict, task: dict, actor: str, refused: list[dict],
+                  wt: Path, **extra) -> dict:
+    reason = "worktree holds a symlink that escapes it"
+    detail = [f"{e['path']} -> {e['target']}" for e in refused]
+    log.append(make_event(
+        event="TASK_BLOCKED", actor=actor, project=task["project"], task=task["id"],
+        data={"stage": "integration", "reason": reason, "worktree": str(wt),
+              "detail": detail, **extra}))
+    return {**result, "merged": False, "reason": reason, "detail": detail}
 
 
 def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
@@ -157,6 +222,15 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
                     "detail": detail}
         target = commit
     result["commit_reviewed"] = commit
+
+    # Nothing is run in a worktree that links out of it. A file link (.env ->
+    # the main checkout) is only reported; a directory link is the refusal.
+    task_wt = Path(task.get("worktree") or Path(company_root) / "worktrees" / task["id"])
+    links = escaping_symlinks(task_wt, repo) if task_wt.is_dir() else []
+    refused, warnings = _split_links(links)
+    if refused:
+        return _refuse_links(log, result, task, actor, refused, task_wt)
+    result["warnings"] = warnings
 
     # Ownership is enforced on what would actually merge, before merging it.
     # Not bypassable with --force: guard_paths.py has no override either, and
@@ -193,6 +267,14 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
                   "detail": merge.stderr.strip()[:500]}))
         return {**result, "merged": False, "reason": "merge conflict",
                 "detail": merge.stderr.strip()[:500]}
+
+    # The merged tree is what the suite runs in: a symlink the branch carried
+    # in is checked there. Refuse and undo, as for a red suite.
+    refused, more = _split_links(escaping_symlinks(wt, repo))
+    result["warnings"] += [w for w in more if w not in result["warnings"]]
+    if refused:
+        _git(repo, "reset", "--hard", "HEAD~1", cwd=wt)
+        return _refuse_links(log, result, task, actor, refused, wt, merge_reverted=True)
 
     # The suite that decides is the one that runs here, after the merge. Uses
     # baseline.measure() rather than a bare subprocess.run(..., shell=True,
