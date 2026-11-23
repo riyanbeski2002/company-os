@@ -94,7 +94,8 @@ EVENTS = {
     # KNOWN_GAPS.md #7: nothing recorded a live, typed signal between two
     # concurrently running subagents sharing one exploratory subject — a
     # peer falsifying an approach, claiming an angle, or reporting done with
-    # real evidence. board.py folds these; see it for the type vocabulary.
+    # real evidence. The board (board.py) was removed in RF-17 as unused; the
+    # name stays so historical BOARD_NOTE events still replay.
     "BOARD_NOTE",
     # Directive V2 §13-19 (worktrees.py): nothing recorded that company-os
     # created a worktree (so cleanup couldn't tell its own from a human's),
@@ -262,9 +263,6 @@ def validate(event: dict) -> None:
                          f"`company escalate`, which assigns one")
     if name == "ROUTE_OUTCOME":
         _validate_route_outcome(event)
-    if name == "BOARD_NOTE":
-        import board  # lazy: board.py imports EventLog from this module
-        board.validate_note(event.get("data") or {})
 
 
 def _validate_source_ref(ref) -> None:
