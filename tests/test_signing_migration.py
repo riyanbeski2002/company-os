@@ -304,7 +304,9 @@ class TestVerdictHistoryAndLatestWins(SigningCase):
                     finalize=gatesig.sign_started(key, ["TASK-402"], {"TASK-402": sha}))
                 worker.record_verdicts(
                     self.log, key, role, actor, "p", ws["seq"], [{"id": "TASK-402"}],
-                    {"structured_output": {"verdict": verdict} if verdict else {}}, 0,
+                    {"structured_output": ({"verdict": verdict, "criteria_met": ["c1"],
+                                            "findings": ["tools/x.py:12 — checked the boundary"]}
+                                           if verdict else {})}, 0,
                     self.root / "out.json", {"TASK-402": sha}, group_id="m3")
         events = self.log.read()
         self.assertEqual(sum(e["event"] == "GATE_NO_VERDICT" for e in events), 3)
