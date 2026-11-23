@@ -1945,8 +1945,9 @@ READONLY_ROLES = ("cfo-advisor", "ciso-advisor", "cto-advisor", "coo-advisor",
 def cmd_lesson(args):
     """Record a repeatable pattern, or list what's already been recorded.
 
-    `--pattern` present -> record. Absent -> list, oldest first, so a fresh
-    session can check what this repo has already learned before repeating it.
+    `--pattern` present -> record. `--retire` present -> retire a lesson whose
+    fix has landed in code. Absent -> list, oldest first, so a fresh session
+    can check what this repo has already learned before repeating it.
 
     Recording is refused for the 7 read-only officer/reviewer roles: none of
     their prompts document using `company lesson`, and COO's audit caught
@@ -1959,22 +1960,34 @@ def cmd_lesson(args):
     """
     import lessons
     root = company_root(args)
-    if args.pattern:
+    if args.pattern or args.retire:
         actor_for_check = args.actor or os.environ.get("COMPANY_ACTOR") or ""
         if any(actor_for_check == r or actor_for_check.startswith(r + "-") for r in READONLY_ROLES):
             die(f"{actor_for_check!r} is a read-only role and may not record a "
                f"lesson — recording is for company-pm and implementers only. "
                f"If you found something worth proposing, use capability-curator's "
                f"escalation flow instead of exploring against the live event log.", 2)
-        if not args.evidence or not args.fix:
-            die("--pattern requires --evidence and --fix", 1)
+    if args.retire:
+        if not args.enforced or not args.reason:
+            die("--retire requires --enforced <sha> and --reason", 1)
+        try:
+            data = lessons.retire(root, args.retire, enforced=args.enforced,
+                                  reason=args.reason,
+                                  actor=args.actor or os.environ.get("COMPANY_ACTOR"))
+        except ValueError as exc:
+            die(str(exc), 2)
+        emit({"ok": True, **data})
+    elif args.pattern:
+        if not args.evidence or not args.fix or not args.disposition:
+            die("--pattern requires --evidence, --fix and --disposition", 1)
         project = load_project(root, args.project)
         actor = args.actor or os.environ.get("COMPANY_ACTOR")
         try:
             source_ref = lessons.parse_source_ref(args.source_ref) \
                 if args.source_ref else None
             data = lessons.record(root, project=project, pattern=args.pattern,
-                                  evidence=args.evidence, fix=args.fix, actor=actor,
+                                  evidence=args.evidence, fix=args.fix,
+                                  disposition=args.disposition, actor=actor,
                                   skill=args.skill, source_ref=source_ref)
         except ValueError as exc:
             die(str(exc), 2)
@@ -1982,7 +1995,8 @@ def cmd_lesson(args):
     else:
         project = args.project or os.environ.get("COMPANY_PROJECT")
         events = EventLog(root).read()
-        found = lessons.fold(events, project, skill=args.skill)
+        found = lessons.fold(events, project, skill=args.skill,
+                             include_retired=args.include_retired)
         if args.search:
             # The same word-overlap match cmd_plan runs against a task title,
             # run against free text instead; one shared word is enough here.
@@ -1992,7 +2006,8 @@ def cmd_lesson(args):
             overlap = {h["lesson"]: h["overlap"] for h in hits}
             found = sorted((l for l in found if l["id"] in overlap),
                            key=lambda l: -overlap[l["id"]])
-        out = {"ok": True, "lessons": found}
+        out = {"ok": True, "lessons": found,
+               "by_disposition": lessons.count_by_disposition(found)}
         if not args.skill:
             out["skills_needing_a_patch"] = lessons.skills_with_repeated_lessons(events)
         emit(out)
@@ -2984,6 +2999,17 @@ def build_parser():
     ls.add_argument("--pattern", help="what kept happening — provide to record a new lesson")
     ls.add_argument("--evidence", help="what actually happened (required with --pattern)")
     ls.add_argument("--fix", help="the fix that was actually applied (required with --pattern)")
+    ls.add_argument("--disposition",
+                    help="where the fix lives (required with --pattern): enforced:<sha> — "
+                         "a commit whose code now prevents the pattern — or prose-debt, "
+                         "when only prose says not to")
+    ls.add_argument("--retire", metavar="LESSON_ID",
+                    help="retire a lesson whose fix has landed in code (needs --enforced "
+                         "and --reason); retired lessons leave packets and plan matching")
+    ls.add_argument("--enforced", help="with --retire: the commit SHA that enforces it")
+    ls.add_argument("--reason", help="with --retire: why this lesson is done")
+    ls.add_argument("--include-retired", action="store_true",
+                    help="list mode: also show retired lessons")
     ls.add_argument("--actor")
     ls.add_argument("--project")
     ls.add_argument("--skill", help="tag this lesson to the skill/agent it's about — "

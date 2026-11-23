@@ -630,11 +630,19 @@ but something that would bite the next task or the next project the same
 way — record it before your turn ends:
 
 ```
-company lesson --pattern "..." --evidence "..." --fix "..." --skill "<name, if the correction is about a specific skill/agent>"
+company lesson --pattern "..." --evidence "..." --fix "..." --disposition "enforced:<sha>|prose-debt" --skill "<name, if the correction is about a specific skill/agent>"
 ```
 
 `--pattern` is what kept happening, `--fix` is what you actually changed,
-`--evidence` is what proves it happened. This is durable and queryable by any
+`--evidence` is what proves it happened. `--disposition` is required and says
+where the fix lives: `enforced:<sha>` when a commit's code now prevents the
+pattern, `prose-debt` when only prose (a prompt, a doc) says not to. Prose is
+the weakest fix: a prose-debt lesson that overlaps an unretired one comes back
+with `repeat_of` and a `next_step` — file a task for the code owner to enforce
+it in code (no escalation; that is a task, not a ping to Riyan). Once the code
+lands, `company lesson --retire <lesson-id> --enforced <sha> --reason "..."`
+retires it so it stops appearing in packets and plan matching
+(`company lesson --include-retired` still shows it). This is durable and queryable by any
 future session on this repo — check `company lesson` (no args) at the start
 of a run for anything already learned here before repeating it. A correction
 that only lives in this transcript will happen again on the next one.
