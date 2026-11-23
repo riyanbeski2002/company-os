@@ -310,6 +310,37 @@ def model_policy(config: dict, tier: int, gated: bool, role: str | None = None) 
     return base
 
 
+# Events that mean a build attempt on a task did not meet the bar. A gate's
+# own no-verdict (GATE_NO_VERDICT) is the reviewer's failure, not the
+# build's, so it is not here.
+BUILD_FAILURE_EVENTS = ("REVIEW_FAILED", "QA_FAILED", "SECURITY_REVIEW_FAILED", "TASK_FAILED")
+
+
+def retry_policy(config: dict, events: list, task_id: str) -> tuple[dict, str] | None:
+    """The rebuild row, if this task has already failed once (Riyan,
+    2026-11-19: the plan is made on opus and covers everything, so a build
+    starts on sonnet; only a build that didn't meet the bar moves up).
+    Returns (row, reason) or None.
+
+    A repo's .company/config/staffing.yaml copy replaces the plugin's whole
+    file, and most copies predate this row — so a copy that doesn't mention
+    `tier2_retry` falls back to the plugin default's row. A repo turns the
+    escalation off by setting `tier2_retry: null` (or `{}`)."""
+    policy = (config or {}).get("policy") or {}
+    if "tier2_retry" in policy:
+        row = policy["tier2_retry"]
+    else:
+        default = PLUGIN_CONFIG / "staffing.yaml"
+        import yaml
+        row = ((yaml.safe_load(default.read_text(encoding="utf-8")) or {})
+               .get("policy") or {}).get("tier2_retry") if default.exists() else None
+    if not row:
+        return None
+    for e in reversed(events):
+        if e.get("task") == task_id and e.get("event") in BUILD_FAILURE_EVENTS:
+            return dict(row), f"rebuild after {e['event']} (seq {e.get('seq')})"
+    return None
+
 # --- duplicate staffing detection (cost audit, 2026-09-14) ------------------
 #
 # finos-5a, real incident: the same admin-self-attach fix was staffed three

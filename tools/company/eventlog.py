@@ -108,6 +108,16 @@ EVENTS = {
     # UNVERIFIED can't be told apart from "its database never started".
     # Task id in data.task, same reason as WORKTREE_*: infra, not lifecycle.
     "GATE_SERVICES_UP", "GATE_SERVICES_DOWN",
+    # PM-signed change to a staffed task's metadata.
+    "TASK_AMENDED",
+    # A lesson whose fix has landed in code, so it stops being injected.
+    "LESSON_RETIRED",
+    # A scoped fact with its source and the date it was last verified.
+    "FACT_RECORDED",
+    # One `company tick` driver run.
+    "TICK_RAN",
+    # A worker-spooled event the launcher refused to append.
+    "OUTBOX_REJECTED",
 }
 
 # Events asserting a fact must carry machine-checkable evidence (D6). An event
@@ -467,8 +477,28 @@ class EventLog:
         seq this way (gatesig.sign_started).
         """
         validate(event)
+        outbox = os.environ.get("COMPANY_OUTBOX")
+        if outbox:
+            return self._spool(event, Path(outbox))
         with self._locked():
             return self.append_held(event, finalize)
+
+    def _spool(self, event: dict, outbox: Path) -> dict:
+        """ESC-018: a sandboxed worker never opens events.jsonl — it can't
+        truncate a later FAILED to revive an earlier signed pass. Its events
+        go to a per-launch outbox file the launcher ingests (outbox.ingest)
+        after the process exits, which re-validates and appends them.
+        `finalize` is not run: only the launcher signs, and it never spools."""
+        line = compact(event)
+        if "\n" in line:
+            raise ValueError("event serialized to more than one line")
+        outbox.parent.mkdir(parents=True, exist_ok=True)
+        with open(outbox, "a", encoding="utf-8") as fh:
+            _flock_with_timeout(fh)
+            fh.write(line + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        return {**event, "seq": None, "spooled": True}
 
     def append_held(self, event: dict, finalize=None) -> dict:
         """append() for a caller already inside `_locked()` (several events

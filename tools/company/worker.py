@@ -17,11 +17,13 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from eventlog import EventLog, EvidenceError, make_event
 import gatesig
 import harness
+import outbox
 import providers
 import staffing
 
@@ -436,7 +438,10 @@ def _link_loaded_skills(repo: Path, wt: Path) -> None:
 # off cli.py/eventlog.py/taskstate.py/goals.py/escalations.py/sessions.py,
 # not guessed. Everything else under .company/ (worktrees of OTHER tasks,
 # config, state/workers' pid files) stays unwritable.
-SANDBOX_WRITABLE = ("events", "tasks", "goals", "handoffs", "escalations", "state/sessions")
+# `events` is deliberately absent (ESC-018): a worker that could write
+# events.jsonl could truncate a later FAILED off it and revive an earlier
+# signed pass. Its events go to a per-launch outbox (make_outbox) instead.
+SANDBOX_WRITABLE = ("tasks", "goals", "handoffs", "escalations", "state/sessions")
 
 # A third-party report describes Seatbelt write policies widening when a
 # workspace path contains glob syntax. Claude Code 2.1.308 documents that it
@@ -445,8 +450,22 @@ SANDBOX_WRITABLE = ("events", "tasks", "goals", "handoffs", "escalations", "stat
 _GLOB_CHARS = set("*?[]{}")
 
 
+def make_outbox(company_root: Path, actor: str) -> Path:
+    """A fresh per-launch outbox directory — fresh so one worker can't read,
+    pre-seed or race another's. Returns the file COMPANY_OUTBOX names."""
+    box = Path(company_root).resolve() / "outbox" / f"{actor}-{uuid.uuid4().hex}"
+    box.mkdir(parents=True)
+    return box / "events.jsonl"
+
+
+def ingest_outbox(company_root: Path, box: Path, *, actor: str, task_ids, project: str) -> None:
+    """Launcher-side, after the worker process is gone (also if it was killed
+    on timeout) and before WORKER_EXITED or any verdict is recorded."""
+    outbox.ingest(company_root, box, actor=actor, task_ids=task_ids, project=project)
+
+
 def sandbox_settings(company_root: Path, workdir: Path,
-                     role: str | None = None) -> dict:
+                     role: str | None = None, outbox_dir: Path | None = None) -> dict:
     """Per-launch Claude Code sandbox policy (passed via `--settings`).
 
     The sandbox confines every Bash call — and every child it spawns:
@@ -454,7 +473,8 @@ def sandbox_settings(company_root: Path, workdir: Path,
     command-string regexes in hooks/protect_branches.py cannot. Writes are
     allowed only in `workdir` (the launch cwd, which Claude Code grants
     implicitly; it also grants a worktree's own git metadata so commits
-    work) plus SANDBOX_WRITABLE. .company/secrets is unreadable from Bash
+    work) plus SANDBOX_WRITABLE and `outbox_dir`, where the worker's events
+    are spooled (never events.jsonl itself). .company/secrets is unreadable from Bash
     (guard_secrets.py only covers the Read/Grep tools).
 
     failIfUnavailable + allowUnsandboxedCommands=false are the load-bearing
@@ -464,6 +484,8 @@ def sandbox_settings(company_root: Path, workdir: Path,
     """
     company_root = Path(company_root).resolve()
     writable = [company_root / d for d in SANDBOX_WRITABLE]
+    if outbox_dir:
+        writable.append(Path(outbox_dir).resolve())
     secrets = company_root / "secrets"
     for path in (Path(workdir).resolve(), *writable, secrets):
         if _GLOB_CHARS & set(str(path)):
@@ -553,6 +575,8 @@ def build_env(repo: Path, company_root: Path, task: dict, actor: str,
         "COMPANY_REPO": str(worktree),
         "COMPANY_MAIN_REPO": str(repo),
         "COMPANY_PROJECT": task.get("project", ""),
+        # Lets hooks/emit_exit.py defer to this process's own WORKER_EXITED.
+        "COMPANY_LAUNCHER_PID": str(os.getpid()),
         "PATH": f"{PLUGIN_ROOT / 'bin'}:{env.get('PATH', '')}",
     })
     if plugin_root is not None:
@@ -1074,7 +1098,8 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
         log = EventLog(company_root)
         wt, branch = ensure_worktree(repo, company_root, task)
         _check_project(harness_spec, wt)
-        sandbox = sandbox_settings(company_root, wt, role)
+        box = make_outbox(company_root, actor)
+        sandbox = sandbox_settings(company_root, wt, role, box.parent)
         plugin_root = launch_plugin_root(repo)  # before WORKER_STARTED: a failed export never starts
         # Before WORKER_STARTED too: a failed `up` never starts the gate.
         services = start_gate_services(repo, company_root, role, actor, task.get("project", ""),
@@ -1086,6 +1111,12 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
 
         policy_cfg = staffing.load_config(company_root, "staffing.yaml")
         policy = dict(staffing.model_policy(policy_cfg, tier=2, gated=bool(task.get("gates")), role=role))
+        model_reason = "first build" if role not in GATE_VERDICT_EVENTS else "gate"
+        if role not in GATE_VERDICT_EVENTS:
+            retry = staffing.retry_policy(policy_cfg, log.read(), task["id"])
+            if retry:
+                policy.update(retry[0])
+                model_reason = retry[1]
         if model_override:
             policy["model"] = model_override
         if effort_override:
@@ -1093,7 +1124,8 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
 
         event_data = {"role": role, "tier": 2, "branch": branch, "worktree": str(wt),
                       "timeout_s": timeout, "model": policy.get("model"),
-                      "effort": policy.get("effort"), "harness": harness_spec["_name"],
+                      "effort": policy.get("effort"), "model_reason": model_reason,
+                      "harness": harness_spec["_name"],
                       "guards": harness_spec["_guards"],
                       "provider": harness_spec["_provider"]["_name"]}
         if model_override or effort_override or skip_permissions:
@@ -1122,6 +1154,7 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
                         thinking=bool(policy.get("thinking", True)), harness_spec=harness_spec,
                         allowed_tools=role_tools(role), plugin_root=plugin_root,
                         extra_env=services and services["inject"])
+        env["COMPANY_OUTBOX"] = str(box)
 
         started = time.monotonic()
         with open(out_path, "w") as out, open(err_path, "w") as err:
@@ -1165,6 +1198,8 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
         # it. (The `finally` call is then a no-op safety net.)
         elapsed = round(time.monotonic() - started, 1)
         stop_gate_services(services)
+        ingest_outbox(company_root, box, actor=actor, task_ids=[task["id"]],
+                      project=task.get("project", ""))
         result = _read_result(out_path, harness_spec, proc.returncode)
         session_id = result.get("session_id")
         if session_id:
@@ -1261,7 +1296,8 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
         policy_cfg = staffing.load_config(company_root, "staffing.yaml")
         policy = staffing.model_policy(policy_cfg, tier=2, gated=True, role=role)
         task_ids = [t["id"] for t in tasks]
-        sandbox = sandbox_settings(company_root, worktree, role)
+        box = make_outbox(company_root, actor)
+        sandbox = sandbox_settings(company_root, worktree, role, box.parent)
         plugin_root = launch_plugin_root(repo)  # before WORKER_STARTED: a failed export never starts
         # Per role: the group's three gates run concurrently, so each needs
         # its own service instance or one gate's `down` kills another's DB.
@@ -1289,6 +1325,7 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
                         allowed_tools=role_tools(role), plugin_root=plugin_root,
                         extra_env=services and services["inject"])
         env.pop("COMPANY_TASK", None)  # no single task — the worker cites task ids itself
+        env["COMPANY_OUTBOX"] = str(box)
 
         worker_input = packet + _services_note(services)
         if not harness_spec.get("native_agent_loading"):
@@ -1324,6 +1361,7 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
         # it. (The `finally` call is then a no-op safety net.)
         elapsed = round(time.monotonic() - started, 1)
         stop_gate_services(services)
+        ingest_outbox(company_root, box, actor=actor, task_ids=task_ids, project=project)
         result = _read_result(out_path, harness_spec, proc.returncode)
         session_id = result.get("session_id")
         if session_id:
@@ -1475,7 +1513,8 @@ def launch_readonly(repo: Path, company_root: Path, project: str, packet: str,
     out_path, err_path = state / "stdout.json", state / "stderr.log"
     cwd = state / "cwd"
     cwd.mkdir(exist_ok=True)
-    sandbox = sandbox_settings(company_root, cwd, role)
+    box = make_outbox(company_root, actor)
+    sandbox = sandbox_settings(company_root, cwd, role, box.parent)
 
     policy_cfg = staffing.load_config(company_root, "staffing.yaml")
     policy = staffing.model_policy(policy_cfg, tier=1, gated=False, role=role)
@@ -1493,6 +1532,7 @@ def launch_readonly(repo: Path, company_root: Path, project: str, packet: str,
                      thinking=bool(policy.get("thinking", True)), harness_spec=harness_spec,
                      allowed_tools=READONLY_TOOLS)
     env.pop("COMPANY_TASK", None)   # not task-scoped; nothing to own
+    env["COMPANY_OUTBOX"] = str(box)
 
     cmd = harness.build_command(
         harness_spec, role=role, plugin_root=PLUGIN_ROOT,
@@ -1521,6 +1561,7 @@ def launch_readonly(repo: Path, company_root: Path, project: str, packet: str,
             timed_out = True
 
     elapsed = round(time.monotonic() - started, 1)
+    ingest_outbox(company_root, box, actor=actor, task_ids=[], project=project)
     result = _read_result(out_path, harness_spec, proc.returncode)
     log.append(make_event(
         event="WORKER_EXITED", actor=actor, project=project,
