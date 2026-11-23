@@ -21,6 +21,7 @@ import uuid
 from pathlib import Path
 
 from eventlog import EventLog, EvidenceError, make_event
+import authority
 import gate_evidence
 import gatesig
 import harness
@@ -535,7 +536,11 @@ def sandbox_settings(company_root: Path, workdir: Path,
     # --setting-sources loads the worktree's own .claude/settings*.json, which
     # the implementer can commit; `disableAllHooks: true` there would switch
     # off every guard. --settings outranks project and local settings.
-    return {"sandbox": policy, "disableAllHooks": False}
+    # The authority table's ask tier is deny here: a headless worker has
+    # nobody to ask (D-9, authority.py).
+    return {"sandbox": policy, "disableAllHooks": False,
+            "permissions": authority.claude_permissions(
+                authority.load(company_root), "worker")}
 
 
 def build_env(repo: Path, company_root: Path, task: dict, actor: str,
