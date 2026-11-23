@@ -6,6 +6,7 @@ Now EventLog.append spools to $COMPANY_OUTBOX, and only the launcher's
 outbox.ingest appends the lines it accepts.
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -124,8 +125,9 @@ class TestIngest(OutboxCase):
         self.assertEqual(self.names(), ["OUTBOX_REJECTED", "OUTBOX_REJECTED"])
         first, second = self.rejections()
         self.assertEqual((first["line_no"], second["line_no"]), (1, 2))
-        self.assertEqual(first["event"]["event"], "REVIEW_PASSED")
+        self.assertIn("REVIEW_PASSED", first["reason"])
         self.assertIn("not an event a worker may write", first["reason"])
+        self.assertNotIn("event", first)  # never the line itself
 
     def test_another_tasks_event_is_rejected(self):
         self.spool(ready(task="T-2"))
@@ -168,6 +170,136 @@ class TestIngest(OutboxCase):
             with self.assertRaises(RuntimeError):
                 outbox.ingest(self.root, self.box, actor="be-1", task_ids=["T-1"],
                               project="p")
+
+
+class TestHostileOutbox(OutboxCase):
+    """RF-09: the outbox is worker-controlled. A symlink planted at it must
+    never get the target's bytes into events.jsonl (signing-key exfiltration
+    and PM-signed event forgery), and a noisy one can't flood the log."""
+
+    KEY = "k3y-" + "0123456789abcdef" * 4
+
+    def setUp(self):
+        super().setUp()
+        self.secrets = self.root / "secrets"
+        self.secrets.mkdir()
+        self.key = self.secrets / "gate.key"
+        self.key.write_text(self.KEY + "\n")
+        self.box.parent.mkdir(parents=True)
+
+    def log_text(self):
+        return self.log.path.read_text() if self.log.path.exists() else ""
+
+    def assertRefused(self, fragment):
+        self.assertEqual(self.ingest(), {"accepted": 0, "rejected": 1})
+        (data,) = self.rejections()
+        self.assertIn(fragment, data["reason"])
+        self.assertEqual(self.names(), ["OUTBOX_REJECTED"])
+        self.assertNotIn(self.KEY, self.log_text())
+        return data
+
+    def test_a_symlink_outbox_never_puts_the_targets_bytes_in_the_log(self):
+        self.box.symlink_to(self.key)
+        self.assertRefused("symlink")
+        self.assertNotIn("k3y-", self.log_text())
+
+    def test_a_symlink_to_a_valid_event_file_is_not_ingested(self):
+        target = self.secrets / "forged.jsonl"
+        target.write_text(compact(ready()) + "\n")
+        self.box.symlink_to(target)
+        self.assertRefused("symlink")
+
+    def test_a_dangling_symlink_is_refused(self):
+        self.box.symlink_to(self.root / "nowhere")
+        self.assertRefused("symlink")
+
+    def test_a_symlinked_outbox_directory_is_refused(self):
+        real = self.root / "elsewhere"
+        real.mkdir()
+        (real / "events.jsonl").write_text(compact(ready()) + "\n")
+        self.box.parent.rmdir()
+        self.box.parent.symlink_to(real)
+        self.assertRefused("symlink")
+
+    def test_a_symlinked_ancestor_is_refused(self):
+        real = self.root / "real-outbox"
+        (self.root / "outbox" / "be-1-abc").rmdir()
+        (self.root / "outbox").rmdir()
+        real.mkdir()
+        (real / "be-1-abc").mkdir()
+        (real / "be-1-abc" / "events.jsonl").write_text(compact(ready()) + "\n")
+        (self.root / "outbox").symlink_to(real)
+        self.assertRefused("symlink")
+
+    def test_a_fifo_is_refused_without_blocking(self):
+        os.mkfifo(self.box)
+        self.assertRefused("not a regular file")
+
+    def test_a_directory_is_refused(self):
+        self.box.mkdir()
+        self.assertRefused("not a regular file")
+
+    def test_a_hard_link_to_another_file_is_refused(self):
+        os.link(self.key, self.box)
+        self.assertRefused("hard link")
+
+    def test_a_file_owned_by_someone_else_is_refused(self):
+        self.spool(ready())
+        with mock.patch.object(outbox.os, "geteuid", return_value=os.geteuid() + 1):
+            self.assertRefused("not owned")
+
+    def test_an_oversize_outbox_is_refused(self):
+        self.spool(ready())
+        with mock.patch.object(outbox, "MAX_OUTBOX_BYTES", 10):
+            self.assertRefused("larger than")
+
+    def test_an_outbox_that_grew_past_the_cap_while_read_is_refused(self):
+        self.spool(ready())
+        size = self.box.stat().st_size
+        real_fstat = os.fstat
+
+        def small(fd):  # fstat reported a size under the cap, then it grew
+            return os.stat_result(
+                tuple(real_fstat(fd))[:6] + (1,) + tuple(real_fstat(fd))[7:])
+
+        with mock.patch.object(outbox, "MAX_OUTBOX_BYTES", size - 1), \
+                mock.patch.object(outbox.os, "fstat", side_effect=small):
+            self.assertRefused("larger than")
+
+    def test_a_refused_outbox_outside_the_company_root_is_refused(self):
+        other = Path(os.path.realpath(self.tmp.name)) / "elsewhere.jsonl"
+        other.write_text(compact(ready()) + "\n")
+        self.box = other
+        self.assertRefused("outside")
+
+    def test_a_rejected_line_is_never_quoted(self):
+        secret = "s3cret-" + "f" * 40
+        self.spool(secret, json.dumps({"event": "REVIEW_PASSED", "note": secret}))
+        self.assertEqual(self.ingest(), {"accepted": 0, "rejected": 2})
+        for data, raw in zip(self.rejections(), [secret, json.dumps(
+                {"event": "REVIEW_PASSED", "note": secret})]):
+            self.assertEqual(set(data), {"reason", "line_no", "bytes", "sha256"})
+            self.assertEqual(data["bytes"], len(raw))
+            self.assertEqual(data["sha256"], hashlib.sha256(raw.encode()).hexdigest())
+        self.assertNotIn(secret, self.log_text())
+
+    def test_past_the_cap_bad_lines_yield_one_summary(self):
+        bad = 7
+        self.spool(*["not json %d" % i for i in range(bad)], ready())
+        with mock.patch.object(outbox, "MAX_REJECTIONS", 3):
+            self.assertEqual(self.ingest(), {"accepted": 1, "rejected": bad})
+        rej = self.rejections()
+        self.assertEqual(len(rej), 4)
+        self.assertEqual([r["line_no"] for r in rej[:3]], [1, 2, 3])
+        self.assertEqual(rej[3]["suppressed"], bad - 3)
+        self.assertEqual(self.names().count("IMPLEMENTATION_READY"), 1)
+
+    def test_at_the_cap_there_is_no_summary(self):
+        self.spool("a", "b", "c")
+        with mock.patch.object(outbox, "MAX_REJECTIONS", 3):
+            self.ingest()
+        self.assertEqual(len(self.rejections()), 3)
+        self.assertTrue(all("line_no" in r for r in self.rejections()))
 
 
 class TestEscalationRenumber(OutboxCase):
@@ -258,7 +390,7 @@ class TestLaunchIngests(launch_cases.FakeHarnessCase):
         self.assertEqual(self._events("REVIEW_PASSED"), [])
         rejected = self._events("OUTBOX_REJECTED")
         self.assertEqual(len(rejected), 1)
-        self.assertEqual(rejected[0]["data"]["event"]["event"], "REVIEW_PASSED")
+        self.assertIn("REVIEW_PASSED", rejected[0]["data"]["reason"])
 
     def test_the_outbox_is_ingested_even_when_the_worker_is_killed(self):
         self._spooling_harness(hang=True)
