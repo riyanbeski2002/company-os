@@ -11,6 +11,7 @@ lazy, so `render` raises rather than quietly shipping a bloated packet.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 
@@ -171,13 +172,45 @@ def _clip(text, limit: int = LESSON_CHARS) -> str:
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+# RF-14 / ESC-022(1): a relaunch after a failed gate used to carry only what the
+# PM remembered to put in --why. The findings are already in the fold, so the
+# packet states them itself — bounded, so a long failure history can't crowd the
+# brief out of TOKEN_BUDGET.
+FINDING_CHARS = 300
+FINDINGS_SECTION_CHARS = 1500
+
+
+def _gate_findings_section(gate_findings: list[dict] | None) -> str:
+    lines = []
+    for failed in gate_findings or []:
+        findings = failed.get("findings") or ["(the gate recorded no findings)"]
+        if isinstance(findings, str):
+            findings = [findings]
+        for finding in findings:
+            text = finding if isinstance(finding, str) else json.dumps(finding, sort_keys=True)
+            lines.append(f"  - [{failed.get('gate')} by {failed.get('actor')}] "
+                         f"{_clip(text, FINDING_CHARS)}")
+    if not lines:
+        return ""
+    kept, used = [], 0
+    for line in lines:
+        if used + len(line) + 1 > FINDINGS_SECTION_CHARS:
+            break
+        kept.append(line)
+        used += len(line) + 1
+    if len(kept) < len(lines):
+        kept.append(f"  ... {len(lines) - len(kept)} more")
+    return "\nFINDINGS FROM THE FAILED GATE (fix these first)\n" + "\n".join(kept) + "\n"
+
+
 def render(task: dict, *, why: str, contracts: list[dict] | None = None,
            architecture: list[str] | None = None, decisions: list[str] | None = None,
            handoff_target: str = "pm", max_turns: int = 60,
            timeout_s: int = 1800, enforce_budget: bool = True,
            verify: str | None = None, baseline: dict | None = None,
            diff_summary: str | None = None, handoff_text: str | None = None,
-           lessons: list[dict] | None = None) -> str:
+           lessons: list[dict] | None = None,
+           gate_findings: list[dict] | None = None) -> str:
     contracts = contracts or []
     verify = verify or task.get("test_command")
     if not verify:
@@ -257,7 +290,7 @@ DEPENDENCIES
 
 CONTRACTS PUBLISHED BY YOUR DEPENDENCIES (build against these, not guesses)
 {contract_text}
-{diff_section}{handoff_section}{_lessons_section(lessons)}
+{diff_section}{handoff_section}{_gate_findings_section(gate_findings)}{_lessons_section(lessons)}
 RELEVANT ARCHITECTURE (pointers, read them if you need them)
 {_bullets(architecture, empty='(nothing beyond the files in your owned globs)')}
 
@@ -305,7 +338,8 @@ def estimate_tokens(packet: str) -> int:
 def render_group(tasks: list[dict], *, group_id: str, why: str,
                  diff_summary: str | None, verify: str, baseline: dict | None = None,
                  max_turns: int = 60, timeout_s: int = 1800,
-                 enforce_budget: bool = True) -> str:
+                 enforce_budget: bool = True,
+                 decisions: dict[str, list[str]] | None = None) -> str:
     """Grouped gate packet (efficiency addendum, 2026-08-24): several tasks
     that touch the same core get ONE gate launch instead of one each — this
     is that launch's packet. It does not change what a gate must verify or
@@ -333,11 +367,20 @@ def render_group(tasks: list[dict], *, group_id: str, why: str,
             f"    owned: {', '.join(t.get('owned_globs') or []) or '(none declared)'}\n"
             f"    acceptance criteria:\n"
             + "\n".join(f"      - {c}" for c in (t.get('acceptance_criteria') or ['(none declared)']))
+            + (f"\n    RELEVANT DECISIONS\n"
+               + "\n".join(f"      - {d}" for d in decisions[t['id']])
+               if (decisions or {}).get(t['id']) else "")
         )
     tasks_text = "\n".join(task_lines)
+    # The Evidence Rule, stated where the verdict shape is: a verdict with
+    # nothing cited is recorded as no verdict at all.
     verdict_lines = "\n".join(
         f'    {{"task": "{t["id"]}", "verdict": "pass"|"fail", "findings": [...]}}'
         for t in tasks)
+    evidence_rule = (
+        "  Evidence rule: review and security findings cite path:line. A qa\n"
+        "  verdict also lists criteria_met and a command with its exit code.\n"
+        "  An uncited pass is recorded as no verdict.\n")
 
     diff_section = ""
     if diff_summary:
@@ -367,7 +410,7 @@ HOW TO REPORT
   `company event` cannot pass a task). A task with no entry is treated as
   unreviewed, the same as a solo gate exiting silently:
 {verdict_lines}
-
+{evidence_rule}
   Do not certify a task you did not actually examine. If the group's diff
   reveals that one task is fine and another is not, FAIL that one task and
   PASS the rest — a group review is still an independent judgment per task,
