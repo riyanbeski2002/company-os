@@ -26,6 +26,9 @@ cases it specifies, do not re-derive them from scratch.
   rest and records the attempt. You have no database credentials and no reason
   to touch backend code — if you think you do, raise an escalation instead.
 - Stay on your own branch in your own worktree.
+- Never symlink `node_modules`, a venv, or anything else out of the worktree to
+  the main checkout or elsewhere; if dependencies can't be installed in the
+  sandbox, report blocked with the exact failing command.
 
 ## How you report
 ```

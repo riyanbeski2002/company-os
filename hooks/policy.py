@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -338,6 +339,71 @@ class _GitCommitSecret:
         return None
 
 
+class _SymlinkEscape:
+    """A RULES entry, worker sessions only: a symlink whose target is outside
+    the worktree. Incident: a sandboxed worker that could not `pnpm install`
+    linked the worktree's node_modules to the main checkout's; a later install
+    in the worktree would have purged the MAIN checkout's packages. Judges each
+    command's own tokens (so `grep 'ln -s /x'` or a commit message naming one
+    is not a command) and, like the rest of this file, is a pattern check, not
+    a sandbox: a link made by a script file is not seen."""
+
+    _OPERATOR = re.compile(r"^[;&|()<>]+$")
+    _PREFIX = frozenset(("then", "do", "else", "if", "while", "until", "time", "!",
+                         "{", "}", "sudo", "command", "env", "exec", "nohup"))
+    _SHELL = re.compile(r"^(?:ba|z|da)?sh$")
+    _PYTHON = re.compile(r"^python[\d.]*$")
+    # os.symlink / Path.symlink_to / fs.symlinkSync whose first argument — the
+    # link's target — is an absolute or ~ path.
+    _SYMLINK_CALL = re.compile(r"symlink(?:_to|Sync)?\(\s*[rbfu]*[\"'](?:/|~)")
+
+    def search(self, command: str):
+        if not os.environ.get("COMPANY_TASK"):
+            return None  # the PM and advisors are not restricted
+        for seg in _segments(command):
+            try:
+                lex = shlex.shlex(seg, posix=True, punctuation_chars=True)
+                lex.whitespace_split = True
+                tokens = list(lex)
+            except ValueError:  # unbalanced quote: judge the raw words
+                tokens = seg.split()
+            words: list[str] = []
+            for tok in tokens + [";"]:
+                if not self._OPERATOR.match(tok):
+                    words.append(tok)
+                    continue
+                if self._escapes(words):
+                    return True
+                words = []
+        return None
+
+    def _escapes(self, words: list[str]) -> bool:
+        while words and (words[0] in self._PREFIX or re.match(r"\w+=", words[0])):
+            words = words[1:]
+        if not words:
+            return False
+        name, args = os.path.basename(words[0]), words[1:]
+        flags = [a for a in args if a.startswith("-") and a != "--"]
+        if name == "ln":
+            if not any(f == "--symbolic" or re.match(r"-[a-zA-Z]*s", f) for f in flags):
+                return False
+            operands = [a for a in args if not a.startswith("-")]
+            # `ln -s TARGET... LINK` (or `-t DIR`); a lone operand is the target.
+            targets = operands if len(operands) < 2 or any(
+                f.startswith("--target-directory") or re.match(r"-[a-zA-Z]*t", f)
+                for f in flags) else operands[:-1]
+            return any(t.startswith(("/", "~")) or ".." in t.split("/") for t in targets)
+        if name == "cp":
+            return any(f == "--symbolic-link" or re.match(r"-[a-zA-Z]*s", f) for f in flags)
+        if self._PYTHON.match(name) or name in ("node", "nodejs"):
+            return (any(f in ("-c", "-e", "-p", "--eval", "--print") for f in flags)
+                    and any(self._SYMLINK_CALL.search(a) for a in args))
+        if self._SHELL.match(name):  # bash -c 'ln -s /x y'
+            return any(re.match(r"-[a-zA-Z]*c$", a) and bool(self.search(args[i + 1]))
+                       for i, a in enumerate(args[:-1]))
+        return False
+
+
 DB_RULES: list[tuple] = [
     (_PerSegment(r"\bsupabase\s+db\s+reset\b"),
      "destructive database operation (supabase db reset)"),
@@ -372,6 +438,10 @@ DB_RULES: list[tuple] = [
 ]
 RULES += DB_RULES
 RULES.append((_GitCommitSecret(), "committing a secret or environment file"))
+RULES.append((_SymlinkEscape(),
+              "symlink leaving the worktree: a later install or cleanup in the worktree "
+              "would act on the target (install the dependency in the worktree, or stop "
+              "and report blocked)"))
 
 
 # Absolute-path write targets. The ownership hook only sees Write/Edit/
