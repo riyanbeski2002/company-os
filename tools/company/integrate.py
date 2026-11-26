@@ -249,7 +249,7 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
     # key or the user's credentials, nor write to .git or the company root.
     # Refuse before merging, so there is nothing to undo.
     try:
-        sandbox_mode, profile = sandboxrun.suite_sandbox(wt, repo, company_root)
+        sandbox_mode, policy = sandboxrun.suite_policy(wt, repo, company_root)
     except sandboxrun.SandboxUnavailable as exc:
         log.append(make_event(
             event="TASK_BLOCKED", actor=actor, project=task["project"], task=task["id"],
@@ -283,7 +283,7 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
     # process incident CTO reproduced against `company baseline`. Same bug
     # class, same fix: process-group tracking and kill.
     import baseline as baseline_mod
-    measured = baseline_mod.measure(wt, test_command, sandbox=profile)
+    measured = baseline_mod.measure(wt, test_command, policy=policy)
     log_path = Path(company_root) / "state" / "workers" / actor
     log_path.mkdir(parents=True, exist_ok=True)
     out_file = log_path / f"integration-{task['id']}.log"
