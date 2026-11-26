@@ -24,6 +24,7 @@ Owner: **PM** = company-pm does it; **Riyan** = only Riyan can; **Sonnet/Opus** 
 | W-05 | 61 fake actor-"unknown" BRANCH_GUARD_BLOCKED events in the live log (tests wrote to the real log before 7967714) | Data | **Won't fix (documented here)**: append-only log; they change no task state | — | PM |
 | W-06 | `tools/test.sh` used `mktemp -d`, which writes under /var/folders, denied inside a worker sandbox: the commit hook failed for every worker | Bug | **DONE 26 Nov**: scratch dir from Python's `tempfile` | — | PM |
 | W-07 | Workers can commit with `--no-verify` (TA-02 did, after W-06). Integrate still runs the full suite, so nothing unverified merges, but the hook should not be skippable by a worker | Guard | **DONE 26 Nov**: worker-only guard denies `commit --no-verify`/`-n`, `-c core.hooksPath`, `git config core.hooksPath`, and `--no-verify` on merge/rebase/am/cherry-pick/revert; engineer prompts say report blocked instead | Security-gate with Phase A (W-21) | PM |
+| W-08 | `.company/outbox/` (workers' spooled events, RF-09) was not gitignored: shows untracked, and `git add -A` would commit worker events | Bug | **DONE 26 Nov** for company-os and every new `init`. Already-onboarded repos (finos, resolve-os, …) need the line added | Add `.company/outbox/` to each onboarded repo's .gitignore (their call: writes into those repos) | PM → Riyan |
 
 ### Terminal app (ESC-028/029/031; plan `docs/terminal-app/BUILD-PLAN.md`, spec `docs/terminal-app/spec.json`)
 

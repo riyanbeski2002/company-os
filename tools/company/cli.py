@@ -78,6 +78,7 @@ def cmd_init(args):
 
     _ensure_line(repo / ".gitignore", ".company/worktrees/")
     _ensure_line(repo / ".gitignore", ".company/state/")
+    _ensure_line(repo / ".gitignore", ".company/outbox/")  # workers' spooled events (ESC-018)
 
     # Advisory only — never edits .gitignore for events.jsonl. Whether a repo
     # tracks its log is that repo's own decision (company-os's own .gitignore

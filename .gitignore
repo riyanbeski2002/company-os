@@ -5,6 +5,7 @@ __pycache__/
 # Operational state, if Company OS is ever pointed at its own repo.
 .company/worktrees/
 .company/state/
+.company/outbox/
 .claude/worktrees/
 .company/events/.lock
 .company/events/events.jsonl
