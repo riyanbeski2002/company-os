@@ -23,7 +23,7 @@ Owner: **PM** = company-pm does it; **Riyan** = only Riyan can; **Sonnet/Opus** 
 | W-04 | `cmd_init` still writes `.env`/`.env.local` into `.worktreeinclude`, contradicting ESC-025 (ef88b73: never copy secrets into worktrees) | Bug | **DONE 26 Nov**: init no longer writes them | — | PM |
 | W-05 | 61 fake actor-"unknown" BRANCH_GUARD_BLOCKED events in the live log (tests wrote to the real log before 7967714) | Data | **Won't fix (documented here)**: append-only log; they change no task state | — | PM |
 | W-06 | `tools/test.sh` used `mktemp -d`, which writes under /var/folders, denied inside a worker sandbox: the commit hook failed for every worker | Bug | **DONE 26 Nov**: scratch dir from Python's `tempfile` | — | PM |
-| W-07 | Workers can commit with `--no-verify` (TA-02 did, after W-06). Integrate still runs the full suite, so nothing unverified merges, but the hook should not be skippable by a worker | Guard | Open | Guard denies `git commit --no-verify`/`-n` for workers + test; security gate with Phase A | PM |
+| W-07 | Workers can commit with `--no-verify` (TA-02 did, after W-06). Integrate still runs the full suite, so nothing unverified merges, but the hook should not be skippable by a worker | Guard | **DONE 26 Nov**: worker-only guard denies `commit --no-verify`/`-n`, `-c core.hooksPath`, `git config core.hooksPath`, and `--no-verify` on merge/rebase/am/cherry-pick/revert; engineer prompts say report blocked instead | Security-gate with Phase A (W-21) | PM |
 
 ### Terminal app (ESC-028/029/031; plan `docs/terminal-app/BUILD-PLAN.md`, spec `docs/terminal-app/spec.json`)
 
@@ -35,12 +35,12 @@ licence PolyForm Noncommercial 1.0.0 + commercial on request + "no responsibilit
 |---|---|---|---|---|---|
 | W-10 | Validate the 16-task spec against the new plan rules (`company plan --spec`: criteria required, no overwrite) | Plan | **DONE 26 Nov**: ok in a scratch root (16 tasks, 0 overlap, all have criteria, one gate group per phase). Staff Phase A only; B and C are planned when A lands, so their worktrees are cut from a current main | — | PM |
 | W-11 | Close INSTALL-1, PLATFORM-2, OPENCODE-GUARD-3 as superseded by this plan (approved by Riyan); stalled 150h+ | Cleanup | **DONE 26 Nov**: ABANDONED; INSTALL-1's staged work kept at `refs/company/checkpoints/INSTALL-1-20261126T173327Z-381000a627bb` | — | PM |
-| W-12 | TA-01 agent-CLI probe kit (opencode + goose: daemon, permission/hook, sandbox) | Build + run | **In progress 26 Nov**: staffed, Sonnet worker launched (seq 1728+) | Sonnet builds; **Riyan runs the probe** (spends tokens) | Sonnet → Riyan |
-| W-13 | TA-02 OS sandbox for any argv (Seatbelt network modes, bubblewrap for Linux/WSL2) | Build | **In progress 26 Nov**: staffed, Sonnet worker launched (seq 1728+) | — | Sonnet |
-| W-14 | TA-03 provider trust in code: per-repo FREE_TIER_CONSENT, machine config, 0600 credentials | Build | **In progress 26 Nov**: staffed, Sonnet worker launched (seq 1728+) | — | Sonnet |
-| W-15 | TA-04 OpenCode output adapter + per-launch config renderer | Build | Staffed 26 Nov, waiting on dependencies | after TA-01 | Sonnet |
+| W-12 | TA-01 agent-CLI probe kit (opencode + goose: daemon, permission/hook, sandbox) | Build + run | **Built 26 Nov** (d84b532, suite green). Waiting on Riyan's probe run: ESC-032 | `bash ~/archive/company-os/run-opencode-probe.sh <base-url> <model>` | Sonnet → Riyan |
+| W-13 | TA-02 OS sandbox for any argv (Seatbelt network modes, bubblewrap for Linux/WSL2) | Build | **Ready 26 Nov** (worker exited; awaits Phase A end gate) | — | Sonnet |
+| W-14 | TA-03 provider trust in code: per-repo FREE_TIER_CONSENT, machine config, 0600 credentials | Build | **Ready 26 Nov** (worker exited; awaits Phase A end gate) | — | Sonnet |
+| W-15 | TA-04 OpenCode output adapter + per-launch config renderer | Build | Staffed; **held for the probe result** (its stop rule needs `opencode-probe-results.json`) | after TA-01 | Sonnet |
 | W-16 | TA-05 OpenCode as a guarded worker harness | Build | Staffed 26 Nov, waiting on dependencies | after TA-02/03/04 | Sonnet |
-| W-17 | TA-06 FreeLLMAPI as a pinned localhost service; Linux/WSL2 tick schedulers | Build | Staffed 26 Nov, waiting on dependencies | after TA-03 | Sonnet |
+| W-17 | TA-06 FreeLLMAPI as a pinned localhost service; Linux/WSL2 tick schedulers | Build | **In progress 26 Nov** (launched after TA-03 exited) | after TA-03 | Sonnet |
 | W-18 | TA-07 engine wiring (Claude Code, OpenCode, Codex, agy), `company pm`, `company engine status`, honest protection table | Build | Staffed 26 Nov, waiting on dependencies | after TA-03/04/06 | Sonnet |
 | W-19 | TA-08 one setup command (macOS/Linux/WSL2): engine choice, prerequisites, terms, FreeLLMAPI, wiring, self-check, LICENSE | Build | Staffed 26 Nov, waiting on dependencies | after TA-07; **needs ESC-031** | Sonnet |
 | W-20 | TA-09 goose harness (CONDITIONAL: only if the OpenCode probe fails) | Build | Conditional | decided by W-12 result | Sonnet |

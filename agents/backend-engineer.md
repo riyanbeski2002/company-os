@@ -30,6 +30,8 @@ the packet does not mention something, it is not your concern.
 - Never symlink `node_modules`, a venv, or anything else out of the worktree to
   the main checkout or elsewhere; if dependencies can't be installed in the
   sandbox, report blocked with the exact failing command.
+- Never skip the git hooks (`--no-verify`, `-n`, `core.hooksPath`). If the
+  pre-commit hook fails, fix the cause, or report blocked with its output.
 
 ## How you report
 Two commands cover everything that counts as evidence — nothing else does:
