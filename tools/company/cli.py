@@ -78,8 +78,6 @@ def cmd_init(args):
 
     _ensure_line(repo / ".gitignore", ".company/worktrees/")
     _ensure_line(repo / ".gitignore", ".company/state/")
-    _ensure_line(repo / ".worktreeinclude", ".env")
-    _ensure_line(repo / ".worktreeinclude", ".env.local")
 
     # Advisory only — never edits .gitignore for events.jsonl. Whether a repo
     # tracks its log is that repo's own decision (company-os's own .gitignore
@@ -786,7 +784,7 @@ def _sweep_in_background(root: Path) -> str:
     return str(log)
 
 
-GATE_ROLES = {"code-reviewer", "qa-engineer", "security-reviewer"}
+GATE_ROLES = taskstate.GATE_ROLES
 
 # Turn budgets (2026-09-14, cost audit): `_diff_summary_for_gate` already hands
 # a gate role the actual patch specifically so it doesn't have to rediscover it
@@ -990,16 +988,25 @@ def cmd_run(args):
     unmet = [d for d in (task.get("depends_on") or [])
              if tasks.get(d, {}).get("status") not in ("DONE", "INTEGRATION")
              and not any(c["task"] == d for c in contracts)]
-    if unmet and not args.force:
+    # A dependency that reported ready (or published a contract) while its
+    # worker is still running can commit again before it exits: refactor-v3,
+    # RF-14 committed after IMPLEMENTATION_READY and RF-15/RF-16, launched off
+    # its contract, had to re-merge it. Wait for the worker to exit.
+    still_running = [d for d in (task.get("depends_on") or [])
+                     if d not in unmet and worker_mod.live_worker_on(root, d)]
+    if (unmet or still_running) and not args.force:
+        reason = ("dependency has neither completed nor published a contract" if unmet
+                  else "dependency's worker is still running and may commit again")
         EventLog(root).append(make_event(
             event="DEPENDENCY_WAITING", actor=args.actor or task.get("owner", "pm"),
             project=task["project"], task=task["id"],
-            data={"waiting_on": unmet,
-                  "reason": "dependency has neither completed nor published a contract"},
+            data={"waiting_on": unmet + still_running, "reason": reason},
         ))
         taskstate.rebuild(root)
-        emit({"ok": False, "task": task["id"], "waiting_on": unmet,
-              "hint": "let the dependency publish a CONTRACT_PUBLISHED event, or pass --force"}, 3)
+        emit({"ok": False, "task": task["id"], "waiting_on": unmet + still_running,
+              "still_running": still_running,
+              "hint": ("relaunch after the dependency's WORKER_EXITED" if not unmet else
+                       "let the dependency publish a CONTRACT_PUBLISHED event, or pass --force")}, 3)
 
     # Launch preflight (A-10, R4). A dry run launches nothing, so it isn't refused.
     if not args.dry_run:

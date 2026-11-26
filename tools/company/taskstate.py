@@ -32,6 +32,11 @@ OFF_PATH = {"WAITING", "BLOCKED", "FAILED", "RETRYING", "ESCALATED", "ABANDONED"
 # what already happened, the same reasoning MERGED-vs-DONE already used.
 TERMINAL_STATUSES = {"DONE", "ABANDONED", "MERGED"}
 
+# Roles that judge a task rather than build it. Their launch is not work on
+# the task, so it doesn't move its status (a solo gate's WORKER_STARTED used
+# to repaint an IMPLEMENTATION_READY task IN_PROGRESS).
+GATE_ROLES = {"code-reviewer", "qa-engineer", "security-reviewer"}
+
 # Events that move a task along on their own. Everything else is recorded but
 # does not advance state; `company task advance` is the only other mover.
 IMPLIED_STATUS = {
@@ -342,6 +347,19 @@ def fold(events: list[dict], gate_key: bytes | None = None) -> dict[str, dict]:
         # The refusal stays in the log; it just no longer overwrites reality.
         if name == "TASK_BLOCKED" and data.get("attempted_transition"):
             implied = None
+        if name == "WORKER_STARTED" and data.get("role") in GATE_ROLES:
+            implied = None
+        # A refused merge (ownership, conflict, red suite) is a fact about the
+        # integration attempt, not about the task's own work: its gates still
+        # stand and the next `integrate` retries it. Recorded on the view and
+        # cleared by MERGED, instead of repainting the task BLOCKED (which in
+        # refactor-v3 needed a manual `task advance` after every refusal).
+        if name == "TASK_BLOCKED" and data.get("stage") == "integration":
+            implied = None
+            task["integration_blocked"] = {"seq": ev.get("seq"),
+                                           "reason": data.get("reason")}
+        if name == "MERGED":
+            task.pop("integration_blocked", None)
         if implied and name != "STATUS_CHANGED":
             # A terminal status (DONE/ABANDONED/MERGED) is never silently
             # overwritten by an implied-status event — only STATUS_CHANGED

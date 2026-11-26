@@ -291,7 +291,8 @@ class TestLaunchSandbox(unittest.TestCase):
         self.assertIs(sb["allowUnsandboxedCommands"], False)
         self.assertEqual(sb["filesystem"]["allowWrite"],
                          [str(self.root / d) for d in worker.SANDBOX_WRITABLE])
-        self.assertEqual(sb["filesystem"]["denyRead"], [str(self.root / "secrets")])
+        self.assertEqual(sb["filesystem"]["denyRead"],
+                         [str(self.root / "secrets"), str(self.root / "events" / ".lock")])
         self.assertNotIn("excludedCommands", sb)  # would run commands outside the sandbox
         for d in worker.SANDBOX_WRITABLE:  # pre-created: the sandbox can't mkdir them
             self.assertTrue((self.root / d).is_dir(), d)

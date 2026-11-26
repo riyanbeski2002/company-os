@@ -414,10 +414,14 @@ def status(project: str, tasks: list[dict], escalations: list[str],
         lines.append(
             f"      {shown:<20} {_age(task.get('updated_at', ''))} since last event"
         )
+        ib = task.get("integration_blocked")
+        if ib:
+            detail.append(f"{MARK['bad']} merge refused: {ib.get('reason')}")
         if detail:
             lines.append("      " + " · ".join(detail))
 
-    blocked = [t["id"] for t in tasks if t.get("status") in ("BLOCKED", "FAILED")]
+    blocked = [t["id"] for t in tasks if t.get("status") in ("BLOCKED", "FAILED")
+               or t.get("integration_blocked")]
     lines.append("")
     lines.append(f"  Blocked  {', '.join(blocked) if blocked else 'none'}"
                  f"      Escalations  {len(escalations) or 'none'}")

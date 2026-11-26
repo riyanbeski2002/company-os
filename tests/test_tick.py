@@ -24,7 +24,10 @@ import routines  # noqa: E402
 import tick  # noqa: E402
 from eventlog import EventLog, make_event  # noqa: E402
 
-NOW = dt.datetime(2026, 11, 23, tzinfo=dt.timezone.utc)
+# Today at midnight, not a fixed date: routines.define stamps the real time,
+# so a fixed NOW stopped "two days later" covering it once the calendar
+# passed NOW + 2 days (failed from 25 Nov 2026 on).
+NOW = dt.datetime.now(dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
 SPEC = {"project": "p", "request": "audit",
         "tasks": [{"id": "T-1", "title": "audit", "tier": 1, "owned_globs": ["docs/**"]}]}
 

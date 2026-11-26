@@ -215,3 +215,11 @@ After committing, a quick sanity check worth the 10 seconds: does `HEAD`
 actually work if the uncommitted files on disk were removed? (Caught in
 this case, not shipped — fixed with an immediate follow-up commit before
 pushing.)
+
+## 2026-11-19: Mining lessons means every lesson-shaped file, not one path
+- **Pattern:** Searched only `*/tasks/lessons.md` when asked for "every lesson". Missed `docs/LESSONS.md`, `.company/evidence/*lessons*`, handoff retrospectives, and files under ~/Documents.
+- **Fix:** `find` for every `*lesson*`, `*learn*`, `*retro*` and `*postmortem*` markdown file across ~/dev, ~/Documents and ~/.claude. Dedupe worktree copies by content hash. Then add event-log lessons, auto-memory and transcript corrections.
+
+## 2026-11-19: "Commit everything as long as it's good to go" doesn't override standing rules
+- **Pattern:** Committed HyperVerge VAPT data and ESC-004..008, which tasks/todo.md:203 says stay unstaged in every commit. I checked whether the code was ready, not whether a standing instruction covered those files.
+- **Fix:** Before a broad commit, grep tasks/todo.md, tasks/lessons.md and memory for path-specific rules ("unstaged", "do not commit", "ignore anything related to"). Never push until that's checked. Better: enforce it with a pre-commit path deny list instead of prose (see the FIRST-PRINCIPLES-REVIEW finding that ~90% of lessons are prose).

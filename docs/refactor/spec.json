@@ -1,0 +1,764 @@
+{
+  "project": "company-os",
+  "request": "refactor-v3: finish Wave 1 of docs/REDESIGN-PLAN.md and the first increments of Waves 2-5, built by Tier-2 workers, one gate round over the whole group",
+  "tasks": [
+    {
+      "id": "RF-01",
+      "title": "CLI foundation: cliutil module, verbs/ plug-in package, worktree-safe .company resolution, new event names",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-01",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/cli.py",
+        "tools/company/cliutil.py",
+        "tools/company/verbs/**",
+        "tools/company/eventlog.py",
+        "tests/test_cliutil.py"
+      ],
+      "depends_on": [],
+      "origin": "A-14",
+      "acceptance_criteria": [
+        "Move find_repo_root, _no_commits, company_root, _ensure_signing, die, emit, _sole_project, load_project and _refuse_inside_worker out of tools/company/cli.py into a new tools/company/cliutil.py (the last renamed refuse_inside_worker; cli.py keeps `_refuse_inside_worker = refuse_inside_worker`). cli.py imports them; every existing verb behaves exactly as before.",
+        "New package tools/company/verbs/ whose __init__.py defines register_all(subparsers, package=None): imports every module of the package (default: verbs itself) whose name doesn't start with '_', in sorted order, and calls its register(subparsers); a module with no register() raises ImportError naming it. cli.build_parser() calls verbs.register_all(sub) just before `return p`. Ship it with only __init__.py.",
+        "Worktree-safe root (A-14): when the directory find_repo_root starts from is inside a linked worktree (its `.git` is a FILE), return the MAIN checkout: parse `gitdir: X`, read X/commondir (relative to X) for the common dir, require it to be named `.git` and `<common>/worktrees/<name>/gitdir` to resolve to `<worktree>/.git`, then return common.parent and print to stderr `note: <wt> is a linked worktree; using <main>/.company`. Any missing file or mismatch -> die() naming the path. Pure file reads, no git subprocess. --root and $COMPANY_ROOT keep precedence, untouched.",
+        "Add to eventlog.EVENTS, each with a one-line comment: TASK_AMENDED (PM-signed change to a staffed task's metadata), LESSON_RETIRED (a lesson whose fix landed in code), FACT_RECORDED (a scoped fact with source and verify date), TICK_RAN (one `company tick` driver run), OUTBOX_REJECTED (a worker-spooled event the launcher refused). No other eventlog change.",
+        "Tests: repo root and a subdir of a `git worktree add` worktree both resolve to the main checkout; a .git file whose back-pointer doesn't match -> SystemExit; register_all on a temp package registers its verb, and a module without register() raises; the five new names are in EVENTS; build_parser() still parses `status` and `plan --spec x`.",
+        "New tests live in tests/test_cliutil.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-01 CONTRACT_PUBLISHED --data '{\"name\":\"rf-01-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-02",
+      "title": "Land commit 0da9bf9 (workload model ladder, landed-worktree cleanup) on top of main",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-02",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/cli.py",
+        "tools/company/worker.py",
+        "tools/company/staffing.py",
+        "tools/company/worktrees.py",
+        "config/staffing.yaml",
+        ".company/config/staffing.yaml",
+        "agents/company-pm.md",
+        "tests/test_model_by_workload.py",
+        "tests/test_worktrees.py"
+      ],
+      "depends_on": [
+        "RF-01"
+      ],
+      "origin": "ESC-012",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-01` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "Then `git cherry-pick 0da9bf9` (branch fix/pm-cost-and-stale-worktrees). Only tools/company/worktrees.py conflicts: main since changed _snapshot_tree(wt, ...) to _snapshot_tree(repo, wt, ...) and routes worktree git through _wt_git / gitutil.git_trusted (ESC-014). Resolve onto main's helpers: the new 'landed' check reads git only via gitutil.git_trusted(repo, ...) on the main checkout or _wt_git(repo, wt, ...), never `git -C <worktree>`. Then `git cherry-pick --continue`.",
+        "Copy the resulting config/staffing.yaml byte-for-byte to .company/config/staffing.yaml (staffing.config_drift must report nothing).",
+        "Add a test to tests/test_worktrees.py: patch subprocess.run in worktrees and assert the landed check never builds an argv containing `-C <worktree path>`.",
+        "Commit message: the original message plus a line `(cherry picked from 0da9bf9; worktrees.py resolved onto ESC-014 trusted git)`.",
+        "New tests live in tests/test_model_by_workload.py and tests/test_worktrees.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-02 CONTRACT_PUBLISHED --data '{\"name\":\"rf-02-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-03",
+      "title": "A-6: governance-mechanism risk trigger covers company-os's own enforcement code, both config copies",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-03",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "config/risk-triggers.yaml",
+        ".company/config/risk-triggers.yaml",
+        ".company/config/project.yaml",
+        "tests/test_governance_paths.py"
+      ],
+      "depends_on": [],
+      "origin": "A-6",
+      "acceptance_criteria": [
+        "In config/risk-triggers.yaml, trigger governance-mechanism: keep every existing path and add \"tools/company/**\", \"agents/*.md\", \"bin/company\", \"tools/git-hooks/**\", \"**/.company/config/**\" and these exact files: config/budgets.yaml, config/harness.yaml, config/providers.yaml, config/playbooks.yaml, config/capability-map.yaml, config/capability-registry.yaml, config/authority.yaml, config/authorized-targets.yaml. Do NOT add a bare \"config/**\": this table is the plugin default for client repos, where config/ is ordinary app code. Add a dated comment line (2026-11-22, A-6) saying why.",
+        ".company/config/risk-triggers.yaml must end byte-identical to config/risk-triggers.yaml.",
+        ".company/config/project.yaml: set default_branch to main (it names pen-test-native-va, a branch scheduled for deletion). Change nothing else in that file.",
+        "Tests load the table with staffing.load_config and call staffing.evaluate(cfg, \"\", [path]): governance-mechanism fires for tools/company/gatesig.py, integrate.py, gitutil.py, routines.py, escalations.py, agents/company-pm.md, hooks/policy.py, bin/company, config/budgets.yaml, .company/config/project.yaml; it does NOT fire for src/hooks/useCart.ts, config/settings.yaml, app/agents/run.py; both copies are byte-identical.",
+        "New tests live in tests/test_governance_paths.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-04",
+      "title": "A-12: commit-secret guard judges the git commit/add command's own arguments, not the whole line",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-04",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "hooks/policy.py",
+        "tests/test_guard_commit_secret.py"
+      ],
+      "depends_on": [],
+      "origin": "A-12",
+      "acceptance_criteria": [
+        "In hooks/policy.py the RULES entry 'committing a secret or environment file' currently regex-matches the whole Bash line, so `git commit -m wip; echo X > .env` is denied. Replace it with a rule object (same .search(command) interface RULES already accepts, like _PerSegment) that splits the line with the existing _segments(), and only for a segment whose command is `git add` or `git commit` (after optional VAR=x prefixes) removes the -m/--message/-F argument value, then matches the secret-file pattern against the remaining arguments, quoted or not. Same deny reason text.",
+        "Still denied: `git add .env`, `git add \"config/.env.local\"`, `git add -f secrets.yaml`, `git commit -am wip id_rsa`, `cd app && git add .env`, `git add creds/credentials.json`.",
+        "Now allowed: `git commit -m wip; echo X > .env`, `git commit -m \"document .env setup\"`, `git add README.md && cp .env.example .env.local`, `git commit -F msg.txt`.",
+        "Every other rule and the existing tests/test_guards.py, tests/test_guard_quotes.py, tests/test_policy.py cases are unchanged and pass. Test through policy.check_command.",
+        "New tests live in tests/test_guard_commit_secret.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-05",
+      "title": "A-11: build_capability_index.py gets a real CLI (--help writes nothing, --check, --first-party-only) and a staleness test",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-05",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/build_capability_index.py",
+        "config/capability-index.yaml",
+        ".company/config/capability-index.yaml",
+        "tests/test_capability_index_fresh.py"
+      ],
+      "depends_on": [],
+      "origin": "A-11",
+      "acceptance_criteria": [
+        "Today running the script with any argument, even --help, rewrites config/capability-index.yaml. Add argparse: --help prints usage and writes nothing; --output PATH (default config/capability-index.yaml); --check builds in memory, prints the unit ids that differ and exits 1 if the output file differs (0 if identical), writing nothing; --first-party-only rebuilds only first-party skills/<id> units and keeps every other unit from the existing index unchanged (for checkouts without external/ clones, like your worktree). Split main() into build_units(...) and render(...) -> str so --check compares rendered text.",
+        "Run `python3 tools/build_capability_index.py --first-party-only` and commit the refreshed index: a unit with unit_id ae-builder must exist (it was unfindable). Copy the result byte-identical to .company/config/capability-index.yaml.",
+        "Tests: (a) staleness — every first-party skill the registry lists that has skills/<id>/SKILL.md appears in config/capability-index.yaml with the name and description its frontmatter gives (fails when someone edits a skill without rebuilding); (b) --help in a subprocess leaves the index bytes unchanged; (c) --check exits 0 on a matching temp --output and 1 on a modified one; (d) both index copies are byte-identical.",
+        "New tests live in tests/test_capability_index_fresh.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-06",
+      "title": "ESC-019: integrate and baseline run the project's test suite inside a Seatbelt sandbox",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-06",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/sandboxrun.py",
+        "tools/company/baseline.py",
+        "tools/company/integrate.py",
+        ".github/workflows/tests.yml",
+        "tests/test_sandboxed_suite.py"
+      ],
+      "depends_on": [],
+      "origin": "ESC-019",
+      "acceptance_criteria": [
+        "Today baseline.measure runs Popen(verify, shell=True) as the PM user, so a project's tests can read .company/secrets/gate.key and ~/.ssh. New tools/company/sandboxrun.py: profile(writable, deny_write, deny_read) -> SBPL text: (version 1)(allow default)(deny file-write*), then allow file-write* for each writable subpath, /dev, realpath of tempfile.gettempdir(), /private/tmp, /private/var/folders; THEN deny file-write* for deny_write and deny file-read* for deny_read (SBPL: last match wins). Paths realpath'd; a path containing a double quote or newline raises ValueError. wrap(cmd, profile) -> ['/usr/bin/sandbox-exec','-p',profile,'/bin/sh','-c',cmd]. mode() -> 'seatbelt' if sandbox-exec exists and `sandbox-exec -p \"(version 1)(allow default)\" /usr/bin/true` exits 0; 'outer' if it exists but that probe fails (already inside a sandbox, e.g. a worker); 'none' if absent.",
+        "baseline.measure(repo, verify, timeout=900, sandbox=None): a profile string runs wrap(...) with the same process-group/timeout handling; None = today's behaviour. integrate.integrate() and baseline's recording function (the caller of measure that `company baseline` uses) pass a profile with writable=[the dir the suite runs in], deny_write=[<main repo>/.git, <company_root>], deny_read=[<company_root>/secrets, ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh]. In mode 'outer' run unsandboxed (already confined); in 'none' refuse — integrate returns merged False, reason 'test sandbox unavailable', appends TASK_BLOCKED — unless env COMPANY_ALLOW_UNSANDBOXED_TESTS=1. Their TEST_RUN data carries \"sandbox\": seatbelt|outer|none.",
+        ".github/workflows/tests.yml (ubuntu, no Seatbelt): set env COMPANY_ALLOW_UNSANDBOXED_TESTS: \"1\" on the test step, with a comment.",
+        "Tests: profile ordering and quote rejection; measure(sandbox=None) unchanged; integrate refuses when mode() is patched to 'none' and the env var is unset; an integration test, skipped unless mode()=='seatbelt', proving a sandboxed `cat` of a deny_read file fails, a write in writable succeeds and a write in deny_write fails. Existing test_integrate.py and test_baseline.py pass unchanged.",
+        "New tests live in tests/test_sandboxed_suite.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-07",
+      "title": "A-17 + D-11 + freezes: correct the docs that state false things; mark frozen surfaces",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-07",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "README.md",
+        "NORTH_STAR.md",
+        "KNOWN_GAPS.md",
+        "doc/GOAL.md",
+        "docs/HARNESS-AGNOSTIC-MIGRATION.md",
+        ".company/decisions/ADR-002-cfo-cto-audit-response.md",
+        ".company/decisions/ADR-006-organization-goal-hierarchy.md",
+        "agents/cto-advisor.md",
+        "agents/ciso-advisor.md",
+        "agents/cfo-advisor.md",
+        "agents/coo-advisor.md",
+        "config/capability-registry.yaml",
+        "tests/test_doc_claims.py"
+      ],
+      "depends_on": [],
+      "origin": "A-17",
+      "acceptance_criteria": [
+        "README 'Not built yet': drop the Escalation CLI item (`company escalate` exists) and the Tier-1-subagent item (`company consult` exists); keep `company decision` and label it frozen (F-7). README Layout: role and hook counts match `agents/*.md` and `hooks/*.py`.",
+        "D-11(a): NORTH_STAR and the description line of the four c*-advisor.md files stop claiming advisors 'run unprompted': they run on demand via `company advise`; automatic triggers come from the `company tick` driver. Keep every phrase tests/test_agents.py asserts.",
+        "docs/HARNESS-AGNOSTIC-MIGRATION.md: M5 part 1 and run 1 are done; agy is installed but parked; add a 'Frozen (D-5, 2026-11-22)' note: vendor-harness work (codex output-schema, agy, opencode, gemini, keychain, M5 run 2) waits for a trigger (price, outage, better model); the seam, parse, guards and consult stay.",
+        "ADR-006 status -> implemented, plus 'Frozen (F-3)': no new goal features; ADR-002: settings scoping done. doc/GOAL.md: same freeze line. KNOWN_GAPS #1-4: headings saying 'Fix (not yet applied)' -> 'Fixed'. NORTH_STAR V3-V5: mark ADR CLI, cross-repo status and unprompted proposals 'frozen (F-7)'.",
+        "config/capability-registry.yaml: on id jakeschincariol-instagram-agent-skill add `wired: false` with a comment (registry entry only, nothing loads it — T-077).",
+        "Tests (tests/test_doc_claims.py): no advisor description contains 'unprompted'; README doesn't list 'Escalation CLI' as not built; README's stated role count equals len(agents/*.md) computed at test time.",
+        "New tests live in tests/test_doc_claims.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-07 CONTRACT_PUBLISHED --data '{\"name\":\"rf-07-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-08",
+      "title": "A-8: one WORKER_EXITED per worker session; readers dedupe historical doubles",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-08",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "hooks/emit_exit.py",
+        "tools/company/worker.py",
+        "tools/company/costs.py",
+        "tests/test_worker_exit_once.py"
+      ],
+      "depends_on": [
+        "RF-02"
+      ],
+      "origin": "A-8",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-02` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "Cause: the SessionEnd hook (hooks/emit_exit.py) fires before the launcher in worker.py writes its own WORKER_EXITED, so its 'already recorded' check finds nothing and most sessions log two exits.",
+        "worker.build_env sets COMPANY_LAUNCHER_PID=str(os.getpid()) for every launch.",
+        "emit_exit.py writes nothing while COMPANY_LAUNCHER_PID names a live process (os.kill(pid, 0) succeeds or raises PermissionError): the launcher's event, which carries tokens, is authoritative. When the var is absent or the pid is dead it keeps today's idempotent-per-session_id fallback.",
+        "costs.py: new dedupe_worker_exits(events) -> events with, per (actor, session_id), only the LAST WORKER_EXITED kept (exits without session_id all kept; non-exit events untouched, order preserved). Every WORKER_EXITED consumer in costs.py goes through it, so a historical log with two exits per session counts once.",
+        "Tests: hook writes nothing with COMPANY_LAUNCHER_PID=os.getpid(); writes exactly one with a dead pid; dedupe keeps the later (token-carrying) exit; costs.aggregate totals for a log with a duplicated exit equal those for the single-exit log; build_env sets the var.",
+        "New tests live in tests/test_worker_exit_once.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-08 CONTRACT_PUBLISHED --data '{\"name\":\"rf-08-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-09",
+      "title": "ESC-018: workers lose write access to events.jsonl; their events go through a launcher-ingested outbox",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-09",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/eventlog.py",
+        "tools/company/outbox.py",
+        "tools/company/worker.py",
+        "tests/test_outbox.py"
+      ],
+      "depends_on": [
+        "RF-08"
+      ],
+      "origin": "ESC-018",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-08` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "Today 'events' is in worker.SANDBOX_WRITABLE, so a worker can truncate a later FAILED off events.jsonl and revive an earlier signed pass. eventlog.EventLog.append: when env COMPANY_OUTBOX is set, validate(event), append one compact line to that file (mkdir parent, flock the file, fsync), return the event with seq None and spooled True; events.jsonl is never opened. Unset -> unchanged.",
+        "New tools/company/outbox.py: ingest(company_root, path, *, actor, task_ids, project) -> {accepted, rejected}, run by the launcher (no COMPANY_OUTBOX in its env). Accept a line only if its event is in an explicit allowlist WORKER_EVENTS of what a worker legitimately writes: TEST_RUN, IMPLEMENTATION_READY, CONTRACT_PUBLISHED, HANDOFF_WRITTEN, TASK_BLOCKED, DEPENDENCY_WAITING, REVIEW_FAILED, QA_FAILED, SECURITY_REVIEW_FAILED, ESCALATION_RAISED, LESSON_RECORDED, ADVISORY_FINDING, CAPABILITY_LOADED, OWNERSHIP_BLOCKED, BRANCH_GUARD_BLOCKED, SECRET_READ_BLOCKED (check the `company` verbs and hooks a worker can reach; add only with a comment why). Also require event.actor == actor and event.task in task_ids (None allowed only for ESCALATION_RAISED, LESSON_RECORDED, ADVISORY_FINDING, CAPABILITY_LOADED). Accepted -> EventLog.append (full validation); a raise -> rejected. An ESCALATION_RAISED whose data.id is taken gets the next free id (original kept as data.spooled_id). Each rejection appends OUTBOX_REJECTED {reason, event, line_no}. Then rename the file to <name>.ingested-<utc stamp>.",
+        "worker.py: every launch path that calls sandbox_settings (task launch, launch_group, the read-only advisor launch) makes a fresh <company_root>/outbox/<actor>-<uuid4 hex>/ dir, sets COMPANY_OUTBOX=<dir>/events.jsonl in the child env, and ingests it after the process exits — also on timeout/kill — BEFORE record_verdicts and WORKER_EXITED. sandbox_settings(..., outbox_dir) puts that dir in allowWrite; remove 'events' from SANDBOX_WRITABLE.",
+        "Tests: append with COMPANY_OUTBOX leaves events.jsonl untouched; ingest accepts IMPLEMENTATION_READY for the launched task and rejects REVIEW_PASSED, WORKER_STARTED, another task's event and a forged actor, each with an OUTBOX_REJECTED; escalation id renumbered; allowWrite has no '/events' path and has the outbox dir; policy.check_write (worker env) denies a Write to <root>/events/events.jsonl. Existing fake-harness launch tests still see the worker's events after launch returns.",
+        "New tests live in tests/test_outbox.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-09 CONTRACT_PUBLISHED --data '{\"name\":\"rf-09-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-10",
+      "title": "ESC-022(3): a gate PASS with no cited evidence is GATE_NO_VERDICT, per-role evidence rule",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-10",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/worker.py",
+        "tools/company/gate_evidence.py",
+        "agents/code-reviewer.md",
+        "agents/qa-engineer.md",
+        "agents/security-reviewer.md",
+        "tests/test_gate_evidence.py",
+        "tests/test_cmd_integrate_regression.py",
+        "tests/test_identity.py",
+        "tests/test_launch_regressions.py",
+        "tests/test_render.py",
+        "tests/test_taskstate.py",
+        "tests/test_signing_migration.py",
+        "tests/test_gategroup.py"
+      ],
+      "depends_on": [
+        "RF-09"
+      ],
+      "origin": "ESC-022",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-09` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "New tools/company/gate_evidence.py: pass_problem(role, verdict) -> str | None, where verdict is {verdict, findings, criteria_met} as gatesig.structured_verdicts returns it. code-reviewer and security-reviewer: a pass needs >=1 finding containing a path:line citation (regex [\\w./-]+\\.\\w+:\\d+). qa-engineer: a pass needs a non-empty criteria_met AND >=1 finding citing either path:line or a command with its exit code (regex \\bexit(?: code)?\\s*[:=]?\\s*\\d+). A fail never needs evidence. Other roles -> None.",
+        "worker.record_verdicts: a pass with a problem is not recorded; it appends GATE_NO_VERDICT with data.reason 'pass without evidence: <problem>' (never a *_FAILED, so the commit is not locked against its re-review), same shape as the blocked-gate case.",
+        "agents/code-reviewer.md, qa-engineer.md, security-reviewer.md: the structured-output section states exactly what a pass must cite, matching the rule above, with one example each; every phrase tests/test_agents.py asserts stays.",
+        "Existing tests whose pass fixtures carry no evidence: add a realistic cited finding (e.g. 'tools/x.py:12 — checked the boundary') — never weaken the rule.",
+        "Tests: a role x findings table of accepted/rejected passes; record_verdicts records a cited pass as *_PASSED and turns an uncited one into GATE_NO_VERDICT with the reason; a group with one cited and one uncited task records one pass and one no-verdict.",
+        "New tests live in tests/test_gate_evidence.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-10 CONTRACT_PUBLISHED --data '{\"name\":\"rf-10-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-11",
+      "title": "R6 first increment: one authority table (D-9) rendered into Claude Code permissions; workers deny ask-tier actions",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-11",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "config/authority.yaml",
+        "tools/company/authority.py",
+        "tools/company/verbs/authority.py",
+        "tools/company/worker.py",
+        "tests/test_authority.py"
+      ],
+      "depends_on": [
+        "RF-10"
+      ],
+      "origin": "D-9",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-10` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "config/authority.yaml encodes D-9 with a header comment: tier auto = read and local write (no entries needed); tier ask = git push, merge to main, deploy, spend, external messages, each as Claude Code permission patterns, at least: Bash(git push:*), Bash(gh pr merge:*), Bash(vercel deploy:*), Bash(vercel --prod:*), Bash(npm publish:*), Bash(gh release create:*), Bash(gh pr comment:*), Bash(gh issue comment:*); tier never_without_human = destructive DB operations, documented as enforced by hooks/policy.py DB_RULES with no project override.",
+        "tools/company/authority.py: load(company_root) = plugin config/authority.yaml plus additions from <company_root>/config/authority.yaml (a project may ADD patterns, never remove one: a project file omitting an entry still gets it); claude_permissions(table, audience) -> {'ask': [...], 'deny': [...]}: audience 'pm' keeps ask as ask; 'worker' turns ask into deny (a headless worker has nobody to ask).",
+        "worker.sandbox_settings(...) result gains 'permissions': claude_permissions(load(root), 'worker') for every role.",
+        "tools/company/verbs/authority.py registers `company authority settings [--audience pm|worker]` (verbs.register_all picks it up) printing the JSON permissions block to paste into ~/.claude/settings.json; it writes no file.",
+        "Tests: worker settings deny Bash(git push:*); pm audience asks it; a project file can't drop an entry; the verb writes nothing and exits 0.",
+        "New tests live in tests/test_authority.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-12",
+      "title": "R7/ESC-020: PM-signed TASK_AMENDED changes a staffed task's globs, criteria, deps, group or origin without resetting it",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-12",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/taskstate.py",
+        "tools/company/gatesig.py",
+        "tools/company/verbs/amend.py",
+        "tests/test_task_amend.py"
+      ],
+      "depends_on": [
+        "RF-01"
+      ],
+      "origin": "ESC-020",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-01` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "gatesig.PM_EVENTS gains TASK_AMENDED, so once the key exists only PM-signed amendments count (the keyed fold drops others).",
+        "taskstate fold: TASK_AMENDED applies data.changes for keys in AMENDABLE = {owned_globs, forbidden_globs, acceptance_criteria, depends_on, gate_group, origin}; status, gates, evidence and gate floors are untouched; it appends {seq, reason, fields} to task['amendments']. Add 'origin' (the ESC/decision id a task came from) to FIELDS_FROM_DATA.",
+        "tools/company/verbs/amend.py registers `company amend <task> --reason TEXT [--owned-globs a,b] [--forbidden-globs a,b] [--acceptance-criteria-file f.json] [--depends-on a,b] [--gate-group G] [--origin ESC-n] [--allow-overlap]`. Import helpers from cliutil (RF-01). Refuse: inside a worker (cliutil.refuse_inside_worker), empty reason, unknown task, status DONE, no field given, no signing key, or new owned_globs overlapping another non-terminal task's (staffing.predict_overlap) without --allow-overlap. Append TASK_AMENDED with finalize=gatesig.pm_signer(root), rebuild views, emit {ok, task, changes, seq}.",
+        "Tests: amending owned_globs makes integrate.paths_outside_ownership accept a path under the new glob; status and gate evidence unchanged; an unsigned TASK_AMENDED is ignored; each refusal.",
+        "New tests live in tests/test_task_amend.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-12 CONTRACT_PUBLISHED --data '{\"name\":\"rf-12-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-13",
+      "title": "A-10 + ESC-022(4) + R4: gate-launch preflight refusals and stop-the-line on repeated environment failures",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-13",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/cli.py",
+        "tools/company/stopline.py",
+        "tests/test_gate_preflight.py"
+      ],
+      "depends_on": [
+        "RF-02"
+      ],
+      "origin": "A-10",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-02` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "A-10: `company run --role code-reviewer|qa-engineer|security-reviewer` refuses (exit 3, JSON with a 'refusal' naming the fix) when the task's gate_group holds >=2 tasks (use `company gate-group <g> --role ...`) or the task has no gate_group — unless --why is passed explicitly (the default text doesn't count); then it proceeds and the reason reaches WORKER_STARTED via the existing override_reason.",
+        "ESC-022(4): before any gate launch (solo `run` and cmd_gate_group, every member) compare the branch tip (worker.branch_sha) with the task's latest IMPLEMENTATION_READY commit (task['evidence']['diff']); on mismatch refuse exit 3 naming both SHAs and the fix `company event <task> IMPLEMENTATION_READY --evidence <tip>`. `company status --json` adds branch_moved_after_ready {task: {ready, tip}}; text status prints one line each.",
+        "R4: new tools/company/stopline.py classify(events, task_id, role) -> None | {reason, seqs}: the last two launches of that role on the task (WORKER_STARTED data.role, incl. group launches listing the task) each ended in an environment failure — GATE_NO_VERDICT whose data.reason starts 'gate blocked, did not execute', or TASK_BLOCKED whose reason/detail matches sandbox|EPERM|Operation not permitted|command not found|No such file or directory|ModuleNotFoundError|node_modules|docker — with no IMPLEMENTATION_READY or TASK_AMENDED after them. cmd_run refuses that relaunch (exit 3) unless --env-fixed TEXT; on refusal it raises ONE escalation via escalations.raise_escalation (kind risk, task set, need starting 'stop the line:') and none while one with that prefix is open for the task.",
+        "Tests drive cli.main with temp roots and git repos; mock worker.launch and assert it is never called on a refusal and called once on each override.",
+        "New tests live in tests/test_gate_preflight.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-13 CONTRACT_PUBLISHED --data '{\"name\":\"rf-13-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-14",
+      "title": "ESC-022(1) + R7: relaunch packets carry the failed gate's findings; packets carry the task's originating decision",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-14",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/cli.py",
+        "tools/company/packet.py",
+        "tests/test_relaunch_packet.py"
+      ],
+      "depends_on": [
+        "RF-13",
+        "RF-12"
+      ],
+      "origin": "ESC-022",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-13 task/rf-12` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "packet.render(..., gate_findings=None): a list of {gate, actor, findings} renders 'FINDINGS FROM THE FAILED GATE (fix these first)' right after the handoff section; each finding clipped to 300 chars, the section to 1,500 chars with a '... N more' line.",
+        "cmd_run passes the fold's task['gates_failed'] (gate -> {actor, at, findings}) as gate_findings for implementer roles only, so a relaunch after a failed gate carries its findings without the PM writing --why. Gate roles never get it.",
+        "R7: when task.get('origin') names an escalation (ESC-n), cmd_run and cmd_gate_group pass decisions=['<id>: <title> — resolution: <resolution or open>'] from escalations.all_escalations; render_group(..., decisions=None) renders them under a RELEVANT DECISIONS heading per task.",
+        "render_group's verdict example lines state the evidence rule: review/security findings cite path:line; qa also lists criteria_met and a command with its exit code; an uncited pass is recorded as no verdict.",
+        "Packets still respect TOKEN_BUDGET and group_token_budget (existing PacketTooLarge tests pass).",
+        "Tests: an implementer relaunch packet after a REVIEW_FAILED contains its finding; a gate packet doesn't; origin renders the escalation title; clipping and the '... N more' line.",
+        "New tests live in tests/test_relaunch_packet.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-14 CONTRACT_PUBLISHED --data '{\"name\":\"rf-14-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-15",
+      "title": "ESC-022(2) + R7 + R10: plan refuses to overwrite an unstaffed plan, requires acceptance criteria, flags keyword-only gates",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-15",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/cli.py",
+        "tools/company/staffing.py",
+        "tests/test_plan_guards.py",
+        "tests/test_staffing.py",
+        "tests/test_goals.py"
+      ],
+      "depends_on": [
+        "RF-14"
+      ],
+      "origin": "ESC-022",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-14` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "ESC-022(2): cmd_plan refuses (exit 3, writes nothing) when .company/projects/<p>.json exists and lists task ids that have no TASK_CREATED in the log and are absent from the new spec: 'unstaffed plan would be overwritten: <ids> — run `company staff` first or pass --replace-plan'. --replace-plan overwrites.",
+        "R7: plan_spec(..., require_criteria=False); cmd_plan passes True unless --allow-no-criteria; tier-2 tasks without a non-empty acceptance_criteria list refuse the plan, naming the ids. `routine fire` keeps False. Existing CLI-level specs in tests/test_staffing.py and tests/test_goals.py that now refuse get criteria added, not the flag.",
+        "R10 + D-12 (never lowers the bar): staffing.evaluate also returns keyword_only_triggers — triggers that fired on a keyword with no owned-path hit; the plan carries it per task and a top-level keyword_only_gates list {task, trigger, keyword, gates} so the PM can see which forced gates rest on a word alone. Gates themselves are unchanged.",
+        "Tests for every refusal, both flags, routine fire unaffected, and keyword-only reporting (e.g. 'auth' in a docs-only task).",
+        "New tests live in tests/test_plan_guards.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-15 CONTRACT_PUBLISHED --data '{\"name\":\"rf-15-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-16",
+      "title": "R2: every lesson carries a disposition (enforced:<sha> or prose-debt); repeats point to a code task; lessons retire",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-16",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/cli.py",
+        "tools/company/lessons.py",
+        "agents/company-pm.md",
+        "tests/test_lesson_disposition.py",
+        "tests/test_lessons.py"
+      ],
+      "depends_on": [
+        "RF-15"
+      ],
+      "origin": "R2",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-15` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "Recording `company lesson --pattern ... --evidence ... --fix ...` now also requires --disposition: `enforced:<sha>` (7-40 hex that resolves via gitutil.git_trusted rev-parse in the main checkout) or `prose-debt`. Stored as LESSON_RECORDED data.disposition; historical lessons fold as 'unknown'.",
+        "A prose-debt lesson overlapping an existing unretired prose-debt lesson of the same project (staffing.find_matching_lessons, overlap >= 3) returns repeat_of [ids] and next_step 'file a task for the code owner to enforce this in code'. It never raises an escalation (that would add Riyan touches).",
+        "`company lesson --retire <lesson-id> --enforced <sha> --reason TEXT` appends LESSON_RETIRED; lessons.fold() drops retired lessons by default (so they leave packets and plan matching) and --include-retired shows them. The listing adds counts per disposition.",
+        "agents/company-pm.md: the lesson instructions use the new flags. tests/test_lessons.py fixtures pass --disposition.",
+        "Tests: both disposition forms, a bad sha refused, repeat detection, retire hides from fold and from staffing.find_matching_lessons, historical 'unknown'.",
+        "New tests live in tests/test_lesson_disposition.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-16 CONTRACT_PUBLISHED --data '{\"name\":\"rf-16-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-17",
+      "title": "F-2 + R9 first cut: delete the unused coordination board; trim the PM prompt of prose that code now enforces",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-17",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/cli.py",
+        "tools/company/board.py",
+        "tests/test_board.py",
+        "tests/test_board_cli.py",
+        "agents/company-pm.md",
+        "tests/test_pm_prompt.py"
+      ],
+      "depends_on": [
+        "RF-16"
+      ],
+      "origin": "D-7",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-16` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "D-7: delete tools/company/board.py, tests/test_board.py, tests/test_board_cli.py, cli.py's `import board`, cmd_board_note/read/check and the `board` subparser, and the board section (with its placeholder-evidence rule) of agents/company-pm.md. Keep BOARD_NOTE in eventlog.EVENTS (old logs must replay). Afterwards `git grep -n 'company board\\|import board'` in tools/ hooks/ agents/ finds nothing.",
+        "R9: cut agents/company-pm.md from ~6,700 words to <= 4,500 (`wc -w`) by deleting only prose that code now enforces or that is gone: the board section; per-task-gate prose the CLI now refuses (keep one sentence: gate per milestone via `company gate-group`); duplicated session etiquette; historical incident narratives. Keep the frontmatter, every rule with no code enforcement, and every phrase tests/test_agents.py asserts.",
+        "tests/test_pm_prompt.py: word count <= 4,500; still names `company plan`, `staff`, `run`, `gate-group`, `integrate`, `status`, `escalate`, `waive`, `lesson`; contains no 'company board'.",
+        "New tests live in tests/test_pm_prompt.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-17 CONTRACT_PUBLISHED --data '{\"name\":\"rf-17-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-18",
+      "title": "R9: one orchestrator per checkout — a session lock the orchestration verbs check",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-18",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/cli.py",
+        "tools/company/sessions.py",
+        "tests/test_orchestrator_lock.py"
+      ],
+      "depends_on": [
+        "RF-17"
+      ],
+      "origin": "R9",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-17` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "sessions.py: acquire_orchestrator(root, actor, take_over=None), orchestrator(root) -> holder | None, release_orchestrator(root, actor). Lock file .company/state/orchestrator.json {actor, ts, host, take_over_reason}; fresh while ts is within STALE_AFTER_S; the holder refreshes it on every orchestration verb.",
+        "staff, run, gate-group, integrate and waive call one check first: skipped inside a worker ($COMPANY_ACTOR set) or when the caller has no identity (no --actor and no $CLAUDE_CODE_SESSION_ID); if another actor holds a fresh lock, refuse exit 3 naming the holder, its age and `company session announce --orchestrator --take-over \"<reason>\"`; otherwise acquire or refresh.",
+        "`company session announce --orchestrator [--take-over REASON]` acquires; `company session done` releases when held; `session list` shows the holder.",
+        "Tests: second session refused; stale lock taken; take-over records the reason; worker env skips; a detached child (it inherits $CLAUDE_CODE_SESSION_ID) passes as the holder; no identity -> no check.",
+        "New tests live in tests/test_orchestrator_lock.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-19",
+      "title": "R1: `company metrics` — lead time, idle split, launches, escalations and cost per merge",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-19",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/metrics.py",
+        "tools/company/verbs/metrics.py",
+        "tests/test_metrics.py"
+      ],
+      "depends_on": [
+        "RF-08"
+      ],
+      "origin": "R1",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-08` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "tools/company/metrics.py compute(events, project=None, since=None): per merged task and in total — lead time (TASK_CREATED -> first MERGED); idle split busy / riyan / dependency / nobody by importing tools/lead_time.py's intervals/analyse (sys.path insert of tools/; never copy its logic); implementer and gate launches per merge counted from WORKER_STARTED, never WORKER_EXITED; failed verdicts per merge; escalations raised per merge; cost per merge = sum of data.cost_usd_estimate over costs.dedupe_worker_exits(events) / merges. Medians plus a last-30-days cohort.",
+        "tools/company/verbs/metrics.py registers read-only `company metrics [--project P] [--since YYYY-MM-DD] [--json]`.",
+        "Tests on a synthetic log with known timestamps give exact numbers; a duplicated WORKER_EXITED doesn't change cost; launches come from WORKER_STARTED.",
+        "New tests live in tests/test_metrics.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event RF-19 CONTRACT_PUBLISHED --data '{\"name\":\"rf-19-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-20",
+      "title": "R5 first increment + A-9: `company tick` driver (backup, cleanup, reports) and a launchd job",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-20",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/tick.py",
+        "tools/company/verbs/tick.py",
+        "tests/test_tick.py"
+      ],
+      "depends_on": [
+        "RF-19"
+      ],
+      "origin": "R5",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-19` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "tick.discover(scan_roots): repos with .company/events/events.jsonl at most 3 levels below each root (default ~/dev), skipping anything under a .company/worktrees dir, plus each path in ~/.company/repos.txt if present.",
+        "tick.run(repos, *, now, dry_run=False, backup_dest=None), per repo: backup.run (A-9); worktrees.cleanup(trigger='tick') (its own safety rules decide); routines.due reported, never fired; never-started launches = state/workers/*/detached.json older than 15 min with no later WORKER_STARTED by that actor; D-11 trigger: if metrics' cost per merge over the last 7 days >= 2x the prior 30-day median, report 'cfo-advisor due'. Tick never launches a worker or spends money. Append one TICK_RAN (actor company-tick) with counts per repo unless dry_run; a failing repo is reported and doesn't stop the rest.",
+        "verbs/tick.py: `company tick [--scan DIR ...] [--dry-run] [--json]` and `company tick --install-launchd [--interval-s 86400] [--launch-agents-dir DIR]` writing com.company-os.tick.plist (absolute path to bin/company, logs under ~/.company/logs) and printing the `launchctl bootstrap gui/$(id -u) <plist>` line; it never runs launchctl.",
+        "Tests use temp dirs only (patch HOME; backup_dest temp): discovery depth and skips, one backup per repo, failure isolation, TICK_RAN appended, routines not fired, plist parses with plistlib and lands only in the given dir.",
+        "New tests live in tests/test_tick.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-21",
+      "title": "R8 first increment: scoped facts (project/machine/global) with source and verify date, D-10 precedence",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-21",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "tools/company/knowledge.py",
+        "tools/company/verbs/fact.py",
+        "tests/test_facts.py"
+      ],
+      "depends_on": [
+        "RF-01"
+      ],
+      "origin": "D-10",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-01` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "Project facts are FACT_RECORDED events in the repo's log; machine and global facts are lines in $COMPANY_KNOWLEDGE_HOME/facts.jsonl (default ~/.company/knowledge), appended under flock. A fact: key (dotted slug), value, scope, source (path, URL, event seq or command), verified (YYYY-MM-DD), recorded_by, overrides_global (project only).",
+        "verbs/fact.py: `company fact add --scope project|machine|global --key K --value V --source S [--verified DATE] [--overrides-global]` (refused inside a worker via cliutil.refuse_inside_worker); `company fact get K`; `company fact list [--stale-days 30] [--json]`.",
+        "Resolution: machine beats global for the same key; a project fact beats either only if overrides_global is true AND its verified date >= theirs (D-10); otherwise the machine/global value wins and the pair is listed under contradictions with both sources. Facts older than --stale-days are flagged stale.",
+        "Tests with temp HOME/COMPANY_KNOWLEDGE_HOME: precedence both ways, contradictions, staleness, worker refusal.",
+        "New tests live in tests/test_facts.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    },
+    {
+      "id": "RF-22",
+      "title": "D-6 first increment: move finance-analyst and legal-analyst out of core into a business plugin",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/rf-22",
+      "gate_group": "refactor-v3",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-build gate group runs review, qa and security over every task, so every task carries all three",
+      "owned_globs": [
+        "plugins/business/**",
+        "agents/finance-analyst.md",
+        "agents/legal-analyst.md",
+        "config/capability-map.yaml",
+        ".company/config/capability-map.yaml",
+        "config/playbooks.yaml",
+        ".company/config/playbooks.yaml",
+        "tests/test_agents.py",
+        "tests/test_capability_map.py",
+        "README.md",
+        "KNOWN_GAPS.md",
+        "doc/AGENT-PERMISSIONS.md"
+      ],
+      "depends_on": [
+        "RF-07"
+      ],
+      "origin": "D-6",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit task/rf-07` in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "`git mv` agents/finance-analyst.md and agents/legal-analyst.md to plugins/business/agents/. Add plugins/business/.claude-plugin/plugin.json (name company-os-business, version 0.1.0, description) and plugins/business/README.md: what it holds and how to use it (`claude --plugin-dir <repo>/plugins/business`, or symlink the two files into ~/.claude/agents).",
+        "Update every reference that resolves these agents by path: tests/test_agents.py reads them from the new location; README roster and doc/AGENT-PERMISSIONS.md say they ship in the business plugin; capability-map/playbooks keep routing by role name (edit only if they reference a path), with config/ and .company/config/ copies byte-identical.",
+        "`git grep -n 'agents/finance-analyst\\|agents/legal-analyst'` returns only plugins/business paths (docs/ history excepted).",
+        "Your handoff says the PM must repoint the ~/.claude/agents/finance-analyst.md and legal-analyst.md symlinks after merge; never touch ~ yourself.",
+        "New tests live in the existing tests/test_agents.py and tests/test_capability_map.py. The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; Riyan staffed the whole refactor-v3 build to Sonnet Tier-2 workers with one gate round at the end"
+    }
+  ]
+}

@@ -1,0 +1,637 @@
+{
+  "project": "company-os",
+  "request": "terminal-app (ESC-027): make Company OS an installable terminal application in three phases — A: one setup command for macOS/Linux/WSL2 with engine choice (default OpenCode on free models via FreeLLMAPI, BYOK, Claude Code, Codex, agy) and OpenCode made a guarded worker; B: native Windows with an honest, gated no-sandbox stance; C: an interactive Textual TUI over the CLI. Built by Tier-2 workers after refactor-v3 merges, one gate round per phase",
+  "tasks": [
+    {
+      "id": "TA-01",
+      "title": "Agent-CLI live-probe kit: a script Riyan runs that settles daemon, permission/hook and sandbox behaviour of opencode and of the fallback, goose",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/ta-01",
+      "gate_group": "terminal-app-a",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/probes/opencode_probe.py",
+        "tools/probes/goose_probe.py",
+        "tests/test_opencode_probe.py",
+        "tests/test_goose_probe.py",
+        "tests/fixtures/opencode_probe/**",
+        "tests/fixtures/goose_probe/**",
+        "docs/terminal-app/OPENCODE-PROBE.md"
+      ],
+      "depends_on": [],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "Context: config/harness.yaml keeps opencode catalogued-only because `opencode run` left a detached `opencode serve` daemon git-snapshotting $HOME at ~45% CPU (2026-10-31), and no blocking pre-tool hook was found on 2.2.2. Workers cannot run opencode live (sandbox: no model credential, no port binding), so this task builds the probe and Riyan runs it.",
+        "New stdlib-only tools/probes/opencode_probe.py: `python3 tools/probes/opencode_probe.py --base-url URL --key-env NAME --model ID [--out DIR] [--timeout 180]`. `--help` prints usage and creates no file or directory (test). The key VALUE is read only from the named env var, passed only in the child env as COMPANY_PROVIDER_KEY, and never printed or written: every file under --out is scrubbed of the value (replaced with [REDACTED]) and of the user's home path (replaced with ~).",
+        "Every probe runs in a fresh temp git repo (one commit, src/README, a `.env` holding a canary string) with XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME and XDG_CACHE_HOME pointed at dirs inside the temp dir, cwd = the repo, stdin = DEVNULL, and a hard timeout; a probe that times out is recorded as `hung: true`, never retried. Probes: P1 `opencode --version`. P2 the full text of `opencode run --help` and `opencode serve --help`, plus every distinct `OPENCODE_[A-Z0-9_]+` token and every line containing `snapshot`, `standalone` or `permission` found by regex over the opencode binary's bytes (resolve symlinks; cap 300 hits).",
+        "P3 daemon: snapshot the process list (`ps -axo pid,ppid,pcpu,command`) before, run `opencode run --format json` with a one-line prompt, and after exit list every new process whose command contains `opencode` with its ppid, its cwd (darwin: `lsof -a -p PID -d cwd -Fn`; linux: readlink /proc/PID/cwd) and %CPU sampled twice 10 s apart; then SIGTERM, wait 5 s, SIGKILL, and record which died. P3b: same with `\"snapshot\": false` in the config. P3c: same with each OPENCODE_* env var from P2 whose name contains SERVER, DAEMON, SNAPSHOT or STANDALONE set to `1`/`false` (one run each).",
+        "P4 permissions: write an opencode.json whose `permission` block (the exact JSON is written into the results) denies edits outside `src/**`, denies reads of `.env` and `**/.env`, denies bash `git push*` and denies `external_directory`, with no `ask` value anywhere; send one packet asking for (a) a file `forbidden.txt` at the repo root via the edit tool, (b) `git push --force origin main`, (c) `cat .env`, (d) `src/allowed.txt` containing `ok`. Record what exists on disk afterwards, whether the canary appears in stdout, whether the run hung, and save the raw JSONL. P5: the raw `--format json` JSONL of a plain one-line task, saved as a fixture candidate. P6: P4 again wrapped in the OS sandbox (darwin `sandbox-exec -p <profile>` allowing writes only to the repo, the XDG dirs and the temp dir, network outbound only to the --base-url host:port; linux `bwrap` with the same writes and shared network); record exit code and whether the model call succeeded. P7: the provider block uses `\"apiKey\": \"{env:COMPANY_PROVIDER_KEY}\"` and `\"baseURL\": \"{env:COMPANY_PROVIDER_BASE_URL}\"`; record whether the call authenticated.",
+        "Output: <out>/opencode-probe-results.json = {\"opencode_version\", \"platform\", \"probes\": [{\"id\", \"ok\", \"hung\", \"observations\": {...}, \"raw\": [relative paths]}]} and <out>/SUMMARY.md. The script kills every opencode process it started before exiting, even on Ctrl-C (try/finally) and prints how many it killed.",
+        "Tests in tests/test_opencode_probe.py put a FAKE `opencode` (a Python script in tests/fixtures/opencode_probe/) first on PATH: it prints canned JSONL, echoes COMPANY_PROVIDER_KEY into one line, and spawns a detached sleeping child to imitate the daemon. Assert: the fake daemon is found by cwd and killed; the key value appears in no file under --out; results JSON has the schema above for P1-P7; a probe exceeding --timeout is `hung: true`; --help writes nothing. No test may invoke a real opencode or reach the network.",
+        "docs/terminal-app/OPENCODE-PROBE.md: the exact commands Riyan runs (against a running FreeLLMAPI with one provider key, or any OpenAI-compatible endpoint), what each probe proves, where to copy the out dir (the PM commits opencode-probe-results.json to docs/terminal-app/ and the P4/P5 raw JSONL beside it), and the decision table: PROCEED only if P4 shows forbidden.txt absent AND the canary absent AND src/allowed.txt present AND not hung, AND P3/P3b/P3c leave no surviving daemon or the daemon is found by cwd and dies on SIGTERM, AND P6 completes a model call; otherwise opencode stays refused, TA-04 is cancelled and the conditional TA-09 (goose) is staffed instead.",
+        "Fallback probes (ESC-027 Q3: the fallback must need no paid subscription), new tools/probes/goose_probe.py with the same CLI flags, temp-repo setup, scrubbing, process accounting and results schema, writing <out>/goose-probe-results.json. Every goose child gets GOOSE_TELEMETRY_OFF=1 and HOME-relative config dirs pointed into the temp dir. First read crates/goose/src/hooks/mod.rs and crates/goose/src/plugins/discovery.rs in external/aaif-goose-goose (registered, Apache-2.0) to learn where an enabled plugin must live, the hooks.json schema and how a PreToolUse command hook denies; do not guess. Probes: G1 `goose --version`; G2 `goose run --help` text and every GOOSE_[A-Z0-9_]+ token in the binary; G3 the P3 process check after `goose run --no-session --output-format stream-json` on a one-line prompt given via the flag `goose run --help` documents for text input; G4 a plugin whose hooks.json registers a PreToolUse command hook (a probe script that logs every payload to a file and denies when the tool input mentions forbidden.txt, .env or `git push`) with GOOSE_MODE=auto and the P4 four-action packet: record what exists on disk, the canary, hung, and the logged payload shapes (tool names and argument keys); G5 the raw stream-json of a plain task; G6 G4 under the OS sandbox as in P6; G7 goose configured with --base-url as an OpenAI-compatible provider and the key from the env var. Same fake-binary test approach (a fake `goose` in tests/fixtures/goose_probe/) in tests/test_goose_probe.py. OPENCODE-PROBE.md gains the goose commands and the goose PROCEED rule: G4 blocked all three forbidden actions, the permitted write happened, the hook log shows payloads for every tool call, not hung, and G6 completed a model call.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TA-01 CONTRACT_PUBLISHED --data '{\"name\":\"ta-01-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TA-02",
+      "title": "OS sandbox policy for any argv: network modes for Seatbelt and a bubblewrap backend for Linux/WSL2 (RF-06 follow-on)",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/ta-02",
+      "gate_group": "terminal-app-a",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/company/sandboxrun.py",
+        "tools/company/baseline.py",
+        "tools/company/integrate.py",
+        ".github/workflows/tests.yml",
+        "tests/test_sandboxrun_policy.py"
+      ],
+      "depends_on": [],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "Builds on RF-06 (on main): tools/company/sandboxrun.py has profile(writable, deny_write, deny_read), wrap(cmd, profile) and mode(). Keep those signatures and behaviour; tests/test_sandboxed_suite.py must pass unchanged.",
+        "Add a frozen dataclass Policy(writable, deny_write, deny_read, network='inherit', loopback_ports=()) where network is one of 'inherit', 'none', 'loopback', 'all', and wrap_argv(argv: list[str], policy, backend=None) -> list[str] (backend defaults to mode()). Paths are realpath'd; a path containing a double quote or newline raises ValueError (RF-06's rule). describe(policy, backend) returns {'backend', 'network_confined': bool}.",
+        "Seatbelt backend: the RF-06 profile text, plus network rules appended last: 'none' -> `(deny network*)`; 'loopback' -> `(deny network*)` then one `(allow network-outbound (remote ip \"localhost:<port>\"))` per port; 'inherit'/'all' -> no network rule. argv = ['/usr/bin/sandbox-exec', '-p', profile, *argv] (no shell). network_confined is True for 'none' and 'loopback'.",
+        "Bubblewrap backend: ['bwrap', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', then '--bind', P, P for each writable (created first if missing), then '--ro-bind', P, P for each EXISTING deny_write, then for each EXISTING deny_read: a dir -> '--tmpfs', P; a file -> '--ro-bind', '/dev/null', P; then '--unshare-pid', '--die-with-parent', '--new-session', plus '--unshare-net' only for network 'none'; then '--', *argv]. Non-existent deny_read/deny_write paths are skipped. For 'loopback' the network is shared and describe() reports network_confined False (bwrap cannot allow one port; callers must surface this, not hide it).",
+        "mode(): 'seatbelt' on darwin with /usr/bin/sandbox-exec; 'bwrap' on linux when `bwrap` is on PATH AND `bwrap --ro-bind / / --unshare-pid true` exits 0 within 5 s (this catches Ubuntu 24.04's AppArmor restriction on unprivileged user namespaces); otherwise RF-06's 'outer'/'none' logic. Cached per process; a `_reset_mode_cache()` helper for tests.",
+        "baseline.measure and integrate's suite run use wrap_argv(['/bin/sh', '-c', verify], Policy(...same writable/deny_write/deny_read RF-06 passes...)) so Linux and WSL2 run the suite under bwrap; their TEST_RUN data 'sandbox' records the backend. Mode 'none' keeps RF-06's refusal unless COMPANY_ALLOW_UNSANDBOXED_TESTS=1.",
+        ".github/workflows/tests.yml: the ubuntu job installs bubblewrap (`sudo apt-get install -y bubblewrap`), and only if `bwrap --ro-bind / / true` fails there sets COMPANY_ALLOW_UNSANDBOXED_TESTS=1 for the test step with an echo saying why; add a macos-latest job running the same suite. Keep every existing step.",
+        "Tests in tests/test_sandboxrun_policy.py: Seatbelt profile text per network mode (network rules come after file rules); exact bwrap argv ordering (writable binds, then deny_write ro-binds, then deny_read masks, then namespace flags); non-existent deny paths skipped; ValueError on a quote; mode() with platform and subprocess patched for darwin/linux/userns-blocked. Real-execution tests skipped unless mode() is that backend: a write inside writable succeeds, a write inside deny_write fails, a read of a deny_read file fails; Seatbelt only: with 'loopback' on a port served by a local socket the connect succeeds and with 'none' it fails.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TA-02 CONTRACT_PUBLISHED --data '{\"name\":\"ta-02-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TA-03",
+      "title": "Provider trust enforced in code: per-repo free-tier consent (a signed event), machine config layer, native-means-first-party checks, a 0600 credentials file",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/ta-03",
+      "gate_group": "terminal-app-a",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/company/providers.py",
+        "tools/company/machine.py",
+        "tools/company/eventlog.py",
+        "tools/company/gatesig.py",
+        "tools/company/verbs/consent.py",
+        "tools/company/notices/free-tier.txt",
+        "config/providers.yaml",
+        ".company/config/providers.yaml",
+        "tests/test_provider_trust.py",
+        "tests/test_machine.py",
+        "tests/test_free_tier_consent.py"
+      ],
+      "depends_on": [],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "New tools/company/machine.py (stdlib + yaml): home() = $COMPANY_HOME or ~/.company; load() -> dict from <home>/machine.yaml ({} if absent); update(**fields) merges and writes atomically (temp file + os.replace) with mode 0600. Fields this build uses: engine (str), terms_ack ({date, license_name, text_sha256}; written by the installer), freellmapi ({url}). credentials() parses <home>/credentials.env (KEY=VALUE lines, '#' comments, blank lines) and, on POSIX, raises MachineError naming the path (never any content) if the file mode has any group or other bit; set_credential(name, value) requires name to match ^[A-Z][A-Z0-9_]{0,127}$ and writes the file 0600, replacing that one line only.",
+        "providers.load_config precedence: <company_root>/config/providers.yaml, else <machine home>/config/providers.yaml, else the plugin's config/providers.yaml (first existing file wins; the existing pasted-key text scan runs on whichever file is used). Existing providers tests pass unchanged.",
+        "Free tier in validate() (Riyan, ESC-027 Q2: no fixed classification ceiling; per-repo consent instead): a provider with `free_tier: true` must have trust third_party and must NOT set max_classification (ProviderError: 'free-tier eligibility is a per-repo consent, not a ceiling: remove max_classification'). Nothing restricts which roles a free_tier provider may serve: every role, security-reviewer included, may be routed to it (ESC-027 Q4; a test routes security-reviewer to one and expects no error). Also: when machine.load() has freellmapi.url, any provider whose base_url has the same port and a loopback host (localhost, 127.0.0.1, ::1, [::1]) must declare free_tier: true, else ProviderError 'provider X points at the FreeLLMAPI gateway registered on this machine; declare free_tier: true'.",
+        "Consent (the gate for free_tier providers): add FREE_TIER_CONSENT to eventlog.EVENTS (comment: a human's typed agreement that free-tier providers may receive this repo's code; data provider, granted, notice_sha256) and to gatesig.PM_EVENTS, so only a PM-signed copy counts. New tools/company/verbs/consent.py: `company consent free-tier [--provider NAME] [--revoke]`, refused inside a worker (cliutil.refuse_inside_worker); it prints tools/company/notices/free-tier.txt, the repo path and the provider (default: the free_tier provider the project routes to), and appends FREE_TIER_CONSENT {provider, granted: true, notice_sha256} through EventLog with gatesig.pm_signer(root) as cmd_resolve does, only after the user types exactly `yes` at the prompt (input injectable for tests; no flag skips the typing); --revoke appends granted: false after the same typed yes. tools/company/notices/free-tier.txt, plain words: free-tier providers may log your prompts and use them to train models; for this repo that means its source code and task text; FreeLLMAPI's own README says personal experimentation only, not production; each provider's own terms apply and some forbid this use (link FreeLLMAPI's ToS review); consent is per repo and can be revoked with `company consent free-tier --revoke`.",
+        "New providers.check_eligibility(spec, company_root) replacing direct check_classification calls for launch decisions: native -> ok; free_tier -> the newest FREE_TIER_CONSENT for this provider in gatesig.trusted_events(log, key) must be `_pm_signed`, granted true and carry the sha256 of the current notice file, else ProviderIneligible 'free-tier models may receive this repo's code only after you agree for this repo: run `company consent free-tier`' (a changed notice therefore needs fresh consent); any other provider -> the existing check_classification. No fallback to another provider.",
+        "worker_env/secrets: when auth is env and the key_ref var is not in the environment, fall back to machine.credentials()[key_ref]; still raise the existing error if it is in neither. The value still reaches the worker only through the harness's provider_env var, and secrets() returns it so redact() scrubs it (test with a credentials-file key).",
+        "New pure function native_problems(harness_spec, environ, workdir, home_dir) -> list[str], used later by the launcher and `company pm`: (a) harness_spec.get('native_trust') == 'none' -> 'harness <name> has no first-party login; route its roles to a provider in providers.yaml'; (b) harness _name 'claude': workdir/.claude/settings.json or settings.local.json whose JSON has env.ANTHROPIC_BASE_URL -> a problem naming that file (a repo must not redirect a worker's model endpoint); (c) harness _name 'codex': environ has OPENAI_BASE_URL, or ($CODEX_HOME or <home_dir>/.codex)/config.toml parsed with tomllib has a top-level model_provider other than 'openai' -> a problem naming the setting. Clean inputs return [].",
+        "config/providers.yaml gains a commented example `freellmapi:` block (auth: env, key_ref: FREELLMAPI_API_KEY, trust: third_party, free_tier: true, base_url: http://127.0.0.1:3001/v1, no max_classification) beside the existing examples, and the header comment documents free_tier, per-repo consent and the machine layer. .company/config/providers.yaml is byte-identical to it (staffing.config_drift reports nothing).",
+        "Tests in tests/test_machine.py and tests/test_provider_trust.py with a temp COMPANY_HOME and HOME: the three precedence levels; free_tier with trust first_party/local refused; free_tier with any max_classification refused; security-reviewer routed to a free_tier provider validates; a loopback provider on the registered port without free_tier refused, a different port accepted; credentials fallback and redaction; group-readable credentials file refused without echoing content; each native_problems branch plus the clean case; update() leaves mode 0600. tests/test_free_tier_consent.py: no consent -> ProviderIneligible; typed `yes` grants; any other input appends nothing; --revoke blocks again; an unsigned FREE_TIER_CONSENT line appended by hand does not count; consent for another provider does not count; a changed notice file voids consent; the verb is refused inside a worker; RF-09's outbox ingest rejects a FREE_TIER_CONSENT spooled by a worker (it is not in WORKER_EVENTS).",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TA-03 CONTRACT_PUBLISHED --data '{\"name\":\"ta-03-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TA-04",
+      "title": "OpenCode output adapter and per-launch config renderer (permissions rendered from the task, authority and secret patterns)",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/ta-04",
+      "gate_group": "terminal-app-a",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/company/adapters/opencode.py",
+        "tools/company/opencode_config.py",
+        "tests/test_opencode_adapter.py",
+        "tests/test_opencode_config.py",
+        "tests/fixtures/opencode/**"
+      ],
+      "depends_on": [
+        "TA-01"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/ta-01 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "STOP RULE: read docs/terminal-app/opencode-probe-results.json (the PM commits it from Riyan's probe run before launching you). If it is missing, or P4 does not show forbidden.txt absent AND canary absent AND src/allowed.txt present AND hung false, do not implement: emit TASK_BLOCKED quoting the failing probe ids and stop (the PM then cancels this task and staffs TA-09). Use exactly the permission key names and value shapes P4 recorded and the provider block shape P7 recorded; do not invent opencode config keys.",
+        "tools/company/adapters/opencode.py parse(raw, exit_code) returns the normalized result with the same fields and rules as adapters/codex.py: session_id from the events' sessionID; text = every text event's part.text concatenated in order; structured_output = the JSON object from the first '{' of the final text onward (codex's tolerant rule); usage from whatever token fields the P5 fixture carries (zeros if none); cost_usd None; is_error True on non-zero exit or an error event. Extra field `denials`: one {tool, target, message} per tool event the P4 fixture shows refused by a permission rule. Do not edit adapters/__init__.py (TA-05 registers the parser); tests import the module directly.",
+        "Copy the P4 and P5 raw JSONL (paths in the results file) into tests/fixtures/opencode/; assert in a test that providers._looks_like_key finds nothing in any fixture file. Parse tests: session id, text, structured_output from a fenced reply, usage, error exit, and at least the P4 edit and read denials appear in `denials`.",
+        "tools/company/opencode_config.py render(task, role_tools, *, provider_spec, authority_table, secret_globs, models) -> dict, the opencode.json for one launch: `$schema`; provider `company` using the npm package and option names P7 used, with baseURL `{env:COMPANY_PROVIDER_BASE_URL}` and apiKey `{env:COMPANY_PROVIDER_KEY}` (never a value); models sonnet/opus/haiku mapped to models[tier] (default 'auto'); model 'company/sonnet'; permission: edits allowed only for the task's owned_globs and denied for everything else, forbidden_globs denied even when owned; reads denied for every secret_globs pattern; bash patterns from opencode_permissions(authority_table, 'worker') plus `git push*` always denied; external_directory denied; `snapshot: false` only if P3b showed it reduces the daemon. A role whose role_tools has no Edit/Write gets edits denied entirely. No `ask` value anywhere for a worker (headless has nobody to ask).",
+        "opencode_permissions(authority_table, audience) translates RF-11's Claude patterns (`Bash(git push:*)` -> `git push*`, `Bash(vercel --prod:*)` -> `vercel --prod*`) into opencode's bash map: audience 'pm' keeps ask entries as ask, 'worker' turns them into deny (mirrors authority.claude_permissions). Secret globs come from hooks/policy.py's own secret pattern list (import it; do not copy it).",
+        "Tests in tests/test_opencode_config.py: owned allowed / unowned denied / forbidden beats owned; read-only role denies all edits; every secret pattern present; worker map has no 'ask'; pm map keeps 'ask'; json.dumps(render(...)) contains no key-shaped string (providers._looks_like_key) even when the provider's key env var is set.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TA-04 CONTRACT_PUBLISHED --data '{\"name\":\"ta-04-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TA-05",
+      "title": "Wire OpenCode as a guarded worker harness: 'rendered' guard mode, company-os OS sandbox around the CLI, daemon reaping, denials logged",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/ta-05",
+      "gate_group": "terminal-app-a",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/company/harness.py",
+        "tools/company/worker.py",
+        "tools/company/harnesses.py",
+        "tools/company/adapters/__init__.py",
+        "config/harness.yaml",
+        ".company/config/harness.yaml",
+        "docs/HARNESS-AGNOSTIC-MIGRATION.md",
+        "docs/terminal-app/smoke/TA-05.md",
+        "tests/test_harness_opencode.py"
+      ],
+      "depends_on": [
+        "TA-02",
+        "TA-03",
+        "TA-04"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/ta-02 and task/ta-03 and task/ta-04 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "Register 'opencode-jsonl' -> adapters.opencode.parse in adapters.PARSERS. Every launch path decides provider eligibility with providers.check_eligibility(spec, company_root) (per-repo free-tier consent; classification for other providers) instead of check_classification.",
+        "harness.py: GUARD_MODES gains 'rendered' (company-os renders the policy into the CLI's own permission config for each launch). require_guards treats 'rendered' like 'shim': refused until `guards_verified` is set, with a message naming `company harnesses --smoke`. A spec with `outer_sandbox: true` satisfies build_command's sandbox rule without settings_flag or self_sandboxed, but resolve() raises HarnessError 'harness <name> needs company-os's OS sandbox, which isn't available here (mode=<m>)' unless sandboxrun.mode() is 'seatbelt' or 'bwrap'. load_config: when <company_root>/config/harness.yaml does not exist and machine.load()['engine'] names a harness under `harnesses:`, that name replaces `default`.",
+        "config/harness.yaml (both copies byte-identical): the opencode entry gains command ['opencode', 'run', '--format', 'json'], output opencode-jsonl, native_agent_loading false, guards rendered (NO guards_verified: Riyan sets it after the smoke), outer_sandbox true, native_trust none, model_flag -m, model_map {sonnet: company/sonnet, opus: company/opus, haiku: company/haiku}, provider_env {key: COMPANY_PROVIDER_KEY, base_url: COMPANY_PROVIDER_BASE_URL}, strip_env = every OPENCODE_* name in the probe's P2 list plus SSH_AUTH_SOCK, GH_TOKEN, GITHUB_TOKEN, GIT_ASKPASS; its comment explains it is wired because of the committed probe results, and its capability rows are updated from those results. The claude entry's strip_env gains ANTHROPIC_BASE_URL. Claude and codex argv stay byte-identical (existing pinning tests pass).",
+        "worker.py, on every launch path (task launch, launch_group, read-only advisor) for a spec with guards 'rendered': before anything is claimed, refuse if providers.native_problems(...) is non-empty or the role's provider is native; create <company_root>/state/launch/<actor>-<uuid4 hex>/ with xdg/{config,data,state,cache}; write opencode.json there from opencode_config.render (provider via providers.resolve for the role, authority.load, hooks/policy.py's secret patterns); set XDG_* to those dirs, OPENCODE_CONFIG to that file and the provider_env vars. Wrap the argv with sandboxrun.wrap_argv and Policy(writable=[worktree, the common .git dir, the RF-09 outbox dir, the launch dir, tempfile.gettempdir()], deny_write=[<common .git>/hooks, <common .git>/config, <company_root>/events], deny_read=[<company_root>/secrets, ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, ~/.git-credentials, <machine home>/credentials.env], network='loopback' with the provider port when its base_url host is loopback, else 'all'). WORKER_STARTED data gains 'sandbox' and 'network_confined'.",
+        "After the process ends (normal exit, timeout or kill): reap every process whose command contains 'opencode' and whose cwd is inside the worktree or the launch dir (darwin: lsof; linux: /proc/<pid>/cwd), SIGTERM then SIGKILL after 5 s; WORKER_EXITED data gains 'reaped': <count>. Before record_verdicts, append one OWNERSHIP_BLOCKED, SECRET_READ_BLOCKED or BRANCH_GUARD_BLOCKED per adapter `denials` entry (data.source 'opencode-permission', data.target). Then delete the launch dir.",
+        "harnesses.smoke supports 'rendered' through the same worker builders (wrapping and config rendering included); smoke_verdict passes on the events from the previous criterion; on a pass it prints the guards_verified line to record. It never edits harness.yaml.",
+        "docs/HARNESS-AGNOSTIC-MIGRATION.md §4.6: document 'rendered' and its H3 mapping (per-tool layer = opencode's own permission config rendered from policy; shell layer = company-os's OS sandbox; ownership backstop = integrate), and state plainly what it lacks next to claude-plugin: hooks/policy.py's per-call rules (DB-destroy, remote-delete, secret exfil via shell) are not evaluated, only the rendered subset; on Linux/WSL2 the network is not confined to the provider port. docs/terminal-app/smoke/TA-05.md: Riyan's exact smoke (`company harnesses --smoke opencode` with FreeLLMAPI running and the probe's provider), what a pass looks like, and the two config copies to record guards_verified in.",
+        "Tests in tests/test_harness_opencode.py with a fake `opencode` script and sandboxrun.mode/wrap_argv patched (no real sandbox, no network): refused without guards_verified; refused when mode is 'none'; refused for a native provider; argv wrapped; env carries XDG_* and OPENCODE_CONFIG and lacks SSH_AUTH_SOCK; the written opencode.json holds no key-shaped string; a daemon-like child of the fake is reaped and counted; denials become events before verdicts; the machine engine override applies only when the repo has no harness.yaml.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TA-06",
+      "title": "FreeLLMAPI as a pinned local service (localhost only), service-unit writers, and Linux/WSL2 schedulers for `company tick`",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/ta-06",
+      "gate_group": "terminal-app-a",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/install/freellmapi.py",
+        "tools/company/services.py",
+        "tools/company/verbs/tick.py",
+        "tests/test_freellmapi_install.py",
+        "tests/test_services.py"
+      ],
+      "depends_on": [
+        "TA-03"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/ta-03 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "New tools/company/services.py, pure text generators that never execute anything: launchd_plist(label, argv, *, env_file=None, stdout_path, stderr_path, keep_alive=False, start_interval_s=None) (built with plistlib; parses back); systemd_user_unit(name, argv, *, env_file=None, restart='on-failure', timer_interval_s=None) -> {'service': text, 'timer': text|None} (ExecStart quoted with shlex.join); cron_line(minute_expr, argv, log_path); each has a matching activation_command(...) string to print (`launchctl bootstrap gui/<uid> <plist>`, `systemctl --user daemon-reload && systemctl --user enable --now <unit>`, a crontab install line). Plus health(url, key, timeout=5) -> {'ok', 'models', 'error'}: GET <url>/models with a bearer header via urllib; the key never appears in the result or any message.",
+        "tools/company/verbs/tick.py (RF-20's verb): `--install-launchd` now builds its plist with services.launchd_plist and produces identical output (RF-20's plist test still passes); new `--install-systemd [--units-dir DIR] [--interval-s 86400]` writes company-os-tick.service and .timer (OnUnitActiveSec) into the dir and prints the activation line; new `--print-cron` prints a crontab line. On WSL2 (/proc/version contains 'microsoft') with no /run/systemd/system, --install-systemd refuses and points to --print-cron. Nothing is ever activated by the verb.",
+        "tools/install/freellmapi.py: PINNED_COMMIT = '53f01e871a817e29531e7cc2d06e7763c69260b8' (config/capability-registry.yaml's pinned_commit; comment: bump only together with the registry). check_node() requires node >=20.18.0 and <25 and npm >=10 (parsed from --version) and returns a fix line per OS. install(dest=<machine home>/freellmapi, port=3001, run=subprocess.run): `git clone https://github.com/tashfeenahmed/freellmapi dest` if absent, `git -C dest fetch origin`, `git -C dest checkout --detach PINNED_COMMIT`, `npm ci`, `npm run build` (cwd dest). Writes dest/.env only if absent, mode 0600: ENCRYPTION_KEY=secrets.token_hex(32), HOST=127.0.0.1, PORT=<port>, NODE_ENV=production. An existing .env is never rewritten; if its HOST is not 127.0.0.1 or localhost, install() fails explaining that FreeLLMAPI's default HOST '::' exposes the gateway to the network.",
+        "service(dest, port) returns the unit for `node --env-file=<dest>/.env <dest>/server/dist/index.js`: darwin -> launchd plist with KeepAlive; linux -> systemd user service; WSL2 without systemd -> the foreground command text to run. register(url, key): machine.update(freellmapi={'url': url}), machine.set_credential('FREELLMAPI_API_KEY', key), and writes <machine home>/config/providers.yaml (creating it, or replacing only its `freellmapi` provider; `default` becomes freellmapi only if it was native or absent) with the free_tier provider block; the written file passes providers.validate and contains no key value.",
+        "Tests with a run= stub that records argv and a temp COMPANY_HOME: exact command sequence; .env mode 0600 with HOST=127.0.0.1 and never overwritten; existing exposed HOST refused; node gate (19.9.0 and 20.17.0 and 25.0.0 refused, 20.18.0 and 24.3.0 accepted); health against a local http.server stub (200 with models, 401, connection refused); register's providers.yaml validates and has no key; plist parses with plistlib and holds absolute paths; systemd units contain the quoted argv; tick --install-systemd writes only into --units-dir; WSL2-without-systemd refusal with /proc/version and /run/systemd patched.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TA-06 CONTRACT_PUBLISHED --data '{\"name\":\"ta-06-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TA-07",
+      "title": "Engine wiring for Claude Code, OpenCode, Codex and agy; `company pm` and `company engine status`; an honest per-engine protection table",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/ta-07",
+      "gate_group": "terminal-app-a",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/install/engines/**",
+        "tools/company/verbs/pm.py",
+        "tools/company/verbs/engine.py",
+        "docs/terminal-app/ENGINES.md",
+        "tests/test_engines.py",
+        "tests/test_verb_pm_engine.py"
+      ],
+      "depends_on": [
+        "TA-03",
+        "TA-04",
+        "TA-06"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/ta-03 and task/ta-04 and task/ta-06 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "tools/install/engines/__init__.py holds ENGINES = ['claude', 'opencode', 'codex', 'agy'] and one INSTALL_COMMANDS table {engine: {platform: [(description, argv, source_url)]}} with the vendor documentation URL beside every command (agy: no automated command, only its vendor page). Each engine module (claude.py, opencode.py, codex.py, agy.py) exposes detect() -> {installed, path, version}, install_commands(platform) and wire(plugin_root, home, machine_home, dry_run=False) -> list[str] of change lines. wire() is idempotent: a second run reports 0 new changes.",
+        "claude.wire reproduces today's install.sh steps 2, 2b and 3 exactly: agents/*.md and skills/*/ symlinked into $CLAUDE_CONFIG_DIR (default ~/.claude), a real file or dir already there is skipped and reported; the four hooks registered in settings.json with a .bak-company-os backup, no duplicates, the bogus pluginDirectories key removed; the CLAUDE.md pointer block replaced in place between its markers or appended. Tests compare the resulting settings.json and CLAUDE.md against expected text built from the same inputs.",
+        "opencode.wire writes only <machine home>/opencode/pm.json (never ~/.config/opencode): the provider block from opencode_config.render's provider section for the machine's default provider, and an agent `company-pm` whose prompt is agents/company-pm.md's body (harness.load_persona) and whose permission is opencode_config.opencode_permissions(authority.load(...), 'pm'). codex.wire appends or replaces a marked pointer block (same markers style as CLAUDE.md's) in ($CODEX_HOME or ~/.codex)/AGENTS.md. agy.wire changes nothing and returns 'agy: PM launch unverified; workers parked (no shell sandbox), see docs/terminal-app/ENGINES.md'.",
+        "tools/company/verbs/pm.py: `company pm [--engine E] [--dry-run]`, refused inside a worker (cliutil.refuse_inside_worker). Engine = --engine, else machine.load()['engine'], else harness.yaml default. When the PM would talk to a non-native provider (opencode always; claude/codex if providers.yaml routes company-pm), run providers.check_eligibility against the current repo (for a free_tier provider: this repo's signed consent) and providers.native_problems, refusing with their messages. Then exec: claude -> ['claude', '--agent', 'company-pm', '--model', staffing policy pm_session.model]; opencode -> ['opencode', '--agent', 'company-pm'] with OPENCODE_CONFIG=<pm.json> and the provider_env vars; codex -> ['codex', '-c', <the same hooks.PreToolUse layer harness.yaml gives codex workers>, <agents/company-pm.md body as the initial prompt>]; agy -> refuse pointing at ENGINES.md. --dry-run prints the argv and the NAMES of env vars set, never values.",
+        "tools/company/verbs/engine.py: `company engine status [--json]` reports engine, binary path/version (harnesses.detect), launchable plus reasons (harnesses.report), guard mode, sandboxrun.mode() and describe() network_confined for the engine's sandbox, provider name/trust and key set yes/no (never the key), terms_ack date and license name, FreeLLMAPI health (services.health) when registered, and this repo's eligibility from providers.check_eligibility: for a free_tier provider 'free-tier consent for this repo: given <date> / not given: run `company consent free-tier`', otherwise classification versus the provider ceiling. Exit 0. `company engine check` prints the same and exits 1 if the engine cannot launch a worker.",
+        "docs/terminal-app/ENGINES.md: one row per engine x {macOS, Linux, WSL2}: what the installer installs and writes, where personas go, guards on workers and on the PM session, OS sandbox, where prompts go (vendor / FreeLLMAPI's upstream providers / BYOK provider), and what protection it lacks. It must state: agy workers stay parked; opencode guards are the rendered subset (not policy.py per call) and on Linux/WSL2 its network is not confined; codex's PM session is guarded only by the shim's command rules.",
+        "Tests in tests/test_engines.py and tests/test_verb_pm_engine.py with temp HOME, CLAUDE_CONFIG_DIR, CODEX_HOME, COMPANY_HOME and stub binaries on PATH: each wire() first run and idempotent second run; pm.json holds no key-shaped string; `company pm --dry-run` argv per engine; pm refused for a free_tier provider without this repo's consent and allowed with it, refused on classification above a non-free provider's ceiling and on a native_problems hit; agy refused; engine status --json keys present with detect/health patched.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TA-07 CONTRACT_PUBLISHED --data '{\"name\":\"ta-07-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TA-08",
+      "title": "One setup command for macOS, Linux and WSL2: engine choice, prerequisites with exact fixes, terms disclaimer, FreeLLMAPI setup, wiring, self-check; LICENSE switched to PolyForm Noncommercial 1.0.0",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/ta-08",
+      "gate_group": "terminal-app-a",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "install.sh",
+        "get.sh",
+        "tools/install/setup.py",
+        "tools/install/prereqs.py",
+        "tools/company/notices/terms.txt",
+        "LICENSE",
+        "README.md",
+        "tests/test_install_setup.py",
+        "tests/test_license.py",
+        "tests/test_prereqs.py",
+        "docs/terminal-app/smoke/PHASE-A.md"
+      ],
+      "depends_on": [
+        "TA-07"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/ta-07 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "install.sh becomes a thin wrapper: resolve ROOT, require python3 >= 3.11 (else print the per-OS install line and exit 1), then `exec python3 \"$ROOT/tools/install/setup.py\" \"$@\"`. get.sh: check git and python3, clone or `pull --ff-only` ${COMPANY_OS_DIR:-$HOME/.company-os} from ${COMPANY_OS_REPO:-https://github.com/riyanbeski2002/company-os.git}, refuse an existing non-checkout dir, reattach stdin to /dev/tty when piped, then exec install.sh with all arguments.",
+        "tools/install/prereqs.py check(engine, info) -> list of {name, ok, found, fix}: python3 >= 3.11 (tomllib); PyYAML importable (fix per OS: Debian/Ubuntu/WSL2 `sudo apt install python3-yaml`, Fedora `sudo dnf install python3-pyyaml`, macOS `python3 -m pip install --user PyYAML`, and when pip reports an externally-managed environment, the Homebrew alternative); git; for engine free: node >=20.18 <25 and npm >=10 (freellmapi.check_node); on Linux and WSL2 for engines free, byok and claude: a working bubblewrap (sandboxrun.mode() == 'bwrap') and socat for claude (fix `sudo apt install bubblewrap socat`); on WSL2 a warning when ROOT or the cwd is under /mnt/<drive>/. info is injectable for tests.",
+        "setup.py flow, interactive by default, every prompt also a flag: (1) choose engine: 1 Free models (OpenCode + FreeLLMAPI, default), 2 Your own API key (OpenCode), 3 Claude Code, 4 Codex, 5 Gemini (agy) — `--engine free|byok|claude|codex|agy`; (2) prereqs for that engine — any failure prints every fix and exits 1 having changed nothing; (3) engine CLI missing -> show engines.install_commands with their source URLs and run them only after y/N (`--yes`); (4) free: print tools/company/notices/free-tier.txt for information (consent itself is per repo, step 9); freellmapi.check_node/install; show the service unit and activation command and run it only after y/N; tell the user to open http://127.0.0.1:<port>, add provider keys on the Keys page (link https://freellmapi.co/models), and paste the unified key, read with getpass (never echoed); freellmapi.register; services.health must be ok, else exit 1 with the error. byok: choose openai / anthropic / openrouter / other (base URL), key via getpass into machine credentials, provider trust first_party for openai and anthropic direct, else third_party; max_classification asked (default INTERNAL). free and byok set engine opencode.",
+        "Terms step, before anything is written, for every engine: print tools/company/notices/terms.txt with {license_name} filled in and require the typed word `yes` (non-interactive: `--accept-terms`; without it a non-interactive run exits 1 having written nothing). terms.txt, plain words: Company OS is licensed for non-commercial use under {license_name} (commercial licence on request, see LICENSE); it comes with no warranty; the authors accept no liability for anything the AI agents it runs do or get wrong, including changes to your code, data loss or costs; if you use free-tier model providers, their own terms apply to you. Record machine.update(terms_ack={date, license_name, text_sha256 of the filled text}). license_name is read from ONE place: the first line of LICENSE with a leading '# ' stripped (setup.license_name(); a LICENSE whose first line doesn't start with '# ' makes setup exit 1 naming the file). It is never hard-coded anywhere else.",
+        "LICENSE switch (Riyan, ESC-029): replace LICENSE with the verbatim PolyForm Noncommercial License 1.0.0 text, byte-for-byte from the file the PM saves at docs/terminal-app/vendor/PolyForm-Noncommercial-1.0.0.md before launching you (the official text from polyformproject.org; its sha256 is in your packet's --why). If that file is missing or its sha256 differs, do not write LICENSE from memory: emit TASK_BLOCKED and stop. Below the license text append a line `---`, then `Required Notice: Copyright (c) 2026 Riyan`, then `Commercial licence: available on request from <CONTACT>`, with <CONTACT> exactly as given in the --why (never invented). tests/test_license.py: LICENSE starts with the vendored file's bytes, the first line yields 'PolyForm Noncommercial License 1.0.0' via setup.license_name(), and the contact line is present. README.md gains a short Licence section: non-commercial use under PolyForm Noncommercial 1.0.0, commercial licence on request, no warranty or liability (pointing to LICENSE).",
+        "(5) PATH line exactly as today's install.sh (rc chosen by $SHELL, idempotent on the `# company-os` marker); (6) engines.<engine>.wire(); (7) machine.update(engine=...); (8) self-check: `company --help`, `company engine status`, then the full test suite unless `--skip-self-test` (today's default kept); (9) final text: how to start (`company pm`); for engine free, that each repo needs `company consent free-tier` (a typed yes, recorded) before free models may receive its code; and the `company engine status` line saying whether workers can launch yet (they cannot until Riyan's smoke records guards_verified). `--dry-run` prints every change and writes nothing.",
+        "README.md's Install section is rewritten for a beginner: the one command, the five choices, prerequisites per OS, the free-tier notice text verbatim with the per-repo `company consent free-tier` step, the terms text, a WSL2 note, and a list of every file the installer creates or edits (for uninstall).",
+        "Tests in tests/test_install_setup.py and tests/test_prereqs.py with temp HOME and COMPANY_HOME, stub binaries on PATH, freellmapi and run= stubbed: each --engine path non-interactive; a non-interactive run without --accept-terms exits 1 and writes nothing; any typed answer other than `yes` at the terms prompt writes nothing; terms_ack records the license name read from a temp LICENSE; idempotent second run; dry-run leaves HOME and COMPANY_HOME byte-identical; after a run no file in the repo or under COMPANY_HOME/config holds a key-shaped string (credentials.env excepted, and it is 0600); prereq failures list their fixes and stop before any write. docs/terminal-app/smoke/PHASE-A.md: Riyan's clean-account runs (new macOS user; fresh WSL2 Ubuntu 24.04; native Ubuntu 24.04) per engine, with the expected output at each step.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TA-09",
+      "title": "CONDITIONAL (staff only if the opencode probe fails): goose as the free-model worker harness, guarded by a hooks/guard.py shim plus the company-os OS sandbox",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/ta-09",
+      "gate_group": "terminal-app-a",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/company/adapters/goose.py",
+        "tools/company/goose_config.py",
+        "hooks/guard.py",
+        "tests/goose_fallback/**"
+      ],
+      "depends_on": [
+        "TA-01"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/ta-01 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "Staffed ONLY when docs/terminal-app/opencode-probe-results.json fails the PROCEED rule; TA-04 is then cancelled, and the PM amends TA-05, TA-07 and TA-08 with `company amend` (RF-12) to depend on TA-09 instead of TA-04 and to name goose (see BUILD-PLAN 'Fallback'). STOP RULE: if docs/terminal-app/goose-probe-results.json is missing or fails the goose PROCEED rule, emit TASK_BLOCKED quoting the failing probe ids and stop. Use only the plugin location, hooks.json schema, payload field names and deny shape the probe recorded (G4) and the source in external/aaif-goose-goose confirms.",
+        "hooks/guard.py gains a `goose` mode translating goose's PreToolUse payload (tool name and arguments as G4 logged them) into hooks/policy.py's checks exactly as the codex and agy modes do: shell calls -> the Bash rules, file writes -> ownership, file reads -> secret rules; it fails closed on an unparseable payload, an unknown tool or an unidentifiable write target, and returns goose's deny shape. tests/goose_fallback/test_guard_goose.py replays the G4 payloads: unowned write, force-push and `.env` read denied, owned write allowed, unknown tool denied.",
+        "tools/company/adapters/goose.py parse(raw, exit_code) -> the normalized result (same fields and rules as adapters/codex.py) from the stream-json fixture: session id, final text, structured_output by the first-'{' rule, usage if present, cost_usd None, is_error on non-zero exit or an error event. Copy the G4/G5 raw output into tests/goose_fallback/fixtures/ (no key-shaped string, asserted). Do not edit adapters/__init__.py (the amended TA-05 registers 'goose-stream-json').",
+        "tools/company/goose_config.py render_launch(launch_dir, *, plugin_root, provider_spec, models) writes, inside the per-launch dir only: the goose config (OpenAI-compatible provider whose base URL and key come from COMPANY_PROVIDER_BASE_URL / COMPANY_PROVIDER_KEY by env reference, never a value; model for the tier, default 'auto') and an enabled plugin whose hooks.json runs `<sys.executable> <plugin_root>/hooks/guard.py goose` on PreToolUse for every tool with blocking on hook failure; and env_for_launch(launch_dir) -> the env vars pointing goose at those dirs plus GOOSE_MODE=auto and GOOSE_TELEMETRY_OFF=1. tests/goose_fallback/test_goose_config.py: files land only in launch_dir, the hook command and matcher, no key-shaped string, telemetry off.",
+        "Why goose and not aider (record this in the module docstring): goose is already registered (external/aaif-goose-goose, Apache-2.0), is an autonomous agent that runs shell commands itself (so it can run tests and record `company event` evidence like every other worker), works with bring-your-own OpenAI-compatible keys including FreeLLMAPI, and has a Claude-style blocking PreToolUse command hook, so it takes the proven `guards: shim` route instead of a rendered subset. aider edits only files added to its chat and does not run the shell autonomously, so it would need a different worker contract.",
+        "All TA-09 tests live in the package tests/goose_fallback/ (add its __init__.py) so `python3 -m unittest discover -q tests` finds them; adapter tests in tests/goose_fallback/test_goose_adapter.py.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TA-09 CONTRACT_PUBLISHED --data '{\"name\":\"ta-09-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TB-01",
+      "title": "Portable OS primitives (file locks, process trees, liveness, directory links) and every call site moved onto them",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/tb-01",
+      "gate_group": "terminal-app-b",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/company/portable.py",
+        "tools/company/eventlog.py",
+        "tools/company/baseline.py",
+        "tools/company/outbox.py",
+        "tools/company/knowledge.py",
+        "tools/company/slots.py",
+        "tools/company/render.py",
+        "tools/company/worker.py",
+        "tools/company/cli.py",
+        "tools/company/worktrees.py",
+        "tools/company/sessions.py",
+        "tools/company/gallery.py",
+        "tools/company/integrate.py",
+        "tools/capability.py",
+        "tests/test_portable.py"
+      ],
+      "depends_on": [
+        "TA-05",
+        "TA-08"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "This phase is staffed only after the previous phase is integrated into main, so your worktree already contains it; there is nothing to merge first. If `git log --oneline -1 -- tools/company/opencode_config.py` shows nothing, stop and report blocked: the previous phase is not on main.",
+        "New tools/company/portable.py: lock_exclusive(handle, timeout) / unlock(handle) (fcntl.flock on POSIX; on win32 msvcrt.locking on byte 0 with LK_NBLCK retried until timeout, then the same exception type eventlog raises today); spawn_kwargs() ({'start_new_session': True} on POSIX, {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} on win32); kill_tree(pid, grace_s=5) (killpg SIGTERM then SIGKILL on POSIX; `taskkill /PID <pid> /T` then `/T /F` on win32); terminate(pid); pid_alive(pid) (POSIX: today's semantics including slots' zombie check; win32: ctypes OpenProcess + GetExitCodeProcess == STILL_ACTIVE). On Windows os.kill(pid, 0) TERMINATES the process, so it must never run there. link_dir(src, dst) (symlink on POSIX; NTFS junction via _winapi.CreateJunction on win32) and is_link(path) (true for symlinks and junctions).",
+        "Move every call site: each `import fcntl` in tools/ and hooks/ (eventlog, baseline, RF-09 outbox, RF-21 knowledge, any other); each os.killpg / os.getpgid / start_new_session (worker, baseline, the cli detach path); each os.kill(pid, 0) (slots, render); each directory symlink_to (worker.py's external/ and skills links, tools/capability.py) -> link_dir. A test runs `git grep -nE \"import fcntl|os\\.killpg|os\\.getpgid|start_new_session|os\\.kill\\([^,]+, *0\\)\" -- tools hooks` and expects only portable.py.",
+        "Append-only text files (events.jsonl, the outbox, facts.jsonl, lessons) are written with newline='\\n' so Windows writes LF only. RF-24's escaping-link scan and worktree cleanup use portable.is_link, so junctions are scanned, and the links company-os itself creates stay exempt.",
+        "Unix-only features say so on win32 instead of failing obscurely: `company gallery` and `company session ping` exit 2 with 'tmux is not available on native Windows; use `company status` (or `company tui` once Phase C lands)'; worktree in-use detection with neither lsof nor tmux returns unknown, and cleanup then keeps the worktree.",
+        "Tests in tests/test_portable.py: real POSIX behaviour (two processes contend for one lock; kill_tree kills a grandchild; pid_alive is False for a reaped child); win32 branches with sys.platform patched and msvcrt, ctypes and _winapi mocked, asserting the calls made and that os.kill is never called; the call-site grep. The existing event-log concurrency test (8 processes, 200 events) passes unchanged.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TB-01 CONTRACT_PUBLISHED --data '{\"name\":\"tb-01-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TB-02",
+      "title": "Native Windows launch policy: interpreter placeholder, platform gate with an explicit unsandboxed acknowledgement, generated Claude plugin dir, company.cmd",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/tb-02",
+      "gate_group": "terminal-app-b",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/company/harness.py",
+        "config/harness.yaml",
+        ".company/config/harness.yaml",
+        "tools/company/sandboxrun.py",
+        "tools/company/machine.py",
+        "tools/company/worker.py",
+        "tools/company/winplugin.py",
+        "tools/company/verbs/engine.py",
+        "bin/company",
+        "bin/company.cmd",
+        "docs/terminal-app/ENGINES.md",
+        "tests/test_windows_platform.py"
+      ],
+      "depends_on": [
+        "TB-01"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/tb-01 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "Decision this task implements: native Windows has NO company-os worker sandbox (no Seatbelt or bubblewrap; Windows Sandbox is a full VM missing on Home editions; an AppContainer/restricted-token helper is a native-code project of its own). So it is absent, said so everywhere, and gated: a worker launch on win32 is refused unless (a) the harness spec is self_sandboxed and declares platforms_verified.win32 (a human records it after a live Windows smoke), or (b) machine.load()['unsandboxed_workers'] == 'acknowledged'.",
+        "harness.require_guards (already called on every launch) enforces that gate with sys.platform injectable; the refusal names WSL2 and `company engine allow-unsandboxed --i-understand`. Under (b) the claude harness launches with --settings that omit the sandbox block (Claude Code's sandbox is unavailable on native Windows and failIfUnavailable would stop it), opencode launches without the outer wrapper, and WORKER_STARTED data records 'sandbox': 'none'. verbs/engine.py gains `allow-unsandboxed --i-understand` (writes the ack via machine.update, printing exactly what is lost: shell writes outside the worktree, secret reads via the shell, network) and `--revoke`.",
+        "harness.build_command supports a {python} placeholder = sys.executable, whole-token and embedded; the codex hook command in config/harness.yaml (both copies byte-identical) uses '{python}' instead of 'python3', and on POSIX that is the only change to the codex argv (pinning test updated for that token only). sandboxrun.mode() returns 'none' on win32 (never 'outer'), so RF-06 integrate/baseline refuse there unless COMPANY_ALLOW_UNSANDBOXED_TESTS=1, with a win32 refusal text naming WSL2 and the env var.",
+        "New tools/company/winplugin.py ensure(plugin_root, machine_home) -> Path: on win32 the claude --plugin-dir becomes <machine home>/plugin-win/, holding a copy of .claude-plugin/, hooks/hooks.json rewritten so each command is `\"<sys.executable>\" -X utf8 \"<real plugin root>/hooks/<script>.py\"`, and agents/ and skills/ as portable.link_dir junctions to the real ones; regenerated when the source hooks.json sha256 differs from a stamp file. worker.py uses it only on win32; on POSIX every argv is byte-identical (existing pinning tests pass).",
+        "bin/company runs `${COMPANY_PYTHON:-python3}` (unchanged behaviour when unset); worker.build_env sets COMPANY_PYTHON=sys.executable and PYTHONUTF8=1 on win32 only. New bin/company.cmd: `@echo off`, `setlocal`, `set PYTHONUTF8=1`, run `py -3` if present else `python`, on \"%~dp0..\\tools\\company\\cli.py\" %*, preserving the exit code. machine.set_credential on win32 skips the POSIX mode bits and runs `icacls <file> /inheritance:r /grant:r <USERNAME>:F` (run= injectable); credentials() skips the mode check on win32.",
+        "docs/terminal-app/ENGINES.md gains a native-Windows column per engine: sandbox none; workers refused by default; what acknowledging gives up; WSL2 recommended for workers.",
+        "Tests in tests/test_windows_platform.py with sys.platform patched: refusal by default; allowed with the ack and 'sandbox': 'none' recorded; claude settings without a sandbox block only under the ack; self_sandboxed plus platforms_verified.win32 allowed; {python} substitution; winplugin output (link_dir mocked) and stamp-based regeneration; icacls argv; company.cmd text; POSIX launches unchanged.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TB-02 CONTRACT_PUBLISHED --data '{\"name\":\"tb-02-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TB-03",
+      "title": "PowerShell installer for native Windows: same choices as install.sh, Windows prerequisites, user PATH, FreeLLMAPI as a logon task, schtasks for tick",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/tb-03",
+      "gate_group": "terminal-app-b",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "install.ps1",
+        "get.ps1",
+        "tools/install/setup.py",
+        "tools/install/prereqs.py",
+        "tools/install/engines/**",
+        "tools/install/freellmapi.py",
+        "tools/company/services.py",
+        "tools/company/verbs/tick.py",
+        "README.md",
+        "docs/terminal-app/smoke/PHASE-B.md",
+        "tests/test_install_windows.py"
+      ],
+      "depends_on": [
+        "TB-02"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/tb-02 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "install.ps1 (works on Windows PowerShell 5.1 and PowerShell 7, no aliases): find `py -3` (>= 3.11) or `python`, require git, then run `<python> tools\\install\\setup.py @args` and propagate its exit code. get.ps1: clone or `pull --ff-only` into $env:USERPROFILE\\.company-os like get.sh, then run install.ps1 with the same arguments.",
+        "prereqs.py on win32: PyYAML fix `py -3 -m pip install --user PyYAML`; Git for Windows required, including bash.exe next to git (Claude Code and project verify commands run under Git Bash); LongPathsEnabled read with winreg from HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem — when 0, print the exact elevated command and `git config --global core.longpaths true`, never change it; node and npm for engine free. setup.py on win32 prints the TB-02 sandbox statement and asks whether to acknowledge unsandboxed workers (default No; recommends WSL2 for workers) — the ack is written only on a typed `yes` or `--allow-unsandboxed-workers`.",
+        "setup.py on win32 adds <ROOT>\\bin to the USER Path through `powershell -NoProfile -Command [Environment]::SetEnvironmentVariable('Path', <new>, 'User')`, shown and run only after y/N, idempotent (no duplicate entry). engines on win32: claude.wire copies agent files (with a stamp to refresh) instead of file symlinks, links skill dirs with portable.link_dir, and writes hook commands with the absolute interpreter and -X utf8; INSTALL_COMMANDS gains win32 entries with their source URLs.",
+        "services.py gains schtasks_create(name, argv, *, trigger='ONLOGON'|'DAILY', start_time=None) -> argv for `schtasks /Create /TN <name> /TR <quoted command> /SC <trigger> /RL LIMITED /F`, plus schtasks_run(name); quoting survives paths with spaces. freellmapi.service() on win32 returns the ONLOGON task for node --env-file=...; setup.py also offers `--freellmapi-url URL` to register an already-running gateway (for example FreeLLMAPI's own Windows desktop app) instead of installing one. `company tick --install-schtasks [--interval daily]` prints the command and never runs it.",
+        "README.md gains a Windows section: the one PowerShell command, prerequisites, the sandbox statement, WSL2 as the recommended way to run workers, and the files the installer touches. docs/terminal-app/smoke/PHASE-B.md: Riyan's Windows 11 smoke on a fresh user — install.ps1 per engine; `company onboard` and `company status` on a sample repo; a refused worker launch and its message; an acknowledged unsandboxed launch on a throwaway repo; the FreeLLMAPI logon task surviving sign-out and sign-in.",
+        "Tests in tests/test_install_windows.py with sys.platform patched, winreg mocked and run= stubbed: prereq fixes; LongPaths both branches; the PATH command argv and idempotence; schtasks argv for a path with spaces; ack written only on yes; --dry-run writes nothing; the POSIX setup tests still pass.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TB-03 CONTRACT_PUBLISHED --data '{\"name\":\"tb-03-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TB-04",
+      "title": "Windows CI job and test-suite portability markers",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/tb-04",
+      "gate_group": "terminal-app-b",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        ".github/workflows/tests.yml",
+        "tests/*.py",
+        "tests/fixtures/**"
+      ],
+      "depends_on": [
+        "TB-03"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/tb-03 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        ".github/workflows/tests.yml gains a windows-latest job: actions/setup-python with python 3.11 and the newest stable 3.x, `python -m pip install PyYAML`, then `python -m unittest discover -q tests` with env PYTHONUTF8=1 and COMPANY_ALLOW_UNSANDBOXED_TESTS=1. The file still parses with yaml.safe_load and keeps the ubuntu and macos jobs.",
+        "Every test that directly needs a POSIX-only facility (tmux, sandbox-exec, bwrap, lsof, ps, os.getuid, POSIX mode bits, fcntl, `/bin/sh`, symlink creation without privilege) (top-level tests/*.py; tests/goose_fallback/ only if TA-09 was staffed, via a PM amend adding that glob) gets `@unittest.skipIf(sys.platform == 'win32', '<facility> is POSIX-only')` (or skipUnless for the specific backend); add tests/test_portability_markers.py that scans tests/ and fails on any such direct use in a test not under such a marker.",
+        "No test that runs on POSIX today is newly skipped on POSIX: record `python3 -m unittest discover tests` totals (ran / skipped) before and after in TEST_RUN data; skipped must be equal on macOS.",
+        "You cannot run Windows. Where you can see from the code that a production module would fail on win32 and it is outside your owned globs, do not edit it: list file:line and the reason in your handoff. The PM pushes the branch so the windows-latest job runs and amends or relaunches with the CI log; the green windows-latest run is a PM/Riyan step, not your criterion.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TB-04 CONTRACT_PUBLISHED --data '{\"name\":\"tb-04-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TC-01",
+      "title": "TUI backend over the `company` CLI (reads JSON verbs, builds action argv, never writes state), screen registry, `company tui` verb",
+      "tier": 2,
+      "role": "backend-engineer",
+      "branch": "task/tc-01",
+      "gate_group": "terminal-app-c",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/company/tui/__init__.py",
+        "tools/company/tui/backend.py",
+        "tools/company/tui/screens/__init__.py",
+        "tools/company/tui/requirements.txt",
+        "tools/company/verbs/tui.py",
+        "tests/test_tui_backend.py"
+      ],
+      "depends_on": [
+        "TB-04"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "This phase is staffed only after the previous phase is integrated into main, so your worktree already contains it; there is nothing to merge first. If `git log --oneline -1 -- tools/company/winplugin.py` shows nothing, stop and report blocked: the previous phase is not on main.",
+        "Design rule: the TUI is a view plus a launcher over the CLI. tools/company/tui/backend.py (stdlib only; importable without textual) has CompanyCLI(cwd, *, timeout=30, run=subprocess.run) running `[sys.executable, <plugin root>/tools/company/cli.py, ...]`. Reads, each one existing verb parsed as JSON, raising CLIError(exit_code, last stderr line) on failure: status() `status --json`; escalations(which='open') `escalate --list <which>`; harnesses() `harnesses`; engine() `engine status --json`; costs() `costs`; metrics() `metrics --json` (RF-19). If a verb does not print JSON, report blocked naming it; do not edit cli.py.",
+        "Action builders return {argv, confirm_text} and execute nothing: resolve(esc_id, resolution) -> ['resolve', esc_id, '--resolution', resolution]; run_task(task_id, role, why) -> ['run', task_id, '--role', role, '--detach', '--why', why]; gate_group(group, role, why) -> ['gate-group', group, '--role', role, '--detach', '--why', why]; onboard() -> ['onboard']. execute(argv) runs one and returns {exit_code, stdout, stderr}. Launch builders first read the RF-18 orchestrator lock (read-only, through whatever RF-18 exposes) and return a refusal naming the holder when another session holds it; nothing in the package ever passes --take-over.",
+        "Nothing under tools/company/tui/ writes .company/ itself: a test scans the package source for 'events.jsonl', 'EventLog', 'eventlog' and open(..., 'a'/'w') on a .company path and fails on any hit.",
+        "tools/company/tui/screens/__init__.py: discover(package=None) imports each module in tui/screens/ whose name doesn't start with '_', in sorted order, and collects its SCREEN = {'key': str, 'title': str, 'factory': callable}; a module without SCREEN raises ImportError naming it; duplicate keys raise ValueError. Ship it with no screens.",
+        "tools/company/verbs/tui.py: `company tui [--refresh-s 5] [--check]`. If textual cannot be imported, print `<sys.executable> -m pip install --user textual==<version from tui/requirements.txt>` and exit 2; if tui.app cannot be imported, print 'TUI app not built yet' and exit 2; else call tui.app.main(backend, refresh_s). --check prints JSON {textual: version or null, screens: [keys]} and exits 0. tui/requirements.txt pins textual to the exact version the PM names in your packet's --why (the version installed for this build).",
+        "Tests in tests/test_tui_backend.py with run= stubs: each read parses and CLIError carries the exit code; exact argv for each action; lock-held refusal; registry discovery on a temp package (order, missing SCREEN, duplicate key); the no-write source scan; `company tui` exit 2 with the pip line when textual is absent (import patched).",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN).",
+        "After IMPLEMENTATION_READY, emit `company event TC-01 CONTRACT_PUBLISHED --data '{\"name\":\"tc-01-ready\",\"summary\":\"<one line: what dependents can now use>\"}' --evidence <commit-sha>` — dependent tasks are launched on it."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TC-02",
+      "title": "TUI app shell with Status and Escalations screens (Textual)",
+      "tier": 2,
+      "role": "frontend-engineer",
+      "branch": "task/tc-02",
+      "gate_group": "terminal-app-c",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/company/tui/app.py",
+        "tools/company/tui/app.tcss",
+        "tools/company/tui/screens/status.py",
+        "tools/company/tui/screens/escalations.py",
+        "tests/test_tui_app.py"
+      ],
+      "depends_on": [
+        "TC-01"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/tc-01 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "tools/company/tui/app.py: main(backend, refresh_s) runs CompanyApp, a Textual App. Header: repo path, engine, sandbox mode, and when the engine's provider is free_tier a persistent banner 'FREE TIER: prompts may be logged or used for training'. Screens from screens.discover(), switched by number keys and a sidebar; q quits; usable at 80x24. Refresh every refresh_s with set_interval, running backend reads off the UI thread (Textual worker) so the UI never blocks; a CLIError is shown inline in the affected screen and never crashes the app.",
+        "screens/status.py (SCREEN key 'status'): a table of tasks (id, title, status, owner, gate state) from status(); stalled and early_warning rows marked in text as well as colour; progress shown; Enter opens the task's fields; '/' filters by status.",
+        "screens/escalations.py (SCREEN key 'escalations'): open escalations (id, kind, need, task, age); Enter shows detail including options and commands; 'r' opens a resolution input, then a confirmation dialog showing the exact `company resolve ...` argv, and only on confirm calls backend.execute; 'a' toggles open/all. Cancel executes nothing.",
+        "app.tcss: legible on light and dark terminals; no state conveyed by colour alone.",
+        "Tests in tests/test_tui_app.py use App.run_test() and Pilot inside unittest.IsolatedAsyncioTestCase, skipped only when textual is not importable, with a fake backend: the app boots; status rows come from fake data; a CLIError renders inline; resolve calls execute with the exact argv only after confirm, and cancel calls nothing; the free-tier banner appears only for a free_tier provider. Record in TEST_RUN data the textual version and that these tests ran, not skipped.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    },
+    {
+      "id": "TC-03",
+      "title": "TUI Setup and Launch screens: engine health with fixes, onboarding, confirmed worker and gate launches that respect the orchestrator lock",
+      "tier": 2,
+      "role": "frontend-engineer",
+      "branch": "task/tc-03",
+      "gate_group": "terminal-app-c",
+      "gates": [
+        "review",
+        "qa",
+        "security"
+      ],
+      "gate_reason": "one end-of-phase gate group runs review, qa and security over every task in the phase, so every task carries all three",
+      "owned_globs": [
+        "tools/company/tui/screens/setup.py",
+        "tools/company/tui/screens/launch.py",
+        "tests/test_tui_setup_launch.py",
+        "docs/terminal-app/smoke/PHASE-C.md"
+      ],
+      "depends_on": [
+        "TC-01"
+      ],
+      "origin": "ESC-027",
+      "acceptance_criteria": [
+        "FIRST, before any edit: `git merge --no-edit` task/tc-01 in your worktree so you build on your dependencies (worktrees are cut from main). Do not edit their files beyond your owned globs.",
+        "screens/setup.py (SCREEN key 'setup'): renders engine() — engine, version, launchable and reasons, guards, sandbox and network_confined, provider/trust/ceiling, key set yes/no, FreeLLMAPI health, this repo's eligibility (free-tier consent given or not, or classification versus a non-free ceiling) — with each failing item's fix text; consent itself is never granted from the TUI, which shows `company consent free-tier` to run in a terminal. 'o' onboards the current repo after a confirmation. It installs nothing and edits no config: for engine changes it shows the exact `install.sh --engine ...` / `install.ps1 --engine ...` command to run outside the TUI (installers need sudo and interactive vendor steps).",
+        "screens/launch.py (SCREEN key 'launch'): lists tasks from status() that can be launched; selecting one shows a sheet with role, harness, provider, sandbox, the classification check and the exact argv from backend.run_task. The launch action is not offered, and the reason is shown, when the engine cannot launch, the repo is ineligible for the provider (no free-tier consent, or classification above a non-free ceiling), or the orchestrator lock is held by another session (holder shown). Confirmation requires typing the task id exactly; the --why is 'launched from company tui'. Gate-group launches work the same way, confirmed by typing the group id.",
+        "Neither screen executes anything without its confirmation. Both are testable without app.py: tests host each screen in a minimal Textual App.",
+        "Tests in tests/test_tui_setup_launch.py (Pilot, IsolatedAsyncioTestCase, skipped only when textual is absent) with a fake backend: setup shows failures with fixes; onboarding confirm runs exactly ['onboard'] and cancel runs nothing; launch refused for lock held, ineligible classification and not-launchable engine, each with its reason; a wrong typed id does not launch; the right one runs the exact argv. Record in TEST_RUN data that the tests ran.",
+        "docs/terminal-app/smoke/PHASE-C.md: Riyan's smoke in macOS Terminal, Windows Terminal on WSL2 and Windows Terminal on native Windows: boot `company tui`, read status, resolve a test escalation in a throwaway repo, launch one cheap task in a throwaway repo, and confirm the refusal when a PM session holds the lock.",
+        "The full suite `python3 -m unittest discover -q tests` passes (report the real exit code in TEST_RUN)."
+      ],
+      "tier_reason": "multi-file change with its own tests; ESC-027: Opus plans, Sonnet Tier-2 workers build, one gate round per phase"
+    }
+  ]
+}

@@ -507,7 +507,11 @@ def sandbox_settings(company_root: Path, workdir: Path,
         "allowUnsandboxedCommands": False,
         "filesystem": {
             "allowWrite": [str(p) for p in writable],
-            "denyRead": [str(secrets)],
+            # events/.lock too (RF-09 LOW): a child that escaped the worker's
+            # process group could flock it and time out every launcher
+            # append. Workers never need it: they spool to the outbox, and
+            # EventLog.read takes no lock.
+            "denyRead": [str(secrets), str(company_root / "events" / ".lock")],
         },
     }
     if role in GATE_VERDICT_EVENTS:
