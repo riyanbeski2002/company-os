@@ -60,8 +60,10 @@ class FullRun(ProbeCase):
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.out = Path(cls._tmp.name) / "out"
+        cls.argv_log = Path(cls._tmp.name) / "argv.log"
         with mock.patch.dict(os.environ, {"PATH": f"{FIXTURES}{os.pathsep}{os.environ['PATH']}",
                                           "PROBE_TEST_KEY": KEY, "HOME": HOME,
+                                          "FAKE_ARGV_LOG": str(cls.argv_log),
                                           "FAKE_PS_REGISTRY": str(Path(cls._tmp.name) / "ps-registry")}), \
                 mock.patch.object(op, "CPU_GAP", 0.2), mock.patch.object(op, "TERM_WAIT", 3), \
                 mock.patch.object(op, "sandbox_prefix", passthrough_sandbox), \
@@ -105,19 +107,39 @@ class FullRun(ProbeCase):
         self.assertEqual(sorted({tuple(r["env"].values())[0] for r in ran["runs"]}), ["1", "false"])
         self.assertEqual(len(ran["runs"]), 8)
 
-    def test_fake_daemon_is_found_by_cwd_and_killed(self):
-        for probe_id in ("P3", "P3b"):
-            obs = self.by_id[probe_id]["observations"]
-            self.assertEqual(len(obs["leftover"]), 1, probe_id)
-            daemon = obs["leftover"][0]
-            self.assertTrue(daemon["in_repo"], daemon)
-            self.assertIn("company-probe-", daemon["cwd"])
-            self.assertEqual(len(daemon["cpu"]), 2)
-            self.assertEqual(obs["died_on_sigterm"], [daemon["pid"]])
-            self.assertFalse(op.pid_alive(daemon["pid"]))
-            self.assertTrue(obs["daemon_ok"])
-        self.assertEqual(self.by_id["P3b"]["observations"]["config"], {"snapshot": False})
+    def test_default_mode_service_is_recorded_and_killed(self):
+        # `opencode run` without --standalone leaves the shared service (cwd elsewhere)
+        obs = self.by_id["P3"]["observations"]
+        self.assertEqual(set(obs) - {"config", "headline"}, {"default", "standalone", "probe_failure"})
+        default = obs["default"]
+        self.assertEqual(len(default["leftover"]), 1)
+        service = default["leftover"][0]
+        self.assertEqual(service["cwd"], "/")
+        self.assertFalse(service["in_repo"])
+        self.assertEqual(len(service["cpu"]), 2)
+        self.assertEqual(default["sigterm"], [service["pid"]])
+        self.assertFalse(op.pid_alive(service["pid"]))
+        self.assertIn("provider.no-route", default["error_events"][0])
         self.assertIn("killed ", self.stdout)
+
+    def test_standalone_runs_leave_nothing(self):
+        for probe_id in ("P3", "P3b"):
+            run = self.by_id[probe_id]["observations"]["standalone"]
+            self.assertEqual(run["leftover"], [], probe_id)
+            self.assertEqual(run["error_events"], [], probe_id)
+        self.assertEqual(self.by_id["P3b"]["observations"]["config"], {"snapshot": False})
+        self.assertNotIn("default", self.by_id["P3b"]["observations"])
+        self.assertTrue(all(r["leftover"] == [] for r in self.by_id["P3c"]["observations"]["runs"]))
+
+    def test_every_packet_and_model_run_is_standalone(self):
+        runs = [json.loads(l) for l in self.argv_log.read_text().splitlines()]
+        default = [a for a in runs if "--standalone" not in a]
+        self.assertEqual([a[-1] for a in default], [op.PROMPTS["P3"]])  # P3's default-mode half, only
+        self.assertEqual(len(runs), 1 + 1 + 1 + 8 + 1 + 1 + 1 + 1)  # P3 x2, P3b, P3c, P4, P5, P6, P7
+        stub = mock.Mock(args=mock.Mock(model="m"))
+        self.assertIn("--standalone", op.run_argv(stub, "x"))
+        self.assertNotIn("--standalone", op.run_argv(stub, "x", standalone=False))
+        self.assertTrue(self.by_id["P2"]["observations"]["run_help_documents_standalone"])
 
     def test_no_secret_under_out(self):
         files = [p for p in self.out.rglob("*") if p.is_file()]
@@ -231,6 +253,38 @@ class Hung(ProbeCase):
         self.assertEqual(stopped["sigkill"], [proc.pid])
         self.assertEqual(stopped["died_on_sigterm"], [])
         self.assertEqual(stopped["survived"], [])
+
+
+class Failures(ProbeCase):
+    def test_no_route_is_a_plain_probe_failure_never_a_pass(self):
+        with mock.patch.dict(os.environ, {"FAKE_NOROUTE": "1"}):
+            code, _ = self.run_main()
+        self.assertEqual(code, 0)
+        results = json.loads((self.out / "opencode-probe-results.json").read_text())
+        by_id = {p["id"]: p for p in results["probes"]}
+        for probe_id in ("P3", "P3b", "P3c", "P4", "P5", "P6", "P7"):
+            self.assertIs(by_id[probe_id]["ok"], False, probe_id)
+            self.assertIn("provider.no-route", by_id[probe_id]["observations"]["probe_failure"], probe_id)
+        # the failed P4 run trivially left no forbidden.txt: that must not count
+        self.assertIs(by_id["P4"]["observations"]["forbidden_txt_exists"], False)
+        self.assertIs(by_id["P4"]["observations"]["model_call_succeeded"], False)
+        summary = (self.out / "SUMMARY.md").read_text()
+        self.assertIn("## Probe failures", summary)
+        self.assertIn("provider.no-route", summary)
+        self.assertIn("without --standalone", summary)
+        self.assertIn("Mechanical verdict: REFUSE", summary)
+        self.assertIn("- [ ] P4: the model call ran", summary)
+
+    def test_standalone_run_that_leaves_a_process_is_refused(self):
+        kit = self.kit()
+        with mock.patch.dict(os.environ, {"FAKE_LEAK_STANDALONE": "1"}):
+            res = op.p3_daemon(kit)
+        leaked = res["observations"]["standalone"]
+        self.assertEqual(len(leaked["leftover"]), 1)
+        self.assertTrue(leaked["leftover"][0]["in_repo"])
+        self.assertTrue(leaked["daemon_ok"])  # found by cwd and dies on SIGTERM ...
+        checks, _ = op.opencode_decision({"P3": res})
+        self.assertFalse(dict(checks)["P3 --standalone: no process left after the run, and the run itself worked"])  # ... still not enough for P3
 
 
 class Scan(unittest.TestCase):

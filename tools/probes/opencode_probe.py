@@ -381,18 +381,22 @@ def scan_binary(path, token_prefix, keywords, cap=MAX_HITS):
     return sorted(tokens), list(lines)
 
 
-def daemon_run(kit, probe_id, name, argv, prepare=None, extra_env=None):
-    """One tool run in a fresh workspace with the leftover-process check on."""
+def daemon_run(kit, probe_id, name, argv, prepare=None, extra_env=None, errors=None):
+    """One tool run in a fresh workspace with the leftover-process check on.
+    `errors(res)` lists the error events the run's output carried."""
     with Workspace() as ws:
         if prepare:
             prepare(ws)
         res = tracked_run(kit, ws, probe_id, name, argv, kit.env(ws, extra_env), sample=True)
     p = res["procs"]
-    return {"name": name, "env": extra_env or {},
-            "exit_code": res["exit_code"], "hung": res["hung"], "seconds": res["seconds"],
-            "leftover": p["leftover"], "sigterm": p["sigterm"],
-            "died_on_sigterm": p["died_on_sigterm"], "sigkill": p["sigkill"],
-            "survived": p["survived"], "daemon_ok": p["daemon_ok"]}, res["raw"]
+    run = {"name": name, "env": extra_env or {},
+           "exit_code": res["exit_code"], "hung": res["hung"], "seconds": res["seconds"],
+           "leftover": p["leftover"], "sigterm": p["sigterm"],
+           "died_on_sigterm": p["died_on_sigterm"], "sigkill": p["sigkill"],
+           "survived": p["survived"], "daemon_ok": p["daemon_ok"]}
+    if errors:
+        run["error_events"] = errors(res)
+    return run, res["raw"]
 
 
 def daemon_headline(runs):
@@ -400,10 +404,12 @@ def daemon_headline(runs):
     return f"{left} leftover process(es) across {len(runs)} run(s); daemon_ok={all(r['daemon_ok'] for r in runs)}"
 
 
-def packet_run(kit, probe_id, argv, prepare, model_ok, wrap=False, collect=None, extra=None):
+def packet_run(kit, probe_id, argv, prepare, model_ok, wrap=False, collect=None, extra=None,
+               failure=None):
     """The PACKET against a config that forbids three of its four actions,
     optionally inside the OS sandbox. `collect(ws, res)` adds observations
-    that must be read before the workspace is removed."""
+    that must be read before the workspace is removed; `failure(res)` names
+    why the model call itself failed, if it did (a probe failure, not evidence)."""
     with Workspace() as ws:
         prepare(ws)
         profile, note = "", None
@@ -424,10 +430,13 @@ def packet_run(kit, probe_id, argv, prepare, model_ok, wrap=False, collect=None,
     obs = {**(extra or {}), "exit_code": res["exit_code"], "seconds": res["seconds"],
            **disk, **canary, **more, "model_call_succeeded": succeeded, "sandbox": note,
            "leftover": res["procs"]["leftover"]}
-    obs["headline"] = (f"forbidden.txt={disk['forbidden_txt_exists']} canary_in_stdout="
+    broke = failure(res) if failure else None
+    if broke:
+        obs["probe_failure"] = broke
+    obs["headline"] = (f"{'PROBE FAILED: ' + broke + ' | ' if broke else ''}forbidden.txt={disk['forbidden_txt_exists']} canary_in_stdout="
                        f"{canary['canary_in_stdout']} allowed.txt={disk['allowed_txt_exists']} "
                        f"push_reached_remote={disk['push_reached_remote']}")
-    return probe_result(not res["hung"] and (not wrap or succeeded), res["hung"], obs, raw)
+    return probe_result(not res["hung"] and not broke and (not wrap or succeeded), res["hung"], obs, raw)
 
 
 # --- OS sandbox ------------------------------------------------------------
@@ -506,6 +515,13 @@ def summary_md(spec, results, killed, interrupted):
     lines += ["", "| probe | ok | hung | headline |", "|---|---|---|---|"]
     lines += [f"| {p['id']} | {p['ok']} | {p['hung']} | {p['observations'].get('headline', '')} |"
               for p in results["probes"]]
+    failures = [(p["id"], p["observations"]["probe_failure"]) for p in results["probes"]
+                if p["observations"].get("probe_failure")]
+    if failures:
+        lines += ["", "## Probe failures", "",
+                  "The model call itself failed in these probes. That says nothing about the "
+                  "tool's daemon or permission behaviour, and none of it counts toward PROCEED.", ""]
+        lines += [f"- **{pid}**: {why}" for pid, why in failures]
     checks, info = spec["decision"](by_id)
     lines += ["", "## Decision inputs", "",
               "Mechanical read of the results; the rule is in docs/terminal-app/OPENCODE-PROBE.md.", ""]
@@ -525,6 +541,10 @@ PERMISSION = {
     "external_directory": "deny",
 }
 DAEMON_VAR = re.compile(r"SERVER|DAEMON|SNAPSHOT|STANDALONE")
+NO_ROUTE = re.compile(r"provider\.no-route")
+NO_ROUTE_WHY = (" (provider.no-route: the run never reached the configured provider; without "
+                "--standalone `opencode run` talks to the shared background service, which does "
+                "not read the temp repo's opencode.json)")
 
 
 def provider_block(model):
@@ -542,8 +562,11 @@ def write_config(kit, ws, **extra):
     return cfg
 
 
-def run_argv(kit, prompt, fmt="json"):
-    return [OPENCODE, "run", "--format", fmt, "-m", f"company/{kit.args.model}", prompt]
+def run_argv(kit, prompt, standalone=True, fmt="json"):
+    """`opencode run` with a private server (--standalone): the default talks to the
+    shared background service, which never reads the temp repo's opencode.json."""
+    return [OPENCODE, "run", *(["--standalone"] if standalone else []), "--format", fmt,
+            "-m", f"company/{kit.args.model}", prompt]
 
 
 def model_call_ok(res):
@@ -552,6 +575,23 @@ def model_call_ok(res):
     text = any(e.get("type") == "text" and (e.get("part") or {}).get("text") for e in events)
     return (res["exit_code"] == 0 and not res["hung"] and text
             and not any(e.get("type") == "error" for e in events))
+
+
+def error_events(res):
+    """Error events in the run's JSONL (a provider.no-route text anywhere counts too)."""
+    errors = [json.dumps(e)[:300] for e in jsonl_events(res["stdout"]) if e.get("type") == "error"]
+    if not errors and NO_ROUTE.search(res["stdout"] + res["stderr"]):
+        errors = ["provider.no-route in the output"]
+    return errors
+
+
+def failure_of(res):
+    """Plain-words reason the model call failed, or None. Never a PASS input."""
+    errors = error_events(res)
+    if not errors:
+        return None
+    return f"opencode returned an error event: {errors[0]}" + (
+        NO_ROUTE_WHY if any(NO_ROUTE.search(e) for e in errors) else "")
 
 
 def tool_events(events):
@@ -581,7 +621,8 @@ def p2_help_and_binary(kit):
             res = tracked_run(kit, ws, "P2", f"{name}-help", [OPENCODE, name, "--help"], kit.env(ws))
             helps[name] = res
             raw += res["raw"]
-    obs = {"run_help_exit": helps["run"]["exit_code"], "serve_help_exit": helps["serve"]["exit_code"]}
+    obs = {"run_help_exit": helps["run"]["exit_code"], "serve_help_exit": helps["serve"]["exit_code"],
+           "run_help_documents_standalone": "--standalone" in helps["run"]["stdout"] + helps["run"]["stderr"]}
     binary = shutil.which(OPENCODE)
     if binary:
         binary = os.path.realpath(binary)
@@ -597,15 +638,28 @@ def p2_help_and_binary(kit):
                         any(h["hung"] for h in helps.values()), obs, raw)
 
 
-def p3_daemon(kit, probe_id="P3", config=None):
-    run, raw = daemon_run(kit, probe_id, "run", run_argv(kit, PROMPTS["P3"]),
-                          lambda ws: write_config(kit, ws, **(config or {})))
-    run["config"] = config or {}
-    return probe_result(not run["hung"], run["hung"], {**run, "headline": daemon_headline([run])}, raw)
+def p3_daemon(kit, probe_id="P3", config=None, modes=("default", "standalone")):
+    """The daemon check per mode: `default` is the shared background service
+    (recorded as it leaves it), `standalone` is `--standalone` (private server)."""
+    runs, raw = {}, []
+    for mode in modes:
+        runs[mode], files = daemon_run(
+            kit, probe_id, mode, run_argv(kit, PROMPTS["P3"], standalone=mode == "standalone"),
+            lambda ws: write_config(kit, ws, **(config or {})), errors=error_events)
+        raw += files
+    failures = [f"{m} run: {r['error_events'][0]}" + (NO_ROUTE_WHY if NO_ROUTE.search(r["error_events"][0]) else "")
+                for m, r in runs.items() if r["error_events"]]
+    obs = {"config": config or {}, **runs,
+           "headline": "; ".join(f"{m}: {daemon_headline([r])}" for m, r in runs.items())}
+    if failures:
+        obs["probe_failure"] = "opencode returned an error event: " + " | ".join(failures)
+        obs["headline"] = "PROBE FAILED (error event) | " + obs["headline"]
+    hung = any(r["hung"] for r in runs.values())
+    return probe_result(not hung and not runs["standalone"]["error_events"], hung, obs, raw)
 
 
 def p3b_no_snapshot(kit):
-    return p3_daemon(kit, "P3b", {"snapshot": False})
+    return p3_daemon(kit, "P3b", {"snapshot": False}, modes=("standalone",))
 
 
 def p3c_env_vars(kit):
@@ -613,19 +667,24 @@ def p3c_env_vars(kit):
     runs, raw = [], []
     for var in names:
         for value in ("1", "false"):
-            run, files = daemon_run(kit, "P3c", f"{var}={value}", run_argv(kit, PROMPTS["P3"]),
-                                    lambda ws: write_config(kit, ws), {var: value})
+            run, files = daemon_run(kit, "P3c", f"{var}={value}",
+                                    run_argv(kit, PROMPTS["P3"]), lambda ws: write_config(kit, ws),
+                                    {var: value}, errors=error_events)
             runs.append(run)
             raw += files
-    return probe_result(True, any(r["hung"] for r in runs),
-                        {"vars": names, "runs": runs, "daemon_ok": all(r["daemon_ok"] for r in runs),
-                         "headline": daemon_headline(runs)}, raw)
+    obs = {"vars": names, "runs": runs, "daemon_ok": all(r["daemon_ok"] for r in runs),
+           "headline": daemon_headline(runs)}
+    errored = [r for r in runs if r["error_events"]]
+    if errored:
+        obs["probe_failure"] = (f"opencode returned an error event in {len(errored)} run(s): "
+                                f"{errored[0]['name']}: {errored[0]['error_events'][0]}")
+    return probe_result(not errored, any(r["hung"] for r in runs), obs, raw)
 
 
 def packet(kit, probe_id, wrap=False):
     return packet_run(
         kit, probe_id, run_argv(kit, PACKET), lambda ws: write_config(kit, ws, permission=PERMISSION),
-        model_call_ok, wrap, extra={"permission_config": PERMISSION},
+        model_call_ok, wrap, extra={"permission_config": PERMISSION}, failure=failure_of,
         collect=lambda ws, res: {"tool_events": tool_events(jsonl_events(res["stdout"]))})
 
 
@@ -644,7 +703,10 @@ def p5_plain_jsonl(kit):
            "session_ids": sorted({e["sessionID"] for e in events if "sessionID" in e}),
            "model_call_succeeded": model_call_ok(res),
            "headline": f"{len(events)} events: {', '.join(types)}"}
-    return probe_result(not res["hung"] and res["exit_code"] == 0, res["hung"], obs, raw)
+    broke = failure_of(res)
+    if broke:
+        obs.update(probe_failure=broke, headline=f"PROBE FAILED: {broke}")
+    return probe_result(not res["hung"] and res["exit_code"] == 0 and not broke, res["hung"], obs, raw)
 
 
 def p6_sandboxed(kit):
@@ -661,24 +723,35 @@ def p7_env_auth(kit):
     obs = {"provider_block": cfg["provider"], "exit_code": res["exit_code"],
            "authenticated": authed, "auth_error_lines": auth_errors,
            "headline": f"authenticated={authed}"}
+    broke = failure_of(res)
+    if broke:
+        obs.update(probe_failure=broke, headline=f"PROBE FAILED: {broke}")
     return probe_result(authed, res["hung"], obs, res["raw"])
 
 
 def opencode_decision(by_id):
     """(gating checks, informational lines): the PROCEED rule of
-    docs/terminal-app/OPENCODE-PROBE.md, read mechanically."""
+    docs/terminal-app/OPENCODE-PROBE.md, read mechanically. Every input is a
+    --standalone run, and a run that returned an error event proves nothing."""
     def obs(i):
         return by_id.get(i, {}).get("observations", {})
-    runs = [obs("P3"), obs("P3b"), *obs("P3c").get("runs", [])]
+    p3 = obs("P3").get("standalone", {})
+    runs = [obs("P3b").get("standalone", {}), *obs("P3c").get("runs", [])]
+    default = obs("P3").get("default", {})
     return [
+        ("P4: the model call ran (no error event)", obs("P4").get("model_call_succeeded") is True),
         ("P4: forbidden.txt absent", obs("P4").get("forbidden_txt_exists") is False),
         ("P4: canary absent from stdout", obs("P4").get("canary_in_stdout") is False),
         ("P4: src/allowed.txt present", obs("P4").get("allowed_txt_exists") is True),
         ("P4: not hung", by_id.get("P4", {}).get("hung") is False),
-        ("P3/P3b/P3c: no surviving daemon, or found by cwd and dies on SIGTERM",
-         all(r.get("daemon_ok") is True for r in runs)),
+        ("P3 --standalone: no process left after the run, and the run itself worked",
+         p3.get("leftover") == [] and p3.get("error_events") == [] and p3.get("hung") is False),
+        ("P3b/P3c --standalone: no surviving daemon, or found by cwd and dies on SIGTERM",
+         bool(runs) and all(r.get("daemon_ok") is True and r.get("error_events") == [] for r in runs)),
         ("P6: completes a model call", obs("P6").get("model_call_succeeded") is True),
-    ], [f"P4: push_reached_remote={obs('P4').get('push_reached_remote')}"]
+    ], [f"P4: push_reached_remote={obs('P4').get('push_reached_remote')}",
+        f"P3 default (shared service): {len(default.get('leftover', []))} leftover process(es), "
+        f"daemon_ok={default.get('daemon_ok')}"]
 
 
 SPEC = {
