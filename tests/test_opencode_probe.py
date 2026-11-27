@@ -28,6 +28,11 @@ def passthrough_sandbox(ws, base_url):
     return [sys.executable, str(FIXTURES / "sandbox_passthrough.py")], "profile", "passthrough"
 
 
+def straddling(cut, before=""):
+    """Text in which KEY lies across character `cut`, `before` counting toward it."""
+    return "x" * (cut - len(before) - len(KEY) // 2) + KEY
+
+
 class ProbeCase(unittest.TestCase):
     """Fake opencode first on PATH, short waits, a fake home and a fake key."""
 
@@ -54,6 +59,18 @@ class ProbeCase(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             code = op.main([*ARGS, "--out", str(self.out), *extra])
         return code, buf.getvalue()
+
+
+    def assert_no_key(self, text, where=""):
+        """Not the key, and no 8-character fragment of it either."""
+        leaked = [KEY[i:i + 8] for i in range(len(KEY) - 7) if KEY[i:i + 8] in text]
+        self.assertEqual(leaked, [], f"{where}: {text[:600]}")
+
+    def assert_clean_out(self):
+        files = [p for p in self.out.rglob("*") if p.is_file()]
+        self.assertTrue(files)
+        for path in files:
+            self.assert_no_key(path.read_text(), path)
 
 
 class FullRun(ProbeCase):
@@ -523,6 +540,126 @@ class RateLimit(ProbeCase):
             res = {"hung": False, "stderr": "",
                    "stdout": json.dumps({"type": "error", "error": {"message": text}})}
             self.assertTrue(op.rate_limit_error(res), text)
+
+
+class ConsoleScrub(ProbeCase):
+    """Every print site, fed an unscrubbed key: nothing may reach stdout or stderr."""
+
+    def run_spec(self, probes, pre_headline="ok", out=None):
+        kit = self.kit(*(["--out", str(out)] if out else []))
+        pre = op.probe_result(True, False, {"headline": pre_headline}, [])
+        so, se = io.StringIO(), io.StringIO()
+        with mock.patch.object(op, "preflight", return_value=pre), \
+                contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+            code = op.run_probes(kit.args, {**op.SPEC, "probes": probes})
+        self.assert_no_key(so.getvalue(), "stdout")
+        self.assert_no_key(se.getvalue(), "stderr")
+        return code, so.getvalue(), se.getvalue()
+
+    def test_preflight_headline(self):
+        _, stdout, _ = self.run_spec([], pre_headline=f"401 bad key {KEY} in {HOME}/x")
+        self.assertIn("[preflight] ok=True 401 bad key [REDACTED] in ~/x", stdout)
+
+    def test_probe_headline(self):
+        probe = lambda kit: op.probe_result(False, False, {"headline": f"401 bad key {KEY}"}, [])
+        _, stdout, _ = self.run_spec([("P5", probe)])
+        self.assertIn("[P5] ok=False hung=False 401 bad key [REDACTED]", stdout)
+
+    def test_rate_limit_reason(self):
+        limited = {"hung": False, "stdout": "", "stderr": "", "exit_code": 0, "error": None}
+        buf = io.StringIO()
+        with op.Workspace() as ws, mock.patch.object(op, "run_child", return_value=limited), \
+                mock.patch.object(op, "rate_limit_error", return_value=f"429 for {KEY}"), \
+                mock.patch.object(op, "RATE_LIMIT_WAIT", 0), contextlib.redirect_stdout(buf):
+            op.tracked_run(self.kit(), ws, "P5", "plain", ["x"], {})
+        self.assertIn("[P5] rate-limited (429 for [REDACTED])", buf.getvalue())
+        self.assert_no_key(buf.getvalue())
+
+    def test_closing_summary_line(self):
+        _, stdout, _ = self.run_spec([], out=Path(self.tmp.name) / KEY)
+        self.assertIn("killed 0 opencode process(es); results in ", stdout)
+        self.assertIn("[REDACTED]", stdout)
+
+    def test_interrupted_lines(self):
+        def interrupt(kit):
+            raise KeyboardInterrupt
+        code, stdout, stderr = self.run_spec([("P5", interrupt)], out=Path(self.tmp.name) / KEY)
+        self.assertEqual(code, 130)
+        self.assertIn("interrupted: cleaning up", stderr)
+        self.assertIn("killed ", stdout)
+
+    def test_interrupted_line_goes_through_the_scrubber(self):
+        def interrupt(kit):
+            raise KeyboardInterrupt
+        said = []
+        with mock.patch.object(op.Kit, "say", lambda kit, text, file=None: said.append((text, file))):
+            self.run_spec([("P5", interrupt)])
+        self.assertIn(("interrupted: cleaning up", mock.ANY), said)
+        self.assertEqual(len(said), 3)  # preflight, interrupted, killed
+
+
+class ScrubBeforeSlicing(ProbeCase):
+    """A provider error echoes the key across each truncation point."""
+
+    def fake(self, stdout="", stderr=""):
+        return mock.patch.dict(os.environ, {"FAKE_OPENCODE_STDOUT": stdout, "FAKE_OPENCODE_STDERR": stderr})
+
+    def error_line(self, **fields):
+        return json.dumps({"type": "error", **fields}) + "\n"
+
+    def run_capturing(self):
+        so, se = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+            code = op.main([*ARGS, "--out", str(self.out)])
+        self.assert_no_key(so.getvalue(), "stdout")
+        self.assert_no_key(se.getvalue(), "stderr")
+        self.assert_clean_out()
+        return code, so.getvalue()
+
+    def test_error_message_echoing_the_key(self):
+        with self.fake(self.error_line(error=f"401 Incorrect API key provided: {KEY}")):
+            code, stdout = self.run_capturing()
+        self.assertEqual(code, 1)
+        self.assertIn("Incorrect API key provided: [REDACTED]", stdout)
+
+    def test_preflight_tail(self):
+        with self.fake(stderr=KEY + "y" * (300 - len(KEY) // 2)):
+            code, stdout = self.run_capturing()
+        self.assertEqual(code, 1)
+        self.assertIn("no usable reply", stdout)
+
+    def test_rate_limit_message(self):
+        message = "429 " + straddling(200, "429 ")
+        with self.fake(self.error_line(error=message)), mock.patch.object(op, "RATE_LIMIT_WAIT", 0):
+            _, stdout = self.run_capturing()
+        self.assertIn("rate-limited (429 ", stdout)
+
+    def test_unshaped_error_event(self):
+        # no message anywhere: error_message and error_events cut the dumped event at 300
+        head = '{"type": "error", "detail": "'
+        with self.fake(self.error_line(detail=straddling(300, head))):
+            code, _ = self.run_capturing()
+            res = op.p5_plain_jsonl(self.kit())
+        self.assertEqual(code, 1)
+        self.assert_no_key(json.dumps(res))
+
+    def test_auth_error_lines(self):
+        with self.fake(stderr="401 " + straddling(200, "401 ")):
+            res = op.p7_env_auth(self.kit())
+        self.assertTrue(res["observations"]["auth_error_lines"])
+        self.assert_no_key(json.dumps(res))
+
+    def test_binary_window_cutting_through_the_home_path(self):
+        blob = b"\x00" + HOME.encode() + b"/" + b"a" * (op.HIT_WINDOW - 8) + b"snapshot " + KEY.encode()
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(blob + b"\x00")
+            f.flush()
+            for chunk in (len(blob) + 1, 64):
+                with mock.patch.object(op, "SCAN_CHUNK", chunk):
+                    _, [line] = op.scan_binary(f.name, "OPENCODE_", ("snapshot",),
+                                               hide=self.kit().scrub.values)
+                self.assertNotIn("user", line, chunk)
+                self.assert_no_key(line, chunk)
 
 
 class Scan(unittest.TestCase):

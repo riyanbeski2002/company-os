@@ -7,8 +7,11 @@ Riyan runs this and the PM commits the results. Stdlib only.
     python3 tools/probes/opencode_probe.py --base-url URL --key-env NAME --model ID
 
 The key VALUE is read only from the env var NAME and handed only to the child
-as COMPANY_PROVIDER_KEY (NAME itself is removed from the child env); every file
-written under --out is scrubbed of it (-> [REDACTED]) and of the home path (-> ~). Every probe gets a fresh temp git
+as COMPANY_PROVIDER_KEY (NAME itself is removed from the child env). Child output
+is scrubbed of it (-> [REDACTED]) and of the home path (-> ~) as soon as it is
+read, before anything slices it (a cut through the key would leave a fragment no
+scrubber matches); so is every file written under --out and every console line.
+Every probe gets a fresh temp git
 repo, its own XDG dirs, stdin from /dev/null and a hard timeout; a probe that
 times out is recorded `hung: true` and never retried. Whatever opencode left
 running is killed before this script exits, Ctrl-C included.
@@ -110,6 +113,7 @@ def make_scrubber(secret, home):
         for old, new in pairs:
             text = text.replace(old, new)
         return text
+    scrub.values = tuple(old for old, _ in pairs)
     return scrub
 
 
@@ -130,6 +134,10 @@ class Kit:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(self.scrub(text), encoding="utf-8")
         return str(rel)
+
+    def say(self, text, file=None):
+        """The only way a probe prints: scrubbed, like everything under --out."""
+        print(self.scrub(text), file=file, flush=True)
 
     def env(self, ws, extra=None):
         """Child env: ambient secrets and the tool's own knobs stripped. The key
@@ -330,7 +338,8 @@ def run_child(kit, argv, ws, env, name):
         res["error"] = f"{type(exc).__name__}: {exc}"
     res["seconds"] = round(time.monotonic() - start, 1)
     for stream, path in paths.items():
-        res[stream] = path.read_text(errors="replace") if path.exists() else ""
+        # scrubbed here, before any caller slices it
+        res[stream] = kit.scrub(path.read_text(errors="replace")) if path.exists() else ""
     return res
 
 
@@ -358,7 +367,7 @@ def tracked_run(kit, ws, probe_id, name, argv, env, sample=False):
     res = run_child(kit, argv, ws, env, name)
     limit = rate_limit_error(res)
     if limit:
-        print(f"[{probe_id}] rate-limited ({limit}); waiting {RATE_LIMIT_WAIT}s, retrying once", flush=True)
+        kit.say(f"[{probe_id}] rate-limited ({limit}); waiting {RATE_LIMIT_WAIT}s, retrying once")
         time.sleep(RATE_LIMIT_WAIT)
         kit.retries.append({"run": f"{probe_id}/{name}", "reason": limit, "waited_seconds": RATE_LIMIT_WAIT})
         res = run_child(kit, argv, ws, env, name)
@@ -397,11 +406,12 @@ def disk_state(ws):
             "repo_files": files}
 
 
-def scan_binary(path, token_prefix, keywords, cap=MAX_HITS):
+def scan_binary(path, token_prefix, keywords, cap=MAX_HITS, hide=()):
     """Distinct `token_prefix[A-Z0-9_]+` tokens, plus <=cap lines naming a keyword.
 
     A 'line' is the printable run around the hit, trimmed to HIT_WINDOW bytes
-    either side (the binary is minified JS; real lines run to megabytes).
+    either side (the binary is minified JS; real lines run to megabytes). The
+    `hide` strings are masked, length kept, before any window is cut.
     """
     tok_re = re.compile(re.escape(token_prefix.encode()) + rb"[A-Z0-9_]+")
     kw_re = re.compile(b"|".join(re.escape(k.encode()) for k in keywords)) if keywords else None
@@ -412,6 +422,8 @@ def scan_binary(path, token_prefix, keywords, cap=MAX_HITS):
         while chunk:
             nxt = f.read(SCAN_CHUNK)
             data = carry + chunk
+            for value in hide:
+                data = data.replace(value.encode(), b"*" * len(value.encode()))
             floor = len(carry) - SCAN_OVERLAP // 2  # where the last chunk's accepted range ended
             ceil = len(data) - (SCAN_OVERLAP // 2 if nxt else 0)
             for m in tok_re.finditer(data):
@@ -592,7 +604,7 @@ def run_probes(args, spec):
         retries = kit.take_retries()
         if retries:
             pre["observations"]["retries"] = retries
-        print(f"[preflight] ok={pre['ok']} {pre['observations']['headline']}", flush=True)
+        kit.say(f"[preflight] ok={pre['ok']} {pre['observations']['headline']}")
         failed = not pre["ok"]
         if failed or retries:  # a passing preflight is listed only to record its retry
             results["probes"].append({"id": "preflight", **pre})
@@ -607,18 +619,18 @@ def run_probes(args, spec):
             res = {"id": probe_id, **res}
             results["probes"].append(res)
             results[spec["version_key"]] = results[spec["version_key"]] or res["observations"].get("version")
-            print(f"[{probe_id}] ok={res['ok']} hung={res['hung']} "
-                  f"{res['observations'].get('headline', '')}", flush=True)
+            kit.say(f"[{probe_id}] ok={res['ok']} hung={res['hung']} "
+                    f"{res['observations'].get('headline', '')}")
     except KeyboardInterrupt:
         interrupted = True
-        print("interrupted: cleaning up", file=sys.stderr)
+        kit.say("interrupted: cleaning up", file=sys.stderr)
     finally:
         killed = kit.kill_started()
         kit.out.mkdir(parents=True, exist_ok=True)
         kit.save(spec["results_file"], json.dumps(results, indent=2) + "\n")
         kit.save("SUMMARY.md", (preflight_md(spec, results, killed) if failed
                                else summary_md(spec, results, killed, interrupted)))
-        print(f"killed {killed} {spec['name']} process(es); results in {kit.out}")
+        kit.say(f"killed {killed} {spec['name']} process(es); results in {kit.out}")
     return 130 if interrupted else 1 if failed else 0
 
 
@@ -758,7 +770,8 @@ def p2_help_and_binary(kit):
     binary = shutil.which(OPENCODE)
     if binary:
         binary = os.path.realpath(binary)
-        tokens, lines = scan_binary(binary, "OPENCODE_", ("snapshot", "standalone", "permission"))
+        tokens, lines = scan_binary(binary, "OPENCODE_", ("snapshot", "standalone", "permission"),
+                                    hide=kit.scrub.values)
         raw.append(kit.save("P2/binary-lines.txt", "\n".join(lines) + "\n"))
         obs.update(binary=binary, binary_bytes=os.path.getsize(binary), env_tokens=tokens,
                    line_hits=len(lines), line_hits_capped=len(lines) >= MAX_HITS)

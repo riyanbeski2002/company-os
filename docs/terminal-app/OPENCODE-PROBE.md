@@ -109,9 +109,11 @@ because the 31 Oct bug was a daemon snapshotting it. Ambient `*_API_KEY`/`*_TOKE
 
 The key value goes only to the child (opencode: `COMPANY_PROVIDER_KEY`; goose also
 as `OPENAI_API_KEY`). The variable you name with `--key-env`, and any other variable
-holding the same value, is removed from the child's environment. Every file under
-`--out` is scrubbed of the value (`[REDACTED]`) and of your home path (`~`). Skim
-the raw files before committing anyway: they hold model output.
+holding the same value, is removed from the child's environment. Child output is
+scrubbed as soon as it is read (so a shortened message cannot keep part of the
+key), and every file under `--out` and every console line is scrubbed of the value
+(`[REDACTED]`) and of your home path (`~`). Skim the raw files before committing
+anyway: they hold model output.
 
 ## What each opencode probe proves
 

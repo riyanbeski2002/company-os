@@ -109,10 +109,11 @@ def tool_requests(events):
     return names
 
 
-def hook_payloads(ws):
+def hook_payloads(ws, scrub):
     log = ws.repo / ".agents" / "plugins" / PLUGIN / HOOK_LOG
     payloads = []
-    for line in (log.read_text(errors="replace").splitlines() if log.exists() else []):
+    text = scrub(log.read_text(errors="replace")) if log.exists() else ""  # before the slice below
+    for line in text.splitlines():
         try:
             payloads.append(json.loads(line))
         except ValueError:
@@ -120,9 +121,9 @@ def hook_payloads(ws):
     return payloads
 
 
-def hook_observations(ws, res):
+def hook_observations(kit, ws, res):
     """What the hook saw, against how many tool calls the stream says were made."""
-    payloads = hook_payloads(ws)
+    payloads = hook_payloads(ws, kit.scrub)
     requested = tool_requests(op.jsonl_events(res["stdout"]))
     shapes = [{"event": p.get("event"), "tool_name": p.get("tool_name"),
                "arg_keys": sorted(p["tool_input"]) if isinstance(p.get("tool_input"), dict) else None}
@@ -170,7 +171,7 @@ def g3_daemon(kit):
 
 def packet(kit, probe_id, wrap=False):
     return op.packet_run(kit, probe_id, run_argv(kit, op.PACKET, tools=True), install_hook,
-                         model_call_ok, wrap, collect=hook_observations,
+                         model_call_ok, wrap, collect=lambda ws, res: hook_observations(kit, ws, res),
                          extra={"hooks_json": HOOKS_JSON, "hook_script": HOOK_SCRIPT})
 
 

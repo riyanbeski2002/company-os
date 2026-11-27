@@ -191,7 +191,7 @@ class Plugin(unittest.TestCase):
             self.assertIn("denied by probe hook", r.stderr)
         ok = self.run_hook({"command": "ls src"})
         self.assertEqual(ok.returncode, 0)
-        self.assertEqual(len(gp.hook_payloads(self.ws)), 4)
+        self.assertEqual(len(gp.hook_payloads(self.ws, str)), 4)
 
     def test_tool_requests_reads_stream_messages(self):
         events = [{"type": "message", "message": {"content": [
@@ -228,6 +228,63 @@ class Preflight(ProbeCase):
         self.assertEqual({p.name for p in self.out.iterdir()},
                          {"preflight", "SUMMARY.md", "goose-probe-results.json"})
         self.assertNotIn(KEY, summary)
+
+
+class KeyNeverLeaks(ProbeCase):
+    """A provider error echoes the key: not on the console, not a fragment under --out."""
+
+    def assert_no_key(self, text, where=""):
+        leaked = [KEY[i:i + 8] for i in range(len(KEY) - 7) if KEY[i:i + 8] in text]
+        self.assertEqual(leaked, [], f"{where}: {text[:600]}")
+
+    def run_failing(self, message):
+        so, se = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"FAKE_GOOSE_ERROR": message}), \
+                contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+            code = gp.main([*ARGS, "--out", str(self.out)])
+        self.assertEqual(code, 1)
+        self.assert_no_key(so.getvalue(), "stdout")
+        self.assert_no_key(se.getvalue(), "stderr")
+        for path in self.out.rglob("*"):
+            if path.is_file():
+                self.assert_no_key(path.read_text(), path)
+        return so.getvalue()
+
+    def test_preflight_headline(self):
+        stdout = self.run_failing(f"401 Incorrect API key provided: {KEY}")
+        self.assertIn("Incorrect API key provided: [REDACTED]", stdout)
+
+    def test_rate_limit_reason(self):
+        with mock.patch.object(op, "RATE_LIMIT_WAIT", 0):
+            stdout = self.run_failing("429 " + "x" * (196 - len(KEY) // 2) + KEY)
+        self.assertIn("rate-limited (429 ", stdout)
+
+    def test_probe_headline_and_closing_line(self):
+        probe = lambda kit: op.probe_result(False, False, {"headline": f"bad key {KEY}"}, [])
+        pre = op.probe_result(True, False, {"headline": "ok"}, [])
+        buf = io.StringIO()
+        with mock.patch.object(op, "preflight", return_value=pre), contextlib.redirect_stdout(buf):
+            op.run_probes(self.kit().args, {**gp.SPEC, "probes": [("G5", probe)]})
+        self.assertIn("[G5] ok=False hung=False bad key [REDACTED]", buf.getvalue())
+        self.assertIn("killed 0 goose process(es)", buf.getvalue())
+        self.assert_no_key(buf.getvalue())
+
+    def test_g7_auth_error_lines_cut_through_the_key(self):
+        head = '{"type": "error", "error": "401 '
+        message = "401 " + "x" * (200 - len(head) - len(KEY) // 2) + KEY
+        with mock.patch.dict(os.environ, {"FAKE_GOOSE_ERROR": message}):
+            res = gp.g7_env_auth(self.kit())
+        self.assertTrue(res["observations"]["auth_error_lines"])
+        self.assert_no_key(json.dumps(res))
+
+    def test_unparsed_hook_line_cut_through_the_key(self):
+        with op.Workspace() as ws:
+            root = gp.install_hook(ws)
+            (root / gp.HOOK_LOG).write_text("x" * (200 - len(KEY) // 2) + KEY + "\n")
+            obs = gp.hook_observations(self.kit(), ws, {"stdout": ""})
+            payloads = gp.hook_payloads(ws, self.kit().scrub)
+        self.assertEqual(obs["hook_payload_count"], 1)
+        self.assert_no_key(json.dumps(payloads))
 
 
 class Refusals(ProbeCase):
