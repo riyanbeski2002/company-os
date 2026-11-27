@@ -116,6 +116,18 @@ class TestCredentials(MachineCase):
             with self.subTest(name=name), self.assertRaises(machine.MachineError):
                 machine.set_credential(name, "v")
 
+    def test_an_undecodable_file_is_an_error_that_echoes_nothing(self):
+        self.home.mkdir()
+        path = self.home / "credentials.env"
+        path.write_bytes(b"A_KEY=SECRETVALUE\xff\n")
+        os.chmod(path, 0o600)
+        for call in (machine.credentials, lambda: machine.set_credential("A_KEY", "new")):
+            with self.assertRaises(machine.MachineError) as ctx:
+                call()
+            self.assertIn(str(path), str(ctx.exception))
+            self.assertNotIn("SECRETVALUE", str(ctx.exception))
+        self.assertEqual(path.read_bytes(), b"A_KEY=SECRETVALUE\xff\n")
+
     def test_a_multiline_value_is_refused(self):
         with self.assertRaises(machine.MachineError):
             machine.set_credential("A_KEY", "x\nB_KEY=injected")

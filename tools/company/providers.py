@@ -170,8 +170,7 @@ def validate(cfg: dict) -> None:
             raise ProviderError(
                 f"provider {name!r}: base_url needs a plain ASCII host and a valid port, "
                 f"with no spaces, backslashes or %-escapes in the host")
-    gateway = (machine.load().get("freellmapi") or {}).get("url")
-    port = _port(gateway) if gateway else None
+    port = _gateway_port()
     for name, spec in provs.items():
         spec = spec or {}
         base = spec.get("base_url")
@@ -185,6 +184,20 @@ def validate(cfg: dict) -> None:
             (f"roles.{r}", n) for r, n in (cfg.get("roles") or {}).items()]:
         if name not in (None, NATIVE) and name not in provs:
             raise ProviderError(f"providers.yaml {where} names undefined provider {name!r}")
+
+
+def _gateway_port() -> int | None:
+    """The port of the FreeLLMAPI gateway machine.yaml registers, if any."""
+    try:
+        entry = machine.load().get("freellmapi")
+    except machine.MachineError as exc:
+        raise ProviderError(str(exc)) from None
+    if entry is None:
+        return None
+    if not isinstance(entry, dict):
+        raise ProviderError(
+            f"{machine.home() / 'machine.yaml'}: freellmapi must be a mapping with a url")
+    return _port(entry["url"]) if entry.get("url") else None
 
 
 def _port(url) -> int | None:
@@ -258,16 +271,21 @@ def check_classification(spec: dict, classification: str) -> None:
             f"providers.yaml, or reclassify the project if {classification} is wrong.")
 
 
+_NEEDS_CONSENT = ("free-tier models may receive this repo's code only after you agree for "
+                  "this repo: run `company consent free-tier`")
+
+
 def notice_sha256() -> str:
     return hashlib.sha256(FREE_TIER_NOTICE.read_bytes()).hexdigest()
 
 
-def _free_tier_consented(name: str, company_root: Path) -> bool:
+def _free_tier_consented(name: str, company_root: Path, key: bytes) -> bool:
     """The newest FREE_TIER_CONSENT for `name` that the PM signed must be a
     grant of the notice as it reads now. An unsigned one never counts (it may
-    be a worker's), nor does one for another provider."""
-    log = EventLog(company_root)
-    events = gatesig.trusted_events(log.read(), gatesig.load_key(company_root))
+    be a worker's), nor does one for another provider. `key` is required:
+    without it trusted_events hands back the raw log, whose `_pm_signed` is
+    whatever the line says."""
+    events = gatesig.trusted_events(EventLog(company_root).read(), key)
     mine = [ev for ev in events if ev.get("event") == "FREE_TIER_CONSENT"
             and (ev.get("data") or {}).get("provider") == name]
     if not mine or not mine[-1].get("_pm_signed"):
@@ -283,10 +301,14 @@ def check_eligibility(spec: dict, company_root: Path) -> None:
     if spec["_name"] == NATIVE:
         return
     if spec.get("free_tier"):
-        if not _free_tier_consented(spec["_name"], Path(company_root)):
+        key = gatesig.load_key(company_root)
+        if not key:
             raise ProviderIneligible(
-                "free-tier models may receive this repo's code only after you agree for "
-                "this repo: run `company consent free-tier`")
+                f"{_NEEDS_CONSENT}. The signing key {gatesig.key_path(company_root)} is "
+                f"missing or unreadable, so no recorded consent can be verified (if this "
+                f"repo had one, restore it from backup).")
+        if not _free_tier_consented(spec["_name"], Path(company_root), key):
+            raise ProviderIneligible(_NEEDS_CONSENT)
         return
     check_classification(spec, project_classification(company_root))
 

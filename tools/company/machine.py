@@ -55,7 +55,7 @@ def load() -> dict:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, yaml.YAMLError) as exc:  # ValueError: not UTF-8, bad date
         raise MachineError(f"cannot read {path}: {type(exc).__name__}") from None
     if data is None:
         return {}
@@ -93,7 +93,7 @@ def credentials() -> dict[str, str]:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # a decode error quotes the bytes: type only
         raise MachineError(f"cannot read {path}: {type(exc).__name__}") from None
     out = {}
     for line in text.splitlines():
@@ -117,6 +117,8 @@ def set_credential(name: str, value: str) -> None:
         lines = path.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         lines = []
+    except (OSError, ValueError) as exc:
+        raise MachineError(f"cannot read {path}: {type(exc).__name__}") from None
     new = f"{name}={value}"
     if any(ln.partition("=")[0].strip() == name for ln in lines):
         seen = False
