@@ -241,7 +241,9 @@ PM_EVENTS = frozenset({"TASK_SNAPSHOT", "TASK_CREATED", "TASK_ASSIGNED", "STATUS
                        # a gate skipped by Riyan's decision (`company waive`)
                        "GATE_WAIVED",
                        # a worker widening its own owned globs would void the ownership check
-                       "TASK_AMENDED"})
+                       "TASK_AMENDED",
+                       # a worker agreeing, for the human, to send the repo to a free model
+                       "FREE_TIER_CONSENT"})
 
 
 def pm_mac(key: bytes, ev: dict) -> str:
