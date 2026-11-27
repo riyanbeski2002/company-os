@@ -61,7 +61,8 @@ anything above 16384: `--output-limit 16384`). goose accepts the flag and ignore
 provider. If that returns an error event, hangs, or gives no reply, nothing else
 runs: `SUMMARY.md` says `PREFLIGHT FAILED` with the provider's own message, the
 hint to list the served models at `BASE_URL/models`, and the exit code is 1 (the
-results JSON holds a single `preflight` entry; a passing preflight adds none).
+results JSON holds a single `preflight` entry; a passing preflight adds none,
+unless it was rate-limited and retried: see below).
 Cases seen so far:
 
 | provider message | meaning | fix |
@@ -70,6 +71,26 @@ Cases seen so far:
 | `invalid-request` "Request too large" | one opencode request is ~20k tokens; Groq's free tier allows 7-8k TPM | a provider or tier with a larger per-request budget |
 | `max_completion_tokens` rejected | the model's output cap is below opencode's default | `--output-limit N` |
 | 401 / 403 / invalid key | the env var holds the wrong key | re-run `read -rs` |
+
+### Two things that bit the first live runs
+
+**`PWD` must be the project directory.** opencode resolves its project dir from
+the `PWD` environment variable, not the process cwd. `Popen(cwd=repo)` alone
+leaves `PWD` as the launcher's own directory, so opencode never reads the temp
+repo's `opencode.json`, the `company` provider does not exist, and every run
+fails with `provider.no-route` / `Model unavailable: company/<model>`. The kit
+therefore sets `PWD` to the workspace repo for every opencode and goose child
+(sandboxed ones too). **Any launcher of opencode or goose (TA-04/TA-05 and
+whatever follows) must do the same**: set `env["PWD"] = str(project_dir)`, or
+`cd` in a shell, which sets it.
+
+**Free tiers rate-limit per minute** (Gemini answered HTTP 429 / `provider.quota`
+after ~5 quick calls). When a model run's error event is a 429, quota,
+rate-limit or "high demand" 503, the kit waits 65 s and retries that run once.
+It never retries a hang, nor a second rate-limit. Each retry is listed in the
+probe's `observations.retries` (`run`, `reason`, `waited_seconds`); a preflight
+that passed only after a retry is listed as a `preflight` entry in `probes` so
+the retry is on record. Expect long pauses on a free tier; they are not hangs.
 
 Expect 10-25 minutes for opencode (P3c is one run per `OPENCODE_*` daemon/server/
 snapshot/standalone variable, twice each, and every run that leaves a process

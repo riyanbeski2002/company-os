@@ -13,6 +13,15 @@ repo, its own XDG dirs, stdin from /dev/null and a hard timeout; a probe that
 times out is recorded `hung: true` and never retried. Whatever opencode left
 running is killed before this script exits, Ctrl-C included.
 
+Free tiers rate-limit per minute (Gemini: HTTP 429 / provider.quota after ~5
+quick calls). A run whose error event is a 429, quota, rate-limit or "high
+demand" 503 is retried once after 65 s; each retry is listed in that probe's
+observations.retries. A hang is never retried.
+
+Every child gets PWD = its workspace repo: opencode (and goose) resolve the
+project dir from $PWD, not the process cwd, so Popen(cwd=...) alone leaves them
+reading the launcher's directory and the configured provider does not exist.
+
 A preflight runs first: one `Reply with exactly: hi` with the configured
 provider. If it returns an error event (model id not served, rate/TPM limit,
 auth) nothing else runs: SUMMARY.md says PREFLIGHT FAILED with the provider's
@@ -39,6 +48,8 @@ from urllib.parse import urlsplit
 
 CPU_GAP = 10          # seconds between the two %CPU samples of a leftover process
 TERM_WAIT = 5         # seconds a SIGTERMed process gets before SIGKILL
+RATE_LIMIT_WAIT = 65  # seconds to wait before retrying a run a free tier rate-limited
+RATE_LIMITED = re.compile(r"\b429\b|quota|rate[ _-]?limit|too many requests|high demand", re.I)
 MAX_HITS = 300        # cap on binary lines kept
 DEFAULT_TIMEOUT = 180
 SCAN_CHUNK = 32 * 1024 * 1024
@@ -111,6 +122,7 @@ class Kit:
         self.key = os.environ[args.key_env]
         self.scrub = make_scrubber(self.key, str(Path.home()))
         self.started, self.killed, self.ctx = set(), set(), {}
+        self.retries = []
 
     def save(self, rel, text):
         """Write scrubbed text under --out; return the relative path."""
@@ -130,7 +142,13 @@ class Kit:
                    GIT_CONFIG_GLOBAL=os.devnull)
         env.update(self.spec["env"](self, ws))
         env.update(extra or {})
+        env["PWD"] = str(ws.repo)  # the project dir comes from $PWD, not the cwd
         return env
+
+    def take_retries(self):
+        """The rate-limit retries recorded since the last call."""
+        taken, self.retries = self.retries, []
+        return taken
 
     def kill_started(self):
         """Final sweep: stop anything this run started that is still alive."""
@@ -321,10 +339,27 @@ def _signal_group(pgid, sig):
         pass
 
 
+def rate_limit_error(res):
+    """The first error event of a finished run that says rate limit / quota / 429 / high demand."""
+    if res["hung"]:
+        return None
+    for event in jsonl_events(res["stdout"]):
+        message = error_message(event) if event.get("type") == "error" else ""
+        if RATE_LIMITED.search(message):
+            return message[:200]
+    return None
+
+
 def tracked_run(kit, ws, probe_id, name, argv, env, sample=False):
     """One tool run plus the leftover-process check; raw output saved under --out."""
     before = set(ps_snapshot())
     res = run_child(kit, argv, ws, env, name)
+    limit = rate_limit_error(res)
+    if limit:
+        print(f"[{probe_id}] rate-limited ({limit}); waiting {RATE_LIMIT_WAIT}s, retrying once", flush=True)
+        time.sleep(RATE_LIMIT_WAIT)
+        kit.retries.append({"run": f"{probe_id}/{name}", "reason": limit, "waited_seconds": RATE_LIMIT_WAIT})
+        res = run_child(kit, argv, ws, env, name)
     res["procs"] = check_processes(kit, before, ws, sample)
     res["raw"] = [kit.save(f"{probe_id}/{name}.{s}", res[s]) for s in ("stdout", "stderr")]
     return res
@@ -536,15 +571,21 @@ def run_probes(args, spec):
     interrupted = failed = False
     try:
         pre = preflight(kit)
+        retries = kit.take_retries()
+        if retries:
+            pre["observations"]["retries"] = retries
         print(f"[preflight] ok={pre['ok']} {pre['observations']['headline']}", flush=True)
-        if not pre["ok"]:
-            failed = True
+        failed = not pre["ok"]
+        if failed or retries:  # a passing preflight is listed only to record its retry
             results["probes"].append({"id": "preflight", **pre})
         for probe_id, fn in ([] if failed else spec["probes"]):
             try:
                 res = fn(kit)
             except Exception as exc:  # one broken probe must not lose the others
                 res = probe_result(False, False, {"error": f"{type(exc).__name__}: {exc}"}, [])
+            retries = kit.take_retries()
+            if retries:
+                res["observations"]["retries"] = retries
             res = {"id": probe_id, **res}
             results["probes"].append(res)
             results[spec["version_key"]] = results[spec["version_key"]] or res["observations"].get("version")

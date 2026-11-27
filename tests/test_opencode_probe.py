@@ -389,6 +389,92 @@ class OutputLimit(ProbeCase):
         self.assertIn("--output-limit", r.stdout)
 
 
+class ProjectDir(ProbeCase):
+    """opencode reads $PWD, not the cwd: every child must get PWD = its repo."""
+
+    def test_every_run_sees_its_repo_as_pwd_sandboxed_too(self):
+        env_log = Path(self.tmp.name) / "env.log"
+        with mock.patch.dict(os.environ, {"FAKE_ENV_LOG": str(env_log), "PWD": "/the/launchers/dir"}):
+            op.preflight(self.kit())
+            op.p6_sandboxed(self.kit())
+        seen = [json.loads(l) for l in env_log.read_text().splitlines()]
+        self.assertEqual(len(seen), 2)  # a plain run and a wrapped one
+        for run in seen:
+            self.assertNotEqual(run["pwd"], "/the/launchers/dir")
+            self.assertEqual(os.path.realpath(run["pwd"]), os.path.realpath(run["cwd"]))
+
+    def test_kit_env_sets_pwd_for_both_tools(self):
+        ws = mock.Mock(repo=Path("/tmp/some/repo"), xdg={})
+        with mock.patch.dict(os.environ, {"PWD": "/elsewhere"}):
+            self.assertEqual(self.kit().env(ws)["PWD"], "/tmp/some/repo")
+            self.assertEqual(self.kit().env(ws, {"X": "1"})["PWD"], "/tmp/some/repo")
+
+
+class RateLimit(ProbeCase):
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(op, "RATE_LIMIT_WAIT", 0.1)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.once = Path(self.tmp.name) / "limited"
+
+    def test_preflight_429_is_retried_once_and_recorded(self):
+        argv_log = Path(self.tmp.name) / "argv.log"
+        with mock.patch.dict(os.environ, {"FAKE_ARGV_LOG": str(argv_log), "FAKE_RATE_LIMIT_ONCE": str(self.once)}):
+            code, stdout = self.run_main()
+        results = json.loads((self.out / "opencode-probe-results.json").read_text())
+        self.assertEqual(code, 0)
+        self.assertEqual([p["id"] for p in results["probes"]][:2], ["preflight", "P1"])
+        pre = results["probes"][0]
+        self.assertIs(pre["ok"], True)
+        [retry] = pre["observations"]["retries"]
+        self.assertEqual(retry["run"], "preflight/hi")
+        self.assertIn("429", retry["reason"])
+        self.assertEqual(retry["waited_seconds"], 0.1)
+        self.assertIn("rate-limited", stdout)
+        runs = [json.loads(l) for l in argv_log.read_text().splitlines()]
+        self.assertEqual([r[-1] for r in runs[:3]], [op.PREFLIGHT_PROMPT] * 2 + [op.PROMPTS["P3"]])
+        self.assertNotIn("retries", results["probes"][1]["observations"])
+
+    def test_a_probes_retry_lands_in_its_own_observations(self):
+        def limited_probe(kit):
+            with op.Workspace() as ws:
+                res = op.tracked_run(kit, ws, "P5", "plain", op.run_argv(kit, "x"), kit.env(ws))
+            return op.probe_result(True, False, {"exit_code": res["exit_code"]}, res["raw"])
+        kit = self.kit()
+        spec = {**op.SPEC, "probes": [("P5", limited_probe)]}
+        pre = op.probe_result(True, False, {"headline": "ok"}, [])
+        with mock.patch.dict(os.environ, {"FAKE_RATE_LIMIT_ONCE": str(self.once)}), \
+                mock.patch.object(op, "preflight", return_value=pre), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(op.run_probes(kit.args, spec), 0)
+        [p5] = json.loads((self.out / "opencode-probe-results.json").read_text())["probes"]
+        self.assertEqual([r["run"] for r in p5["observations"]["retries"]], ["P5/plain"])
+
+    def test_a_second_429_is_not_retried_again(self):
+        kit = self.kit()
+        limited = {"hung": False, "stdout": json.dumps({"type": "error", "error": {"message": "429"}}),
+                   "stderr": "", "exit_code": 0, "error": None, "argv": ["x"], "seconds": 0}
+        with op.Workspace() as ws, mock.patch.object(op, "run_child", return_value=limited) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            res = op.tracked_run(kit, ws, "P9", "n", ["x"], {})
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(len(kit.retries), 1)
+        self.assertEqual(op.rate_limit_error(res), "429")
+
+    def test_hung_and_non_limit_errors_are_not_retried(self):
+        for res in ({"hung": True, "stdout": '{"type":"error","error":{"message":"429"}}'},
+                    {"hung": False, "stdout": '{"type":"error","error":{"name":"provider.no-route"}}'},
+                    {"hung": False, "stdout": "HTTP 429 in plain text"}):
+            self.assertIsNone(op.rate_limit_error({"stderr": "", **res}))
+
+    def test_every_free_tier_wording_matches(self):
+        for text in ("HTTP 429", "provider.quota: exceeded", "Rate limit reached", "rate_limit_exceeded",
+                     "503: This model is experiencing high demand", "Too Many Requests"):
+            res = {"hung": False, "stderr": "",
+                   "stdout": json.dumps({"type": "error", "error": {"message": text}})}
+            self.assertTrue(op.rate_limit_error(res), text)
+
+
 class Scan(unittest.TestCase):
     def test_tokens_and_lines_across_chunk_boundaries(self):
         blob = (b"\x00" * 50 + b"x snapshot here\n" + b"A" * 90 + b" OPENCODE_SERVER_X1 " + b"\x01" * 40

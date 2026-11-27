@@ -150,6 +150,12 @@ class FullRun(unittest.TestCase):
         self.assertIn("G4: hook log has a payload for every tool call", summary)
 
 
+class ProjectDir(ProbeCase):
+    def test_goose_child_gets_its_repo_as_pwd(self):
+        with mock.patch.dict(os.environ, {"PWD": "/the/launchers/dir"}), op.Workspace() as ws:
+            self.assertEqual(self.kit().env(ws)["PWD"], str(ws.repo))
+
+
 class Plugin(unittest.TestCase):
     """The plugin layout and hook protocol goose documents (hooks/mod.rs, discovery.rs)."""
 
