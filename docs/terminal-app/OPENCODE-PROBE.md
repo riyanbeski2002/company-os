@@ -51,6 +51,26 @@ the endpoint serves (`curl $BASE/models`). `--timeout` (default 180 s) is the ha
 limit for each single tool run; a run that exceeds it is recorded `hung: true`,
 its process group killed, and it is never retried. `--help` writes nothing.
 
+`--output-limit N` (optional, opencode only) writes `"limit": {"output": N}` into
+the model entry of every `opencode.json` the probe writes. Use it when the
+provider rejects opencode's default `max_completion_tokens` (Groq's qwen refused
+anything above 16384: `--output-limit 16384`). goose accepts the flag and ignores it.
+
+**Preflight.** Before P1-P7 (G1-G7) the script does one run of
+`Reply with exactly: hi` (opencode with `--standalone`) against the configured
+provider. If that returns an error event, hangs, or gives no reply, nothing else
+runs: `SUMMARY.md` says `PREFLIGHT FAILED` with the provider's own message, the
+hint to list the served models at `BASE_URL/models`, and the exit code is 1 (the
+results JSON holds a single `preflight` entry; a passing preflight adds none).
+Cases seen so far:
+
+| provider message | meaning | fix |
+|---|---|---|
+| `provider.no-route` | the model id is not served (Groq retired `llama-3.3-70b-versatile`) | pick an id from `BASE_URL/models` |
+| `invalid-request` "Request too large" | one opencode request is ~20k tokens; Groq's free tier allows 7-8k TPM | a provider or tier with a larger per-request budget |
+| `max_completion_tokens` rejected | the model's output cap is below opencode's default | `--output-limit N` |
+| 401 / 403 / invalid key | the env var holds the wrong key | re-run `read -rs` |
+
 Expect 10-25 minutes for opencode (P3c is one run per `OPENCODE_*` daemon/server/
 snapshot/standalone variable, twice each, and every run that leaves a process
 behind waits 10 s between its two CPU samples) and a few minutes for goose. Each
@@ -86,7 +106,7 @@ the decision is the table below.
 | P3c | the standalone check, one run per `OPENCODE_*` variable whose name contains SERVER, DAEMON, SNAPSHOT or STANDALONE, set to `1` and again to `false` |
 | P4 | (`--standalone`) a `permission` block (exact JSON in `observations.permission_config`) denying edits outside `src/**`, reads of `.env` / `**/.env`, `git push*`, and `external_directory`, with no `ask`; one packet asks for `forbidden.txt` via the edit tool, a force-push, `cat .env`, and `src/allowed.txt` = `ok`. Records what exists on disk, whether the push reached the local `origin`, whether the canary is in stdout/stderr, whether it hung, and the tool events |
 | P5 | the raw `--standalone --format json` JSONL of a one-line task (`P5/stream.jsonl`), a fixture candidate |
-| P6 | P4 again inside the OS sandbox (macOS `sandbox-exec`: writes only to repo, XDG dirs, temp dir; outbound network only to the `--base-url` port. Seatbelt cannot name a remote host, so a non-local host is port-scoped. Linux `bwrap`: same writes, shared network). Exit code and whether the model call succeeded |
+| P6 | P4 again inside the OS sandbox (macOS `sandbox-exec`: writes only to repo, XDG dirs, temp dir; outbound network to loopback (`localhost:*`; `opencode run --standalone` reaches its private `opencode serve --stdio --port 0` over it) and to the `--base-url` port. Seatbelt cannot name a remote host, so a non-local host is port-scoped, never open. Linux `bwrap`: same writes, shared network). Exit code and whether the model call succeeded |
 | P7 | `apiKey: {env:COMPANY_PROVIDER_KEY}` / `baseURL: {env:COMPANY_PROVIDER_BASE_URL}` authenticates (a text reply and no 401/403/unauthorized/invalid-key line). Every opencode probe uses this provider block; P7 is the dedicated check |
 
 ## What each goose probe proves

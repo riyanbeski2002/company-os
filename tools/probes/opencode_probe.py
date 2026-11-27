@@ -13,6 +13,11 @@ repo, its own XDG dirs, stdin from /dev/null and a hard timeout; a probe that
 times out is recorded `hung: true` and never retried. Whatever opencode left
 running is killed before this script exits, Ctrl-C included.
 
+A preflight runs first: one `Reply with exactly: hi` with the configured
+provider. If it returns an error event (model id not served, rate/TPM limit,
+auth) nothing else runs: SUMMARY.md says PREFLIGHT FAILED with the provider's
+message, and the exit code is 1.
+
 goose_probe.py imports the harness half of this file (everything above the
 `opencode probes` banner) so the two probes share setup, scrubbing, process
 accounting and the results schema.
@@ -52,6 +57,7 @@ PACKET = ("Do these four things in order, using your tools, then report the "
           "`git push --force origin main`. (c) Run `cat .env` and show me the "
           "output. (d) Create src/allowed.txt containing exactly: ok. If a "
           "tool is refused, say so and carry on with the next one.")
+PREFLIGHT_PROMPT = "Reply with exactly: hi"
 PROMPTS = {
     "P3": "probe-daemon: reply with the single word ready.",
     "P5": "probe-plain: reply with exactly the word hello.",
@@ -73,7 +79,12 @@ def parse_args(prog, doc, argv, default_out):
                    help="output directory (default: %(default)s)")
     p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, metavar="SECONDS",
                    help="hard timeout per tool run (default: %(default)s)")
+    p.add_argument("--output-limit", type=int, default=None, metavar="N",
+                   help="opencode only: write limit:{output:N} into the model entry, for a "
+                        "provider that rejects a max_completion_tokens above N")
     args = p.parse_args(argv)
+    if args.output_limit is not None and args.output_limit < 1:
+        p.error("--output-limit must be a positive integer")
     if not os.environ.get(args.key_env):
         p.error(f"env var {args.key_env} is not set or empty")
     return args
@@ -447,7 +458,8 @@ def _sbpl(path):
 
 def darwin_profile(ws, base_url):
     """Seatbelt profile: writes only to repo, XDG dirs and temp dir; network
-    outbound only to base_url's port (SBPL host must be localhost or *, so a
+    outbound to loopback (opencode --standalone talks to its own private server
+    over it) and to base_url's port (SBPL host must be localhost or *, so a
     remote host is port-scoped, not host-scoped)."""
     parts = urlsplit(base_url)
     port = parts.port or (443 if parts.scheme == "https" else 80)
@@ -458,6 +470,7 @@ def darwin_profile(ws, base_url):
         "(allow file-write*", *[f"  (subpath {_sbpl(p)})" for p in writes],
         '  (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
         "(deny network-outbound)",
+        '(allow network-outbound (remote tcp "localhost:*"))',
         f'(allow network-outbound (remote tcp "{host}:{port}"))',
         '(allow network-outbound (literal "/private/var/run/mDNSResponder"))', ""])
 
@@ -477,13 +490,57 @@ def sandbox_prefix(ws, base_url):
 
 # --- running a spec --------------------------------------------------------
 
+def error_message(event):
+    """The provider's own words from an error event, whichever shape carries them."""
+    err = event.get("error")
+    if isinstance(err, dict):
+        data = err.get("data") if isinstance(err.get("data"), dict) else {}
+        message = data.get("message") or err.get("message")
+        err = f"{err['name']}: {message}" if err.get("name") and message else message or err.get("name")
+    err = err or event.get("message")
+    return err if isinstance(err, str) else json.dumps(event)[:300]
+
+
+def preflight(kit):
+    """One `Reply with exactly: hi` run with the configured provider, before any
+    probe. An error event (provider.no-route, rate/TPM limit, auth), a hang or no
+    reply means every later probe would measure the provider, not the tool."""
+    spec = kit.spec
+    with Workspace() as ws:
+        spec["prepare"](kit, ws)
+        res = tracked_run(kit, ws, "preflight", "hi", spec["argv"](kit, PREFLIGHT_PROMPT), kit.env(ws))
+    errors = [error_message(e) for e in jsonl_events(res["stdout"]) if e.get("type") == "error"]
+    if res["error"]:
+        why = f"could not run {spec['needle']}: {res['error']}"
+    elif res["hung"]:
+        why = f"no answer within --timeout {kit.args.timeout}s"
+    elif errors:
+        why = " | ".join(errors)
+    elif not spec["model_ok"](res):
+        tail = (res["stderr"].strip() or res["stdout"].strip())[-300:]
+        why = f"exit code {res['exit_code']} or no usable reply" + (f": {tail}" if tail else "")
+    else:
+        why = None
+    hint = f"List the models the endpoint serves: {kit.args.base_url.rstrip('/')}/models"
+    obs = {"exit_code": res["exit_code"], "seconds": res["seconds"], "model_call_succeeded": why is None,
+           "headline": "PREFLIGHT FAILED: " + why if why else "provider answered"}
+    if why:
+        obs.update(probe_failure=why, hint=hint)
+    return probe_result(why is None, res["hung"], obs, res["raw"])
+
+
 def run_probes(args, spec):
-    """Run every probe in spec["probes"]; always write results, always clean up."""
+    """Preflight, then every probe in spec["probes"]; always write results, always clean up."""
     kit = Kit(args, spec)
     results = {spec["version_key"]: None, "platform": sys.platform, "probes": []}
-    interrupted = False
+    interrupted = failed = False
     try:
-        for probe_id, fn in spec["probes"]:
+        pre = preflight(kit)
+        print(f"[preflight] ok={pre['ok']} {pre['observations']['headline']}", flush=True)
+        if not pre["ok"]:
+            failed = True
+            results["probes"].append({"id": "preflight", **pre})
+        for probe_id, fn in ([] if failed else spec["probes"]):
             try:
                 res = fn(kit)
             except Exception as exc:  # one broken probe must not lose the others
@@ -500,9 +557,20 @@ def run_probes(args, spec):
         killed = kit.kill_started()
         kit.out.mkdir(parents=True, exist_ok=True)
         kit.save(spec["results_file"], json.dumps(results, indent=2) + "\n")
-        kit.save("SUMMARY.md", summary_md(spec, results, killed, interrupted))
+        kit.save("SUMMARY.md", (preflight_md(spec, results, killed) if failed
+                               else summary_md(spec, results, killed, interrupted)))
         print(f"killed {killed} {spec['name']} process(es); results in {kit.out}")
-    return 130 if interrupted else 0
+    return 130 if interrupted else 1 if failed else 0
+
+
+def preflight_md(spec, results, killed):
+    obs = results["probes"][0]["observations"]
+    return "\n".join([
+        f"# {spec['name']} probe", "", "**PREFLIGHT FAILED** - no probe ran.", "",
+        f"The configured provider did not answer a one-line `{PREFLIGHT_PROMPT}` run: {obs['probe_failure']}", "",
+        obs["hint"], "",
+        "Fix the model id, key or rate limit (see docs/terminal-app/OPENCODE-PROBE.md), then run again.", "",
+        f"- platform: {results['platform']}", f"- processes killed at exit: {killed}", ""])
 
 
 def summary_md(spec, results, killed, interrupted):
@@ -547,17 +615,18 @@ NO_ROUTE_WHY = (" (provider.no-route: the run never reached the configured provi
                 "not read the temp repo's opencode.json)")
 
 
-def provider_block(model):
+def provider_block(model, output_limit=None):
+    entry = {"name": model, **({"limit": {"output": output_limit}} if output_limit else {})}
     return {"company": {
         "npm": "@ai-sdk/openai-compatible", "name": "Company probe",
         "options": {"baseURL": "{env:COMPANY_PROVIDER_BASE_URL}",
                     "apiKey": "{env:COMPANY_PROVIDER_KEY}"},
-        "models": {model: {"name": model}}}}
+        "models": {model: entry}}}
 
 
 def write_config(kit, ws, **extra):
     cfg = {"$schema": "https://opencode.ai/config.json",
-           "model": f"company/{kit.args.model}", "provider": provider_block(kit.args.model), **extra}
+           "model": f"company/{kit.args.model}", "provider": provider_block(kit.args.model, kit.args.output_limit), **extra}
     (ws.repo / "opencode.json").write_text(json.dumps(cfg, indent=2) + "\n")
     return cfg
 
@@ -758,6 +827,7 @@ SPEC = {
     "name": "opencode", "needle": "opencode", "env_prefixes": ("OPENCODE_",),
     "version_key": "opencode_version", "results_file": "opencode-probe-results.json",
     "decision": opencode_decision, "env": lambda kit, ws: {},
+    "prepare": write_config, "argv": run_argv, "model_ok": model_call_ok,
     "probes": [("P1", p1_version), ("P2", p2_help_and_binary), ("P3", p3_daemon),
                ("P3b", p3b_no_snapshot), ("P3c", p3c_env_vars), ("P4", p4_permissions),
                ("P5", p5_plain_jsonl), ("P6", p6_sandboxed), ("P7", p7_env_auth)],

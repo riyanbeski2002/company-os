@@ -230,6 +230,7 @@ SPEC = {
     "name": "goose", "needle": "goose", "env_prefixes": ("GOOSE_", "OPENAI_"),
     "version_key": "goose_version", "results_file": "goose-probe-results.json",
     "decision": goose_decision, "env": goose_env,
+    "prepare": lambda kit, ws: None, "argv": run_argv, "model_ok": model_call_ok,
     "probes": [("G1", g1_version), ("G2", g2_help_and_binary), ("G3", g3_daemon),
                ("G4", g4_hook_permissions), ("G5", g5_plain_stream), ("G6", g6_sandboxed),
                ("G7", g7_env_auth)],

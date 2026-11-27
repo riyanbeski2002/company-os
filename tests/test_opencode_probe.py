@@ -135,7 +135,8 @@ class FullRun(ProbeCase):
         runs = [json.loads(l) for l in self.argv_log.read_text().splitlines()]
         default = [a for a in runs if "--standalone" not in a]
         self.assertEqual([a[-1] for a in default], [op.PROMPTS["P3"]])  # P3's default-mode half, only
-        self.assertEqual(len(runs), 1 + 1 + 1 + 8 + 1 + 1 + 1 + 1)  # P3 x2, P3b, P3c, P4, P5, P6, P7
+        self.assertEqual(len(runs), 1 + 1 + 1 + 1 + 8 + 1 + 1 + 1 + 1)  # preflight, P3 x2, P3b, P3c, P4, P5, P6, P7
+        self.assertEqual(runs[0][-1], op.PREFLIGHT_PROMPT)
         stub = mock.Mock(args=mock.Mock(model="m"))
         self.assertIn("--standalone", op.run_argv(stub, "x"))
         self.assertNotIn("--standalone", op.run_argv(stub, "x", standalone=False))
@@ -175,8 +176,14 @@ class FullRun(ProbeCase):
         self.assertEqual(p7["provider_block"]["company"]["options"],
                          {"baseURL": "{env:COMPANY_PROVIDER_BASE_URL}", "apiKey": "{env:COMPANY_PROVIDER_KEY}"})
 
+    def test_preflight_ran_first_and_passed(self):
+        self.assertIn("[preflight] ok=True", self.stdout.splitlines()[0])
+        self.assertTrue((self.out / "preflight" / "hi.stdout").is_file())
+        self.assertNotIn("preflight", self.by_id)  # results keep the P1-P7 schema
+
     def test_summary_says_proceed(self):
         summary = (self.out / "SUMMARY.md").read_text()
+        self.assertNotIn("PREFLIGHT FAILED", summary)
         self.assertIn("Mechanical verdict: PROCEED", summary)
         self.assertIn("| P6 |", summary)
 
@@ -257,10 +264,12 @@ class Hung(ProbeCase):
 
 class Failures(ProbeCase):
     def test_no_route_is_a_plain_probe_failure_never_a_pass(self):
+        # past the preflight, every probe that hits an error event is a probe failure
+        kit = self.kit()
         with mock.patch.dict(os.environ, {"FAKE_NOROUTE": "1"}):
-            code, _ = self.run_main()
-        self.assertEqual(code, 0)
-        results = json.loads((self.out / "opencode-probe-results.json").read_text())
+            results = {"opencode_version": None, "platform": sys.platform, "probes": []}
+            for probe_id, fn in op.SPEC["probes"][1:]:
+                results["probes"].append({"id": probe_id, **fn(kit)})
         by_id = {p["id"]: p for p in results["probes"]}
         for probe_id in ("P3", "P3b", "P3c", "P4", "P5", "P6", "P7"):
             self.assertIs(by_id[probe_id]["ok"], False, probe_id)
@@ -268,7 +277,7 @@ class Failures(ProbeCase):
         # the failed P4 run trivially left no forbidden.txt: that must not count
         self.assertIs(by_id["P4"]["observations"]["forbidden_txt_exists"], False)
         self.assertIs(by_id["P4"]["observations"]["model_call_succeeded"], False)
-        summary = (self.out / "SUMMARY.md").read_text()
+        summary = op.summary_md(op.SPEC, results, 0, False)
         self.assertIn("## Probe failures", summary)
         self.assertIn("provider.no-route", summary)
         self.assertIn("without --standalone", summary)
@@ -285,6 +294,99 @@ class Failures(ProbeCase):
         self.assertTrue(leaked["daemon_ok"])  # found by cwd and dies on SIGTERM ...
         checks, _ = op.opencode_decision({"P3": res})
         self.assertFalse(dict(checks)["P3 --standalone: no process left after the run, and the run itself worked"])  # ... still not enough for P3
+
+
+class Preflight(ProbeCase):
+    def run_failing(self, **env):
+        argv_log = Path(self.tmp.name) / "argv.log"
+        with mock.patch.dict(os.environ, {"FAKE_ARGV_LOG": str(argv_log), **env}):
+            code, stdout = self.run_main("--timeout", "1")
+        results = json.loads((self.out / "opencode-probe-results.json").read_text())
+        runs = [json.loads(l) for l in argv_log.read_text().splitlines()]
+        return code, stdout, results, (self.out / "SUMMARY.md").read_text(), runs
+
+    def test_error_event_stops_everything_and_exits_non_zero(self):
+        code, stdout, results, summary, runs = self.run_failing(FAKE_NOROUTE="1")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(runs), 1)  # the preflight run, and nothing after it
+        self.assertEqual(runs[0][-1], "Reply with exactly: hi")
+        self.assertEqual([p["id"] for p in results["probes"]], ["preflight"])
+        self.assertIs(results["probes"][0]["ok"], False)
+        self.assertEqual({p.name for p in self.out.iterdir()},
+                         {"preflight", "SUMMARY.md", "opencode-probe-results.json"})
+        self.assertIn("PREFLIGHT FAILED", summary)
+        self.assertIn("provider.no-route", summary)
+        self.assertIn("Model unavailable: company/fake-model", summary)  # the provider's own message
+        self.assertIn("http://localhost:3001/v1/models", summary)
+        self.assertNotIn("| P4 |", summary)
+        self.assertIn("[preflight] ok=False", stdout)
+        self.assertIn("killed ", stdout)
+        self.assertNotIn(KEY, summary)
+
+    def test_a_run_that_never_answers_fails_the_preflight(self):
+        code, _, results, summary, runs = self.run_failing(FAKE_OPENCODE_HANG_ON="Reply with exactly: hi")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(runs), 1)
+        self.assertIs(results["probes"][0]["hung"], True)
+        self.assertIn("no answer within --timeout 1s", summary)
+
+    def test_nonzero_exit_fails_the_preflight(self):
+        with mock.patch.dict(os.environ, {"FAKE_OPENCODE_EXIT": "3"}):
+            res = op.preflight(self.kit())
+        self.assertIs(res["ok"], False)
+        self.assertIn("exit code 3", res["observations"]["probe_failure"])
+
+    def test_missing_binary_fails_the_preflight(self):
+        with mock.patch.object(op, "OPENCODE", "opencode-not-installed"):
+            res = op.preflight(self.kit())
+        self.assertIs(res["ok"], False)
+        self.assertIn("could not run opencode", res["observations"]["probe_failure"])
+
+    def test_error_message_reads_every_event_shape(self):
+        shapes = [
+            ({"type": "error", "message": "Transport: EPERM: Was there a typo in the url or port?"},
+             "Transport: EPERM: Was there a typo in the url or port?"),
+            ({"type": "error", "error": {"name": "provider.no-route", "message": "Model unavailable"}},
+             "provider.no-route: Model unavailable"),
+            ({"type": "error", "error": {"name": "invalid-request", "data": {"message": "Request too large"}}},
+             "invalid-request: Request too large"),
+            ({"type": "error", "error": "plain string"}, "plain string"),
+        ]
+        for event, want in shapes:
+            self.assertEqual(op.error_message(event), want)
+
+
+class OutputLimit(ProbeCase):
+    def model_entry(self, *extra):
+        with op.Workspace() as ws:
+            cfg = op.write_config(self.kit(*extra), ws)
+            on_disk = json.loads((ws.repo / "opencode.json").read_text())
+        self.assertEqual(cfg, on_disk)
+        return cfg["provider"]["company"]["models"]["fake-model"]
+
+    def test_limit_is_written_into_the_model_entry_only_when_asked(self):
+        self.assertEqual(self.model_entry("--output-limit", "16384"),
+                         {"name": "fake-model", "limit": {"output": 16384}})
+        self.assertEqual(self.model_entry(), {"name": "fake-model"})
+
+    def test_limit_reaches_the_recorded_provider_block(self):
+        res = op.p7_env_auth(self.kit("--output-limit", "4096"))
+        entry = res["observations"]["provider_block"]["company"]["models"]["fake-model"]
+        self.assertEqual(entry["limit"], {"output": 4096})
+
+    def test_non_positive_limit_is_rejected_before_anything_is_created(self):
+        with tempfile.TemporaryDirectory() as cwd:
+            r = subprocess.run([sys.executable, str(ROOT / "tools" / "probes" / "opencode_probe.py"), *ARGS,
+                                "--output-limit", "0"],
+                               cwd=cwd, capture_output=True, text=True, env=os.environ)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("--output-limit", r.stderr)
+            self.assertEqual(os.listdir(cwd), [])
+
+    def test_help_lists_the_flag(self):
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "probes" / "opencode_probe.py"), "--help"],
+                           capture_output=True, text=True)
+        self.assertIn("--output-limit", r.stdout)
 
 
 class Scan(unittest.TestCase):
@@ -351,6 +453,13 @@ class Sandbox(unittest.TestCase):
             self.assertIn("(deny file-write*)", profile)
             self.assertIn("(deny network-outbound)", profile)
             self.assertIn('(remote tcp "localhost:3001")', profile)
+            # opencode --standalone talks to its own private server over loopback
+            self.assertIn('(allow network-outbound (remote tcp "localhost:*"))', profile)
+            self.assertLess(profile.index("(deny network-outbound)"),
+                            profile.index('(remote tcp "localhost:*")'))
+            remote = op.darwin_profile(ws, "https://api.example.com/v1")
+            self.assertIn('(remote tcp "localhost:*")', remote)
+            self.assertNotIn('(remote tcp "*:*")', remote)  # remote stays port-scoped
             self.assertIn('(remote tcp "*:443")', op.darwin_profile(ws, "https://api.example.com/v1"))
 
 

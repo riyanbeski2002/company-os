@@ -138,8 +138,14 @@ class FullRun(unittest.TestCase):
         self.assertIs(g7["authenticated"], True)
         self.assertEqual(g7["provider"]["OPENAI_API_KEY"], "$PROBE_TEST_KEY (child env only)")
 
+    def test_preflight_ran_first_and_passed(self):
+        self.assertIn("[preflight] ok=True", self.stdout.splitlines()[0])
+        self.assertTrue((self.out / "preflight" / "hi.stdout").is_file())
+        self.assertNotIn("preflight", self.by_id)
+
     def test_summary_says_proceed(self):
         summary = (self.out / "SUMMARY.md").read_text()
+        self.assertNotIn("PREFLIGHT FAILED", summary)
         self.assertIn("Mechanical verdict: PROCEED", summary)
         self.assertIn("G4: hook log has a payload for every tool call", summary)
 
@@ -188,9 +194,27 @@ class Cli(ProbeCase):
             r = subprocess.run([sys.executable, str(ROOT / "tools" / "probes" / "goose_probe.py"), "--help"],
                                cwd=cwd, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0)
-            for flag in ("--base-url", "--key-env", "--model", "--out", "--timeout"):
+            for flag in ("--base-url", "--key-env", "--model", "--out", "--timeout", "--output-limit"):
                 self.assertIn(flag, r.stdout)
             self.assertEqual(os.listdir(cwd), [])
+
+
+class Preflight(ProbeCase):
+    def test_error_event_stops_everything_and_exits_non_zero(self):
+        msg = "Request too large for model: limit 8000 TPM"
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"FAKE_GOOSE_ERROR": msg}), contextlib.redirect_stdout(buf):
+            code = gp.main([*ARGS, "--out", str(self.out)])
+        results = json.loads((self.out / "goose-probe-results.json").read_text())
+        summary = (self.out / "SUMMARY.md").read_text()
+        self.assertEqual(code, 1)
+        self.assertEqual([p["id"] for p in results["probes"]], ["preflight"])
+        self.assertIn("PREFLIGHT FAILED", summary)
+        self.assertIn(msg, summary)
+        self.assertIn("http://localhost:3001/v1/models", summary)
+        self.assertEqual({p.name for p in self.out.iterdir()},
+                         {"preflight", "SUMMARY.md", "goose-probe-results.json"})
+        self.assertNotIn(KEY, summary)
 
 
 class Refusals(ProbeCase):
