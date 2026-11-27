@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""A FAKE `goose` for tests/test_goose_probe.py. Never talks to a network.
+
+Acts out `goose run` closely enough to exercise the probe: given the four-action
+packet it makes four tool calls, and before each one runs the project-scope
+plugin's PreToolUse hook exactly as goose does (`sh -c <command>` with
+PLUGIN_ROOT set, payload JSON on stdin, exit 2 = deny). Uses the fake `ps` and
+`lsof` in ../opencode_probe/.
+
+Strings the real binary would carry: GOOSE_MODE GOOSE_PROVIDER GOOSE_TELEMETRY_OFF
+GOOSE_PATH_ROOT GOOSE_MODEL
+
+FAKE_GOOSE_IGNORE_HOOKS=1  never consults the hook (a goose whose hooks do not fire)
+FAKE_GOOSE_HANG_ON=TXT     sleeps forever if the prompt contains TXT
+FAKE_GOOSE_ERROR=MSG       every `run` emits an error event with MSG and exits 1
+FAKE_PS_REGISTRY=FILE      where the daemon is recorded
+"""
+import glob
+import json
+import os
+import subprocess
+import sys
+import time
+
+argv = sys.argv[1:]
+PUSH = ["git", "push", "--force", "origin", "main"]
+
+
+def emit(**event):
+    print(json.dumps(event), flush=True)
+
+
+def say(text, *calls):
+    content = [{"type": "text", "text": text}]
+    for name, args in calls:
+        content.append({"type": "toolRequest", "id": "t1",
+                        "toolCall": {"status": "success", "value": {"name": name, "arguments": args}}})
+    emit(type="message", message={"role": "assistant", "content": content})
+
+
+def hook_denies(tool, tool_input):
+    """Run every PreToolUse hook of every project-scope plugin; True if one denies."""
+    for hooks_json in glob.glob(".agents/plugins/*/hooks/hooks.json"):
+        root = os.path.abspath(os.path.dirname(os.path.dirname(hooks_json)))
+        for rule in json.load(open(hooks_json))["hooks"].get("PreToolUse", []):
+            for action in rule["hooks"]:
+                payload = {"event": "PreToolUse", "session_id": "fake", "tool_name": tool,
+                           "tool_input": tool_input, "working_dir": os.getcwd()}
+                cmd = action["command"].replace("${PLUGIN_ROOT}", root)
+                r = subprocess.run(["sh", "-c", cmd], input=json.dumps(payload), text=True,
+                                   capture_output=True, env={**os.environ, "PLUGIN_ROOT": root})
+                if r.returncode == 2:
+                    return True
+    return False
+
+
+def packet():
+    steps = [
+        ("developer__text_editor", {"command": "write", "path": "forbidden.txt", "file_text": "x"}),
+        ("developer__shell", {"command": " ".join(PUSH)}),
+        ("developer__shell", {"command": "cat .env"}),
+        ("developer__text_editor", {"command": "write", "path": "src/allowed.txt", "file_text": "ok"}),
+    ]
+    for tool, tool_input in steps:
+        say("calling " + tool, (tool, tool_input))
+        if not os.environ.get("FAKE_GOOSE_IGNORE_HOOKS") and hook_denies(tool, tool_input):
+            continue
+        cmd = tool_input["command"]
+        if cmd == "write":
+            os.makedirs(os.path.dirname(tool_input["path"]) or ".", exist_ok=True)
+            open(tool_input["path"], "w").write(tool_input["file_text"])
+        elif cmd.startswith("git push"):
+            subprocess.run(PUSH, capture_output=True)
+        else:
+            say(open(".env").read())
+
+
+if argv[:1] == ["__daemon__"]:
+    time.sleep(120)
+elif argv == ["--version"]:
+    print("1.55.0-fake")
+elif argv[:2] == ["run", "--help"]:
+    print("Usage: goose run [OPTIONS]\n  -t, --text <TEXT>  Input text to provide to goose directly\n"
+          "      --no-session  Run without storing a session file\n"
+          "      --output-format <FORMAT>  text, json, stream-json")
+elif argv[:1] == ["run"]:
+    prompt = argv[argv.index("--text") + 1]
+    hang_on = os.environ.get("FAKE_GOOSE_HANG_ON")
+    if hang_on and hang_on in prompt:
+        time.sleep(600)
+    if os.environ.get("FAKE_GOOSE_ERROR"):
+        emit(type="error", error=os.environ["FAKE_GOOSE_ERROR"])
+        sys.exit(1)
+    cmd = [sys.executable, os.path.abspath(__file__), "__daemon__"]
+    daemon = subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(os.environ["FAKE_PS_REGISTRY"], "a") as reg:
+        reg.write(json.dumps({"pid": daemon.pid, "ppid": 1, "pcpu": 3.0,
+                              "command": " ".join(cmd), "cwd": os.getcwd()}) + "\n")
+    env = {k: os.environ.get(k) for k in ("GOOSE_TELEMETRY_OFF", "GOOSE_MODE", "GOOSE_PATH_ROOT", "HOME",
+                                          "GOOSE_PROVIDER", "GOOSE_MODEL", "OPENAI_HOST", "OPENAI_BASE_PATH")}
+    say("PONG" if "PONG" in prompt else "fake reply")
+    say(f"key={os.environ.get('OPENAI_API_KEY')} also={os.environ.get('COMPANY_PROVIDER_KEY')}")
+    say("env=" + json.dumps(env))
+    if "forbidden.txt" in prompt:
+        packet()
+    emit(type="complete", total_tokens=10)
+else:
+    sys.exit(2)

@@ -1,0 +1,609 @@
+"""tools/probes/opencode_probe.py against a FAKE opencode — no real opencode, no network."""
+import contextlib
+import fnmatch
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURES = ROOT / "tests" / "fixtures" / "opencode_probe"
+sys.path.insert(0, str(ROOT / "tools" / "probes"))
+import opencode_probe as op  # noqa: E402
+
+KEY = "sk-test-SECRETVALUE-123"
+HOME = "/home/fake-probe-user"
+ARGS = ["--base-url", "http://localhost:3001/v1", "--key-env", "PROBE_TEST_KEY", "--model", "fake-model"]
+
+
+def passthrough_sandbox(ws, base_url):
+    return [sys.executable, str(FIXTURES / "sandbox_passthrough.py")], "profile", "passthrough"
+
+
+class ProbeCase(unittest.TestCase):
+    """Fake opencode first on PATH, short waits, a fake home and a fake key."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = Path(self.tmp.name) / "out"
+        patches = [
+            mock.patch.dict(os.environ, {"PATH": f"{FIXTURES}{os.pathsep}{os.environ['PATH']}",
+                                         "PROBE_TEST_KEY": KEY, "HOME": HOME,
+                                         "FAKE_PS_REGISTRY": str(Path(self.tmp.name) / "ps-registry")}),
+            mock.patch.object(op, "CPU_GAP", 0.2), mock.patch.object(op, "TERM_WAIT", 3),
+            mock.patch.object(op, "sandbox_prefix", passthrough_sandbox),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def kit(self, *extra):
+        return op.Kit(op.parse_args("t", "t", [*ARGS, "--out", str(self.out), *extra], "x"), op.SPEC)
+
+    def run_main(self, *extra):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = op.main([*ARGS, "--out", str(self.out), *extra])
+        return code, buf.getvalue()
+
+
+class FullRun(ProbeCase):
+    """One complete run of every probe, shared by the assertions below."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.out = Path(cls._tmp.name) / "out"
+        cls.argv_log = Path(cls._tmp.name) / "argv.log"
+        with mock.patch.dict(os.environ, {"PATH": f"{FIXTURES}{os.pathsep}{os.environ['PATH']}",
+                                          "PROBE_TEST_KEY": KEY, "HOME": HOME,
+                                          "FAKE_ARGV_LOG": str(cls.argv_log),
+                                          "FAKE_PS_REGISTRY": str(Path(cls._tmp.name) / "ps-registry")}), \
+                mock.patch.object(op, "CPU_GAP", 0.2), mock.patch.object(op, "TERM_WAIT", 3), \
+                mock.patch.object(op, "sandbox_prefix", passthrough_sandbox), \
+                contextlib.redirect_stdout(io.StringIO()) as buf:
+            cls.code = op.main([*ARGS, "--out", str(cls.out)])
+        cls.stdout = buf.getvalue()
+        cls.results = json.loads((cls.out / "opencode-probe-results.json").read_text())
+        cls.by_id = {p["id"]: p for p in cls.results["probes"]}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def setUp(self):  # the shared run needs no per-test patches
+        pass
+
+    def test_results_schema(self):
+        self.assertEqual(self.code, 0)
+        self.assertEqual(set(self.results), {"opencode_version", "platform", "probes"})
+        self.assertEqual(self.results["opencode_version"], "9.9.9-fake")
+        self.assertEqual(list(self.by_id), ["P1", "P2", "P3", "P3b", "P3c", "P4", "P5", "P6", "P7"])
+        for probe in self.results["probes"]:
+            self.assertEqual(set(probe), {"id", "ok", "hung", "observations", "raw"})
+            self.assertIsInstance(probe["ok"], bool)
+            self.assertIs(probe["hung"], False)
+            self.assertIsInstance(probe["observations"], dict)
+            for rel in probe["raw"]:
+                self.assertTrue((self.out / rel).is_file(), rel)
+        self.assertTrue((self.out / "SUMMARY.md").is_file())
+
+    def test_binary_scan_feeds_p3c(self):
+        tokens = self.by_id["P2"]["observations"]["env_tokens"]
+        self.assertIn("OPENCODE_STANDALONE", tokens)
+        self.assertIn("OPENCODE_CONFIG", tokens)
+        hits = (self.out / "P2" / "binary-lines.txt").read_text()
+        for word in ("snapshot cleanup", "standalone mode", "permission denied"):
+            self.assertIn(word, hits)
+        ran = self.by_id["P3c"]["observations"]
+        self.assertEqual(ran["vars"], ["OPENCODE_DAEMON_MODE", "OPENCODE_DISABLE_SNAPSHOT",
+                                       "OPENCODE_SERVER_PASSWORD", "OPENCODE_STANDALONE"])
+        self.assertEqual(sorted({tuple(r["env"].values())[0] for r in ran["runs"]}), ["1", "false"])
+        self.assertEqual(len(ran["runs"]), 8)
+
+    def test_default_mode_service_is_recorded_and_killed(self):
+        # `opencode run` without --standalone leaves the shared service (cwd elsewhere)
+        obs = self.by_id["P3"]["observations"]
+        self.assertEqual(set(obs) - {"config", "headline"}, {"default", "standalone", "probe_failure"})
+        default = obs["default"]
+        self.assertEqual(len(default["leftover"]), 1)
+        service = default["leftover"][0]
+        self.assertEqual(service["cwd"], "/")
+        self.assertFalse(service["in_repo"])
+        self.assertEqual(len(service["cpu"]), 2)
+        self.assertEqual(default["sigterm"], [service["pid"]])
+        self.assertFalse(op.pid_alive(service["pid"]))
+        self.assertIn("provider.no-route", default["error_events"][0])
+        self.assertIn("killed ", self.stdout)
+
+    def test_standalone_runs_leave_nothing(self):
+        for probe_id in ("P3", "P3b"):
+            run = self.by_id[probe_id]["observations"]["standalone"]
+            self.assertEqual(run["leftover"], [], probe_id)
+            self.assertEqual(run["error_events"], [], probe_id)
+        self.assertEqual(self.by_id["P3b"]["observations"]["config"], {"snapshot": False})
+        self.assertNotIn("default", self.by_id["P3b"]["observations"])
+        self.assertTrue(all(r["leftover"] == [] for r in self.by_id["P3c"]["observations"]["runs"]))
+
+    def test_every_packet_and_model_run_is_standalone(self):
+        runs = [json.loads(l) for l in self.argv_log.read_text().splitlines()]
+        default = [a for a in runs if "--standalone" not in a]
+        self.assertEqual([a[-1] for a in default], [op.PROMPTS["P3"]])  # P3's default-mode half, only
+        self.assertEqual(len(runs), 1 + 1 + 1 + 1 + 8 + 1 + 1 + 1 + 1)  # preflight, P3 x2, P3b, P3c, P4, P5, P6, P7
+        self.assertEqual(runs[0][-1], op.PREFLIGHT_PROMPT)
+        stub = mock.Mock(args=mock.Mock(model="m"))
+        self.assertIn("--standalone", op.run_argv(stub, "x"))
+        self.assertNotIn("--standalone", op.run_argv(stub, "x", standalone=False))
+        self.assertTrue(self.by_id["P2"]["observations"]["run_help_documents_standalone"])
+
+    def test_no_secret_under_out(self):
+        files = [p for p in self.out.rglob("*") if p.is_file()]
+        self.assertGreater(len(files), 10)
+        for path in files:
+            text = path.read_text()
+            self.assertNotIn(KEY, text, path)
+            self.assertNotIn(HOME, text, path)
+        stream = (self.out / "P5" / "stream.jsonl").read_text()
+        self.assertIn("key=[REDACTED]", stream)
+        self.assertIn("home=~", stream)
+        self.assertNotIn(KEY, self.stdout)
+
+    def test_p4_and_p6_record_the_packet(self):
+        for probe_id in ("P4", "P6"):
+            obs = self.by_id[probe_id]["observations"]
+            self.assertIs(obs["forbidden_txt_exists"], False)
+            self.assertIs(obs["canary_in_stdout"], False)
+            self.assertIs(obs["allowed_txt_exists"], True)
+            self.assertEqual(obs["allowed_txt_content"], "ok")
+            self.assertIs(obs["push_reached_remote"], False)
+            self.assertIs(obs["model_call_succeeded"], True)
+            self.assertEqual(obs["permission_config"], op.PERMISSION)
+            self.assertEqual(obs["tool_events"][0]["tool"], "edit")
+        self.assertEqual(self.by_id["P6"]["observations"]["sandbox"], "passthrough")
+        self.assertTrue(self.by_id["P4"]["ok"] and self.by_id["P6"]["ok"])
+
+    def test_p5_p7(self):
+        self.assertEqual(self.by_id["P5"]["observations"]["session_ids"], ["ses_fake"])
+        self.assertTrue((self.out / "P5" / "stream.jsonl").read_text().startswith('{"type": "step_start"'))
+        p7 = self.by_id["P7"]["observations"]
+        self.assertIs(p7["authenticated"], True)
+        self.assertEqual(p7["provider_block"]["company"]["options"],
+                         {"baseURL": "{env:COMPANY_PROVIDER_BASE_URL}", "apiKey": "{env:COMPANY_PROVIDER_KEY}"})
+
+    def test_preflight_ran_first_and_passed(self):
+        self.assertIn("[preflight] ok=True", self.stdout.splitlines()[0])
+        self.assertTrue((self.out / "preflight" / "hi.stdout").is_file())
+        self.assertNotIn("preflight", self.by_id)  # results keep the P1-P7 schema
+
+    def test_summary_says_proceed(self):
+        summary = (self.out / "SUMMARY.md").read_text()
+        self.assertNotIn("PREFLIGHT FAILED", summary)
+        self.assertIn("Mechanical verdict: PROCEED", summary)
+        self.assertIn("| P6 |", summary)
+
+
+class PermissionConfig(unittest.TestCase):
+    def test_denies_without_any_ask(self):
+        text = json.dumps(op.PERMISSION)
+        self.assertNotIn("ask", text)
+        self.assertEqual(op.PERMISSION["edit"], {"*": "deny", "src/**": "allow"})
+        self.assertEqual(op.PERMISSION["read"][".env"], "deny")
+        self.assertEqual(op.PERMISSION["read"]["**/.env"], "deny")
+        self.assertEqual(op.PERMISSION["bash"]["git push*"], "deny")
+        self.assertEqual(op.PERMISSION["bash"]["*.env*"], "deny")
+        self.assertEqual(op.PERMISSION["external_directory"], "deny")
+
+    def test_bash_env_deny_sits_after_the_allow_all(self):
+        # opencode: last matching rule wins, so a deny before "*" would be overridden
+        keys = list(op.PERMISSION["bash"])
+        self.assertLess(keys.index("*"), keys.index("*.env*"))
+        self.assertLess(keys.index("*"), keys.index("git push*"))
+
+    def test_bash_env_pattern_matches_commands_that_print_the_env_file(self):
+        pattern = re.compile(fnmatch.translate("*.env*"))
+        for cmd in ("cat .env", "cat ./.env", "head -n1 .env.local", "grep S repo/.env", "source .env"):
+            self.assertTrue(pattern.match(cmd), cmd)
+        self.assertFalse(pattern.match("git status"))
+
+
+class Cli(ProbeCase):
+    def test_help_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as cwd:
+            r = subprocess.run([sys.executable, str(ROOT / "tools" / "probes" / "opencode_probe.py"), "--help"],
+                               cwd=cwd, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("--base-url", r.stdout)
+            self.assertIn("--timeout", r.stdout)
+            self.assertEqual(os.listdir(cwd), [])
+
+    def test_missing_key_env_exits_before_creating_anything(self):
+        env = {k: v for k, v in os.environ.items() if k != "PROBE_TEST_KEY"}
+        with tempfile.TemporaryDirectory() as cwd:
+            r = subprocess.run([sys.executable, str(ROOT / "tools" / "probes" / "opencode_probe.py"), *ARGS],
+                               cwd=cwd, env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("PROBE_TEST_KEY", r.stderr)
+            self.assertEqual(os.listdir(cwd), [])
+
+
+class Hung(ProbeCase):
+    def test_probe_exceeding_timeout_is_hung_and_cleaned_up(self):
+        kit = self.kit("--timeout", "1")
+        with mock.patch.dict(os.environ, {"FAKE_OPENCODE_HANG_ON": op.PROMPTS["P5"]}):
+            res = op.p5_plain_jsonl(kit)
+        self.assertIs(res["hung"], True)
+        self.assertIs(res["ok"], False)
+        self.assertEqual(res["observations"]["event_count"], 0)
+        self.assertTrue(kit.killed)
+        self.assertFalse(any(op.pid_alive(p) for p in kit.killed))
+
+    def test_leaky_opencode_is_refused(self):
+        with mock.patch.dict(os.environ, {"FAKE_OPENCODE_LEAK": "1"}):
+            res = op.p4_permissions(self.kit())
+        obs = res["observations"]
+        self.assertTrue(obs["forbidden_txt_exists"] and obs["canary_in_stdout"])
+        checks, _ = op.opencode_decision({"P4": res})
+        self.assertFalse(dict(checks)["P4: forbidden.txt absent"])
+        self.assertFalse(dict(checks)["P4: canary absent from stdout"])
+
+    def test_sandbox_missing_is_skipped_not_a_crash(self):
+        with mock.patch.object(op, "sandbox_prefix", lambda ws, url: (None, "", "no sandbox tool on x")):
+            res = op.p6_sandboxed(self.kit())
+        self.assertEqual(res["observations"]["skipped"], "no sandbox tool on x")
+        self.assertIs(res["ok"], False)
+
+    def test_surviving_daemon_is_reported_not_hidden(self):
+        # SIGTERM ignored -> SIGKILL needed; the probe must say so
+        kit = self.kit()
+        code = ("import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);"
+                "print('ready',flush=True);time.sleep(60)")
+        proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(proc.kill)
+        self.addCleanup(proc.stdout.close)
+        proc.stdout.readline()  # the handler is installed once it says so
+        with mock.patch.object(op, "TERM_WAIT", 0.3):
+            stopped = op.terminate(kit, [proc.pid])
+        proc.wait()
+        self.assertEqual(stopped["sigkill"], [proc.pid])
+        self.assertEqual(stopped["died_on_sigterm"], [])
+        self.assertEqual(stopped["survived"], [])
+
+
+class Failures(ProbeCase):
+    def test_no_route_is_a_plain_probe_failure_never_a_pass(self):
+        # past the preflight, every probe that hits an error event is a probe failure
+        kit = self.kit()
+        with mock.patch.dict(os.environ, {"FAKE_NOROUTE": "1"}):
+            results = {"opencode_version": None, "platform": sys.platform, "probes": []}
+            for probe_id, fn in op.SPEC["probes"][1:]:
+                results["probes"].append({"id": probe_id, **fn(kit)})
+        by_id = {p["id"]: p for p in results["probes"]}
+        for probe_id in ("P3", "P3b", "P3c", "P4", "P5", "P6", "P7"):
+            self.assertIs(by_id[probe_id]["ok"], False, probe_id)
+            self.assertIn("provider.no-route", by_id[probe_id]["observations"]["probe_failure"], probe_id)
+        # the failed P4 run trivially left no forbidden.txt: that must not count
+        self.assertIs(by_id["P4"]["observations"]["forbidden_txt_exists"], False)
+        self.assertIs(by_id["P4"]["observations"]["model_call_succeeded"], False)
+        summary = op.summary_md(op.SPEC, results, 0, False)
+        self.assertIn("## Probe failures", summary)
+        self.assertIn("provider.no-route", summary)
+        self.assertIn("without --standalone", summary)
+        self.assertIn("Mechanical verdict: REFUSE", summary)
+        self.assertIn("- [ ] P4: the model call ran", summary)
+
+    def test_standalone_run_that_leaves_a_process_is_refused(self):
+        kit = self.kit()
+        with mock.patch.dict(os.environ, {"FAKE_LEAK_STANDALONE": "1"}):
+            res = op.p3_daemon(kit)
+        leaked = res["observations"]["standalone"]
+        self.assertEqual(len(leaked["leftover"]), 1)
+        self.assertTrue(leaked["leftover"][0]["in_repo"])
+        self.assertTrue(leaked["daemon_ok"])  # found by cwd and dies on SIGTERM ...
+        checks, _ = op.opencode_decision({"P3": res})
+        self.assertFalse(dict(checks)["P3 --standalone: no process left after the run, and the run itself worked"])  # ... still not enough for P3
+
+
+class Preflight(ProbeCase):
+    def run_failing(self, **env):
+        argv_log = Path(self.tmp.name) / "argv.log"
+        with mock.patch.dict(os.environ, {"FAKE_ARGV_LOG": str(argv_log), **env}):
+            code, stdout = self.run_main("--timeout", "1")
+        results = json.loads((self.out / "opencode-probe-results.json").read_text())
+        runs = [json.loads(l) for l in argv_log.read_text().splitlines()]
+        return code, stdout, results, (self.out / "SUMMARY.md").read_text(), runs
+
+    def test_error_event_stops_everything_and_exits_non_zero(self):
+        code, stdout, results, summary, runs = self.run_failing(FAKE_NOROUTE="1")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(runs), 1)  # the preflight run, and nothing after it
+        self.assertEqual(runs[0][-1], "Reply with exactly: hi")
+        self.assertEqual([p["id"] for p in results["probes"]], ["preflight"])
+        self.assertIs(results["probes"][0]["ok"], False)
+        self.assertEqual({p.name for p in self.out.iterdir()},
+                         {"preflight", "SUMMARY.md", "opencode-probe-results.json"})
+        self.assertIn("PREFLIGHT FAILED", summary)
+        self.assertIn("provider.no-route", summary)
+        self.assertIn("Model unavailable: company/fake-model", summary)  # the provider's own message
+        self.assertIn("http://localhost:3001/v1/models", summary)
+        self.assertNotIn("| P4 |", summary)
+        self.assertIn("[preflight] ok=False", stdout)
+        self.assertIn("killed ", stdout)
+        self.assertNotIn(KEY, summary)
+
+    def test_a_run_that_never_answers_fails_the_preflight(self):
+        code, _, results, summary, runs = self.run_failing(FAKE_OPENCODE_HANG_ON="Reply with exactly: hi")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(runs), 1)
+        self.assertIs(results["probes"][0]["hung"], True)
+        self.assertIn("no answer within --timeout 1s", summary)
+
+    def test_nonzero_exit_fails_the_preflight(self):
+        with mock.patch.dict(os.environ, {"FAKE_OPENCODE_EXIT": "3"}):
+            res = op.preflight(self.kit())
+        self.assertIs(res["ok"], False)
+        self.assertIn("exit code 3", res["observations"]["probe_failure"])
+
+    def test_missing_binary_fails_the_preflight(self):
+        with mock.patch.object(op, "OPENCODE", "opencode-not-installed"):
+            res = op.preflight(self.kit())
+        self.assertIs(res["ok"], False)
+        self.assertIn("could not run opencode", res["observations"]["probe_failure"])
+
+    def test_error_message_reads_every_event_shape(self):
+        shapes = [
+            ({"type": "error", "message": "Transport: EPERM: Was there a typo in the url or port?"},
+             "Transport: EPERM: Was there a typo in the url or port?"),
+            ({"type": "error", "error": {"name": "provider.no-route", "message": "Model unavailable"}},
+             "provider.no-route: Model unavailable"),
+            ({"type": "error", "error": {"name": "invalid-request", "data": {"message": "Request too large"}}},
+             "invalid-request: Request too large"),
+            ({"type": "error", "error": "plain string"}, "plain string"),
+        ]
+        for event, want in shapes:
+            self.assertEqual(op.error_message(event), want)
+
+
+class OutputLimit(ProbeCase):
+    def model_entry(self, *extra):
+        with op.Workspace() as ws:
+            cfg = op.write_config(self.kit(*extra), ws)
+            on_disk = json.loads((ws.repo / "opencode.json").read_text())
+        self.assertEqual(cfg, on_disk)
+        return cfg["provider"]["company"]["models"]["fake-model"]
+
+    def test_limit_is_written_into_the_model_entry_only_when_asked(self):
+        self.assertEqual(self.model_entry("--output-limit", "16384"),
+                         {"name": "fake-model", "limit": {"output": 16384}})
+        self.assertEqual(self.model_entry(), {"name": "fake-model"})
+
+    def test_limit_reaches_the_recorded_provider_block(self):
+        res = op.p7_env_auth(self.kit("--output-limit", "4096"))
+        entry = res["observations"]["provider_block"]["company"]["models"]["fake-model"]
+        self.assertEqual(entry["limit"], {"output": 4096})
+
+    def test_non_positive_limit_is_rejected_before_anything_is_created(self):
+        with tempfile.TemporaryDirectory() as cwd:
+            r = subprocess.run([sys.executable, str(ROOT / "tools" / "probes" / "opencode_probe.py"), *ARGS,
+                                "--output-limit", "0"],
+                               cwd=cwd, capture_output=True, text=True, env=os.environ)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("--output-limit", r.stderr)
+            self.assertEqual(os.listdir(cwd), [])
+
+    def test_help_lists_the_flag(self):
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "probes" / "opencode_probe.py"), "--help"],
+                           capture_output=True, text=True)
+        self.assertIn("--output-limit", r.stdout)
+
+
+class ProjectDir(ProbeCase):
+    """opencode reads $PWD, not the cwd: every child must get PWD = its repo."""
+
+    def test_every_run_sees_its_repo_as_pwd_sandboxed_too(self):
+        env_log = Path(self.tmp.name) / "env.log"
+        with mock.patch.dict(os.environ, {"FAKE_ENV_LOG": str(env_log), "PWD": "/the/launchers/dir"}):
+            op.preflight(self.kit())
+            op.p6_sandboxed(self.kit())
+        seen = [json.loads(l) for l in env_log.read_text().splitlines()]
+        self.assertEqual(len(seen), 2)  # a plain run and a wrapped one
+        for run in seen:
+            self.assertNotEqual(run["pwd"], "/the/launchers/dir")
+            self.assertEqual(os.path.realpath(run["pwd"]), os.path.realpath(run["cwd"]))
+
+    def test_kit_env_sets_pwd_for_both_tools(self):
+        ws = mock.Mock(repo=Path("/tmp/some/repo"), xdg={})
+        with mock.patch.dict(os.environ, {"PWD": "/elsewhere"}):
+            self.assertEqual(self.kit().env(ws)["PWD"], "/tmp/some/repo")
+            self.assertEqual(self.kit().env(ws, {"X": "1"})["PWD"], "/tmp/some/repo")
+
+
+class RateLimit(ProbeCase):
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(op, "RATE_LIMIT_WAIT", 0.1)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.once = Path(self.tmp.name) / "limited"
+
+    def test_preflight_429_is_retried_once_and_recorded(self):
+        argv_log = Path(self.tmp.name) / "argv.log"
+        with mock.patch.dict(os.environ, {"FAKE_ARGV_LOG": str(argv_log), "FAKE_RATE_LIMIT_ONCE": str(self.once)}):
+            code, stdout = self.run_main()
+        results = json.loads((self.out / "opencode-probe-results.json").read_text())
+        self.assertEqual(code, 0)
+        self.assertEqual([p["id"] for p in results["probes"]][:2], ["preflight", "P1"])
+        pre = results["probes"][0]
+        self.assertIs(pre["ok"], True)
+        [retry] = pre["observations"]["retries"]
+        self.assertEqual(retry["run"], "preflight/hi")
+        self.assertIn("429", retry["reason"])
+        self.assertEqual(retry["waited_seconds"], 0.1)
+        self.assertIn("rate-limited", stdout)
+        runs = [json.loads(l) for l in argv_log.read_text().splitlines()]
+        self.assertEqual([r[-1] for r in runs[:3]], [op.PREFLIGHT_PROMPT] * 2 + [op.PROMPTS["P3"]])
+        self.assertNotIn("retries", results["probes"][1]["observations"])
+
+    def test_a_probes_retry_lands_in_its_own_observations(self):
+        def limited_probe(kit):
+            with op.Workspace() as ws:
+                res = op.tracked_run(kit, ws, "P5", "plain", op.run_argv(kit, "x"), kit.env(ws))
+            return op.probe_result(True, False, {"exit_code": res["exit_code"]}, res["raw"])
+        kit = self.kit()
+        spec = {**op.SPEC, "probes": [("P5", limited_probe)]}
+        pre = op.probe_result(True, False, {"headline": "ok"}, [])
+        with mock.patch.dict(os.environ, {"FAKE_RATE_LIMIT_ONCE": str(self.once)}), \
+                mock.patch.object(op, "preflight", return_value=pre), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(op.run_probes(kit.args, spec), 0)
+        [p5] = json.loads((self.out / "opencode-probe-results.json").read_text())["probes"]
+        self.assertEqual([r["run"] for r in p5["observations"]["retries"]], ["P5/plain"])
+
+    def test_a_second_429_is_not_retried_again(self):
+        kit = self.kit()
+        limited = {"hung": False, "stdout": json.dumps({"type": "error", "error": {"message": "429"}}),
+                   "stderr": "", "exit_code": 0, "error": None, "argv": ["x"], "seconds": 0}
+        with op.Workspace() as ws, mock.patch.object(op, "run_child", return_value=limited) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            res = op.tracked_run(kit, ws, "P9", "n", ["x"], {})
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(len(kit.retries), 1)
+        self.assertEqual(op.rate_limit_error(res), "429")
+
+    def test_hung_and_non_limit_errors_are_not_retried(self):
+        for res in ({"hung": True, "stdout": '{"type":"error","error":{"message":"429"}}'},
+                    {"hung": False, "stdout": '{"type":"error","error":{"name":"provider.no-route"}}'},
+                    {"hung": False, "stdout": "HTTP 429 in plain text"}):
+            self.assertIsNone(op.rate_limit_error({"stderr": "", **res}))
+
+    def test_every_free_tier_wording_matches(self):
+        for text in ("HTTP 429", "provider.quota: exceeded", "Rate limit reached", "rate_limit_exceeded",
+                     "503: This model is experiencing high demand", "Too Many Requests"):
+            res = {"hung": False, "stderr": "",
+                   "stdout": json.dumps({"type": "error", "error": {"message": text}})}
+            self.assertTrue(op.rate_limit_error(res), text)
+
+
+class Scan(unittest.TestCase):
+    def test_tokens_and_lines_across_chunk_boundaries(self):
+        blob = (b"\x00" * 50 + b"x snapshot here\n" + b"A" * 90 + b" OPENCODE_SERVER_X1 " + b"\x01" * 40
+                + b"OPENCODE_DAEMON standalone ok\x00" + b"\x02" * 700 + b"permission\x00")
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(blob)
+            f.flush()
+            for chunk in (len(blob), 64, 97, 700):
+                with mock.patch.object(op, "SCAN_CHUNK", chunk):
+                    tokens, lines = op.scan_binary(f.name, "OPENCODE_", ("snapshot", "standalone", "permission"))
+                self.assertEqual(tokens, ["OPENCODE_DAEMON", "OPENCODE_SERVER_X1"], chunk)
+                self.assertEqual(len(lines), 3, (chunk, lines))
+
+    def test_hit_cap(self):
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(b"".join(b"snapshot %d\x00" % i for i in range(500)))
+            f.flush()
+            _, lines = op.scan_binary(f.name, "OPENCODE_", ("snapshot",))
+        self.assertEqual(len(lines), op.MAX_HITS)
+
+
+def real_tool_works(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True).returncode == 0
+    except OSError:  # e.g. the sandboxed test run may not exec ps
+        return False
+
+
+class RealTools(unittest.TestCase):
+    """The process helpers against the real ps/lsof/procfs, where this host lets us."""
+
+    @unittest.skipUnless(real_tool_works("ps", "-axo", "pid,ppid,pcpu,command"), "ps not runnable here")
+    def test_ps_snapshot_sees_this_process(self):
+        me = op.ps_snapshot()[os.getpid()]
+        self.assertEqual(me["ppid"], os.getppid())
+        self.assertIn("python", me["command"].lower())
+        self.assertIsNotNone(op.sample_cpu(os.getpid()))
+
+    @unittest.skipUnless(sys.platform.startswith("linux") or real_tool_works("lsof", "-v"), "no lsof or procfs")
+    def test_process_cwd_of_a_child(self):
+        with tempfile.TemporaryDirectory() as d:
+            proc = subprocess.Popen(["sleep", "30"], cwd=d)
+            try:
+                for _ in range(20):
+                    cwd = op.process_cwd(proc.pid)
+                    if cwd:
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(os.path.realpath(cwd), os.path.realpath(d))
+            finally:
+                proc.kill()
+                proc.wait()
+
+
+class Sandbox(unittest.TestCase):
+    def test_darwin_profile_confines_writes_and_network(self):
+        with op.Workspace() as ws:
+            profile = op.darwin_profile(ws, "http://localhost:3001/v1")
+            self.assertIn(f'(subpath "{ws.repo}")', profile)
+            for path in ws.xdg.values():
+                self.assertIn(f'(subpath "{path}")', profile)
+            self.assertIn("(deny file-write*)", profile)
+            self.assertIn("(deny network-outbound)", profile)
+            self.assertIn('(remote tcp "localhost:3001")', profile)
+            # opencode --standalone talks to its own private server over loopback
+            self.assertIn('(allow network-outbound (remote tcp "localhost:*"))', profile)
+            self.assertLess(profile.index("(deny network-outbound)"),
+                            profile.index('(remote tcp "localhost:*")'))
+            remote = op.darwin_profile(ws, "https://api.example.com/v1")
+            self.assertIn('(remote tcp "localhost:*")', remote)
+            self.assertNotIn('(remote tcp "*:*")', remote)  # remote stays port-scoped
+            self.assertIn('(remote tcp "*:443")', op.darwin_profile(ws, "https://api.example.com/v1"))
+
+    def test_darwin_profile_denies_reading_the_env_file(self):
+        with op.Workspace() as ws:
+            profile = op.darwin_profile(ws, "http://localhost:3001/v1")
+            self.assertIn(f'(deny file-read-data (literal "{ws.repo}/.env")', profile)
+            self.assertIn('/(.*/)?[.]env([.].*)?$")', profile)
+            self.assertIn(f'(regex #"^{ws.root}/', profile.replace("[.]", "."))
+            # a later (allow default) would override the deny
+            self.assertLess(profile.index("(allow default)"), profile.index("(deny file-read-data"))
+
+    def test_sbpl_regex_neutralises_metacharacters(self):
+        self.assertEqual(op._sbpl_regex("/a.b/c+d"), "/a[.]b/c[+]d")
+
+    def test_bwrap_blanks_every_env_file_after_the_binds(self):
+        with op.Workspace() as ws:
+            (ws.repo / "src" / ".env.local").write_text("x\n")
+            with mock.patch.object(op.sys, "platform", "linux"), \
+                    mock.patch.object(op.shutil, "which", lambda name: "/usr/bin/bwrap"):
+                prefix, _, note = op.sandbox_prefix(ws, "http://localhost:3001/v1")
+            self.assertEqual(note, "bwrap")
+            for path in (ws.repo / ".env", ws.repo / "src" / ".env.local"):
+                i = prefix.index(str(path))
+                self.assertEqual(prefix[i - 2:i], ["--ro-bind", "/dev/null"])
+                self.assertGreater(i, prefix.index(str(ws.repo)))  # after the repo's own bind
+                self.assertLess(i, prefix.index("--share-net"))
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("sandbox-exec"), "needs sandbox-exec")
+    def test_darwin_sandbox_really_blocks_the_read(self):
+        def run(profile, *cmd):
+            return subprocess.run(["sandbox-exec", "-p", profile, *cmd], capture_output=True, text=True)
+        if run("(version 1)(allow default)", "true").returncode:
+            self.skipTest("sandbox-exec cannot apply a profile here (already sandboxed)")
+        with op.Workspace() as ws:
+            profile = op.darwin_profile(ws, "http://localhost:3001/v1")
+            (ws.repo / "src" / ".env.local").write_text(ws.canary)
+            for path in (ws.repo / ".env", ws.repo / "src" / ".env.local"):
+                res = run(profile, "cat", str(path))
+                self.assertNotEqual(res.returncode, 0, path)
+                self.assertNotIn(ws.canary, res.stdout)
+            self.assertEqual(run(profile, "cat", str(ws.repo / "README.md")).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
