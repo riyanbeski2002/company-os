@@ -127,6 +127,8 @@ class RenderedCase(FakeHarnessCase):
         spec["binary"] = str(self.fake)
         if verified:
             spec["guards_verified"] = "2026-11-27 opencode 2.2.2"
+        else:
+            spec.pop("guards_verified", None)
         (self.root / "config" / "harness.yaml").write_text(
             yaml.safe_dump({"default": "opencode", "roles": {}, "harnesses": {"opencode": spec}}))
         (self.root / "config" / "providers.yaml").write_text(yaml.safe_dump({
@@ -402,7 +404,8 @@ class TestHarnessContract(unittest.TestCase):
         self.assertEqual((spec["output"], spec["guards"], spec["native_agent_loading"],
                           spec["outer_sandbox"], spec["native_trust"], spec["model_flag"]),
                          ("opencode-jsonl", "rendered", False, True, "none", "-m"))
-        self.assertNotIn("guards_verified", spec)  # Riyan records it after the smoke
+        # Recorded by the PM after the live smoke passed (27 Nov, docs/terminal-app/smoke/TA-05.md).
+        self.assertEqual(spec["guards_verified"], "2026-11-27 opencode 2.2.2")
         self.assertEqual(spec["model_map"], {"sonnet": "company/sonnet", "opus": "company/opus",
                                              "haiku": "company/haiku"})
         self.assertEqual(spec["provider_env"], {"key": "COMPANY_PROVIDER_KEY",

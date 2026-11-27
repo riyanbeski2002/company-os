@@ -286,6 +286,7 @@ harnesses:
     # No `--agent` persona loader is wired: the persona travels in the packet.
     native_agent_loading: false
     guards: rendered
+    guards_verified: "2026-11-27 opencode 2.2.2"
     outer_sandbox: true
     # OpenCode has no first-party login: every role it serves names a provider
     # (providers.py native_problems refuses `native`).
