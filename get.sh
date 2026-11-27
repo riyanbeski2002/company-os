@@ -25,6 +25,12 @@ main() {
     git clone "$repo" "$dir"
   fi
 
+  # A copy whose commercial-licence contact was never filled in is not a
+  # release (`install.sh --release-check`): never hand it out silently.
+  if grep -qs COMMERCIAL_CONTACT_PLACEHOLDER "$dir/LICENSE"; then
+    echo "get.sh: WARNING: this copy is not a release: its LICENSE names no commercial-licence contact yet." >&2
+  fi
+
   # Piped from curl, stdin is this script: give setup the terminal back.
   if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null; then
     exec "$dir/install.sh" "$@" </dev/tty

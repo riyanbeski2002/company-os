@@ -54,8 +54,10 @@ Which of these can run *workers* today, and what guards each one, is in
 [docs/terminal-app/ENGINES.md](docs/terminal-app/ENGINES.md). After setup,
 `company engine status` says it for your machine.
 
-With choice 2, OpenCode asks your provider for the model id `auto`. A provider
-with no model of that name will reject the PM's requests.
+Choice 2 also asks which models to use. OpenAI, Anthropic and OpenRouter have
+defaults you accept with Enter; for any other API you type the model id. A typed
+id (or `--model`) serves every kind of work. Setup warns if the provider's own
+model list does not include it.
 
 If the engine's command-line tool is missing, setup shows the vendor's install
 command and its source page, and runs it only if you answer `y`.
@@ -91,6 +93,11 @@ shows the background service it would create and starts it only if you answer
 `y`. Then open `http://127.0.0.1:3001`, add your provider keys on the Keys page
 (free providers: <https://freellmapi.co/models>), and paste the unified key it
 shows into setup. What you type is not displayed.
+
+Free tiers differ, and change. Groq's cannot run OpenCode (a request is about
+20k tokens, over its limit of 7-8k a minute). Gemini's allows about 20 requests
+a day per model. Setup reads the gateway's live model list and reports how many
+it offers.
 
 Setup prints this notice:
 
@@ -144,8 +151,8 @@ OPENAI_KEY=... ./install.sh --non-interactive --accept-terms \
   --engine byok --provider openai --key-env OPENAI_KEY
 ```
 
-A key is never taken on the command line: `--key-env` names the environment
-variable that holds it. `./install.sh --help` lists every flag. `--yes` runs
+With `--provider other`, add `--base-url` and `--model`. A key is never taken on
+the command line: `--key-env` names the environment variable that holds it. `./install.sh --help` lists every flag. `--yes` runs
 the engine install and service commands without asking, and
 `--skip-self-test` skips the test suite at the end.
 
@@ -185,6 +192,19 @@ company detect --write  # find the stack and the strongest verify command
 company baseline        # record how the repo behaves BEFORE any work
 company doctor          # preflight; fix whatever it flags
 ```
+
+**Keep the engine you chose at setup.** `company init` (and `company onboard`,
+which runs all four) copies the default `providers.yaml` and `harness.yaml` into
+`.company/config/`, where they override this computer's engine and provider. Run
+this inside the repo in place of `company onboard`; it onboards, then removes
+those two copies if you have not edited them:
+
+```bash
+~/.company-os/install.sh --onboard
+```
+
+Run it again after any later `company init` or `company onboard`. To give one
+repo its own engine or provider on purpose, edit the copy: an edited file is kept.
 
 **`company baseline` is the one people skip and regret.** V1 required a green
 test run to close a task. On a repo that is already red — which most real repos

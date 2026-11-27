@@ -20,11 +20,14 @@ import argparse
 import datetime
 import getpass
 import hashlib
+import json
 import os
 import shlex
 import shutil
+import site
 import subprocess
 import sys
+import tempfile
 import time
 import warnings
 from pathlib import Path
@@ -62,6 +65,23 @@ BYOK = {
     "other": (None, "COMPANY_BYOK_API_KEY", "third_party"),
 }
 LEVELS = ("PUBLIC", "INTERNAL", "CONFIDENTIAL", "SECRET")  # providers.LEVELS
+# byok's default model id for each opencode tier. `other` has none, so it is
+# asked. `auto` is FreeLLMAPI's: none of these vendors has a model of that name.
+BYOK_MODELS = {
+    "openai": {"opus": "gpt-5.1", "sonnet": "gpt-5.1", "haiku": "gpt-5-mini"},
+    "anthropic": {"opus": "claude-opus-4-8", "sonnet": "claude-sonnet-5-5",
+                  "haiku": "claude-haiku-4-5"},
+    "openrouter": {"opus": "anthropic/claude-opus-4.5",
+                   "sonnet": "anthropic/claude-sonnet-4.5",
+                   "haiku": "anthropic/claude-haiku-4.5"},
+}
+TIERS = ("opus", "sonnet", "haiku")  # opencode_config.TIERS
+# `company init` copies these into a repo, where they outrank the engine and
+# provider chosen on this machine.
+MACHINE_CHOICE_FILES = ("providers.yaml", "harness.yaml")
+FREE_TIER_LIMITS = (
+    "Free tiers differ. Groq's cannot run OpenCode (about 20k tokens a request, over\n"
+    "its 7-8k a minute limit). Gemini's allows about 20 requests a day per model.")
 DEFAULT_PORT = 3001
 KEYS_PAGE = "https://freellmapi.co/models"
 HEALTH_TRIES = 10
@@ -172,6 +192,8 @@ class Setup:
             raise SetupError("a non-interactive run needs --accept-terms. Nothing was written.")
         if choice in ("free", "byok"):
             self.key_from_env()  # a --key-env naming nothing
+        if choice == "byok" and self.args.model:
+            _check_model(self.args.provider, self.args.model)
         if self.interactive:
             return
         if choice == "byok":
@@ -181,6 +203,9 @@ class Setup:
                 raise SetupError("--provider other needs --base-url")
             if not self.key_from_env() and not self.stored_key(BYOK[self.args.provider][1]):
                 raise SetupError("byok without a terminal needs --key-env NAME")
+            if (self.args.provider == "other" and not self.args.model
+                    and not _stored_models("other", self.args.base_url)):
+                raise SetupError("--provider other needs --model: its API's id for the model")
         if choice == "free":
             import freellmapi
             if not self.key_from_env() and not self.stored_key(freellmapi.KEY_NAME):
@@ -313,6 +338,7 @@ class Setup:
             print(f"\nNow, in a browser:\n  1. open http://127.0.0.1:{port}\n"
                   f"  2. add your provider keys on the Keys page (free providers: {KEYS_PAGE})\n"
                   f"  3. copy the unified key it shows")
+            print(FREE_TIER_LIMITS)
             key = self.read_key("Paste the unified key")
         key = key or old
         freellmapi.register(url, key)
@@ -384,13 +410,16 @@ class Setup:
         if not level and self.interactive and not self.dry:
             print("\nThe most sensitive project this provider may see:")
             level = self.pick("max_classification", [v.lower() for v in LEVELS], "internal")
+        base_url = base_url or default_url
         spec = {"auth": "env", "key_ref": key_name, "trust": trust,
                 "max_classification": (level or "INTERNAL").upper(),
-                "base_url": base_url or default_url}
+                "base_url": base_url, "models": self.byok_models(name, base_url)}
+        models = ", ".join(f"{tier} {spec['models'][tier]}" for tier in TIERS)
         path = machine.home() / "config" / "providers.yaml"
         if self.dry:
             print(f"\nwould store ${key_name} in {machine.credentials_path()} and set provider "
-                  f"{name} ({trust}, up to {spec['max_classification']}) as default in {path}")
+                  f"{name} ({trust}, up to {spec['max_classification']}) as default in {path}, "
+                  f"with models: {models}")
             return
         key = self.key_from_env()
         if not key and self.interactive:
@@ -400,6 +429,45 @@ class Setup:
             machine.set_credential(key_name, key)
         print(f"\nprovider {name} ({trust}, up to {spec['max_classification']}) written to "
               f"{path}; its key is in {machine.credentials_path()}")
+        print(f"  models: {models}")
+        self.check_models(base_url, key or self.stored_key(key_name), spec["models"])
+
+    def byok_models(self, name: str, base_url: str) -> dict:
+        """The model id for each tier: --model or a typed one (all tiers), else
+        what this machine already uses for the provider, else its defaults."""
+        default = _stored_models(name, base_url) or BYOK_MODELS.get(name)
+        model = self.args.model
+        if not model and self.interactive and not self.dry:
+            if default:
+                print("\nModel ids: " + ", ".join(f"{t} {default[t]}" for t in TIERS))
+                model = self.ask("Press Enter to use them, or type one id for all three: ")
+            else:
+                model = self.ask("\nModel id, as this API names it: ")
+            model = model.strip()
+        if model:
+            _check_model(name, model)
+            return dict.fromkeys(TIERS, model)
+        if default:
+            return dict(default)
+        if self.dry:
+            return dict.fromkeys(TIERS, "<model id>")
+        raise SetupError("--provider other needs a model id")
+
+    def check_models(self, base_url: str, key: str | None, models: dict) -> None:
+        """Warns, never refuses: not every API lists its models to a bearer key."""
+        if not key:
+            return
+        listed = services.health(base_url, key)
+        if not listed["ok"] or not listed["models"]:
+            print(f"  could not check the model ids against {base_url}/models "
+                  f"({listed['error'] or 'empty list'})")
+            return
+        missing = sorted(set(models.values()) - set(listed["models"]))
+        if missing:
+            print(f"  WARNING: {base_url}/models does not list {', '.join(missing)}: "
+                  f"re-run with --model <id>")
+        else:
+            print("  model ids: listed by the provider")
 
     def use_native_login(self) -> None:
         """claude, codex and agy run on their own login: a default provider left
@@ -443,8 +511,14 @@ class Setup:
             # wire() reads the provider this run has not written.
             print(f"would write {module.pm_json_path(machine.home())}")
         else:
+            pm = module.pm_json_path(machine.home()) if engine == "opencode" else None
             try:
+                before = pm.read_bytes() if pm and pm.exists() else None
                 changes = module.wire(ROOT, Path.home(), machine.home(), dry_run=self.dry)
+                if pm and not self.dry:
+                    _set_pm_models(module)
+                    if before is not None and pm.read_bytes() == before:
+                        changes = []
             except (OSError, ValueError, RuntimeError) as exc:
                 raise SetupError(f"wiring {engine} failed: {exc}") from None
             for change in changes or ["already wired"]:
@@ -482,7 +556,7 @@ class Setup:
             print("  tests     skipped (--skip-self-test)")
             return status
         print("  tests     running (a few minutes) ...", flush=True)
-        result = self.captured(["sh", str(ROOT / "tools" / "test.sh")])
+        result = self.run_suite()
         output = (result.stderr or "") + (result.stdout or "")
         if result.returncode != 0:
             wanted = ("FAIL:", "ERROR:", "Ran ", "FAILED")
@@ -492,9 +566,19 @@ class Setup:
         print("  tests     pass")
         return status
 
-    def captured(self, argv: list[str]):
+    def run_suite(self):
+        """Under an empty HOME. The tests must not read the machine layer this
+        run has just written: its provider would refuse their fake workers."""
+        with tempfile.TemporaryDirectory() as home:
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")}
+            # PyYAML may be a `pip install --user` one, found through HOME.
+            env.update(HOME=home, PYTHONUSERBASE=site.getuserbase())
+            return self.captured(["sh", str(ROOT / "tools" / "test.sh")], env=env)
+
+    def captured(self, argv: list[str], **kwargs):
         try:
-            return self.run(argv, capture_output=True, text=True)
+            return self.run(argv, capture_output=True, text=True, **kwargs)
         except OSError as exc:
             raise SetupError(f"cannot run {argv[0]}: {exc}") from None
 
@@ -503,13 +587,13 @@ class Setup:
             print("\nDry run: nothing was written.")
             return
         print("\nDone. Open a new shell, then:\n  cd /path/to/your/repo\n"
-              "  company onboard\n  company pm")
+              f"  {shlex.quote(str(ROOT / 'install.sh'))} --onboard\n  company pm\n"
+              "(--onboard runs `company onboard`, then removes the default copies of\n"
+              f"{' and '.join(MACHINE_CHOICE_FILES)} it puts in .company/config/: they would\n"
+              "override the engine you chose here. Run it again after any `company init`.)")
         if choice == "free":
             print("\nEach repo needs its own consent before free models may receive its code:\n"
                   "  company consent free-tier      (you type `yes`; it is recorded)")
-        if engine == "opencode" and choice == "byok":
-            print("\nNOTE: OpenCode asks your provider for the model id `auto`. A provider "
-                  "that has no model of that name will reject the PM's requests.")
         lines, keep = [], False
         for line in status.splitlines():
             keep = line.startswith("launchable:") or (keep and line.startswith("  - "))
@@ -539,6 +623,70 @@ class Setup:
         self.add_to_path()
         self.wire(engine)
         self.finish(choice, engine, self.self_check())
+
+
+def onboard(run, dry: bool) -> int:
+    """`company onboard` in this repo, then drop the unchanged default copies
+    that would override this machine's engine and provider. A copy that differs
+    from the default is someone's own choice: kept, and named. Returns
+    onboard's exit code."""
+    import cliutil
+    repo = cliutil.find_repo_root()
+    config = repo / ".company" / "config"
+    if dry:
+        print(f"would run `company onboard` in {repo}, then remove unchanged default copies "
+              f"of {', '.join(MACHINE_CHOICE_FILES)} from {config}")
+        return 0
+    try:
+        code = run([str(ROOT / "bin" / "company"), "onboard"], cwd=repo).returncode
+    except OSError as exc:
+        raise SetupError(f"cannot run company onboard: {exc}") from None
+    # Also after a failed step: init has already made the copies.
+    print()
+    for name in MACHINE_CHOICE_FILES:
+        path = config / name
+        if not path.exists():
+            continue
+        if path.read_bytes() == (ROOT / "config" / name).read_bytes():
+            path.unlink()
+            print(f"removed {path} (an unchanged default): this computer's choice applies")
+        else:
+            print(f"kept {path}: it differs from the default, so it overrides the choice made "
+                  f"on this computer. Delete it if that is not what you want.")
+    if code:
+        print(f"`company onboard` stopped with exit {code}: fix what it reports, then re-run.")
+    return code
+
+
+def _check_model(provider: str | None, model: str) -> None:
+    if model == "auto" and provider in BYOK_MODELS:
+        raise SetupError(f"{provider} has no model called `auto`: give a real model id")
+
+
+def _stored_models(name: str, base_url: str) -> dict | None:
+    """The tier models this machine's providers.yaml already holds for `name`
+    at the same endpoint."""
+    spec = (_providers_file()[1].get("providers") or {}).get(name) or {}
+    models = spec.get("models")
+    if spec.get("base_url") == base_url and models and all(models.get(t) for t in TIERS):
+        return models
+    return None
+
+
+def _set_pm_models(opencode) -> None:
+    """Give the PM the provider's model ids, as workers get them: wire()
+    renders pm.json without them, which asks the provider for `auto`."""
+    import machine
+    import opencode_config
+    spec = opencode.machine_provider(ROOT, machine.home())
+    if not spec.get("models"):
+        return
+    path = opencode.pm_json_path(machine.home())
+    config = json.loads(path.read_text(encoding="utf-8"))
+    config["provider"] = opencode_config.render(
+        {}, "", provider_spec=spec, authority_table={}, secret_globs=(),
+        models=spec["models"])["provider"]
+    path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def _env_port(env: Path) -> int | None:
@@ -602,6 +750,9 @@ def parser() -> argparse.ArgumentParser:
                    help="never prompt (the default when stdin is not a terminal)")
     p.add_argument("--provider", choices=list(BYOK), help="byok: whose key")
     p.add_argument("--base-url", help="byok: API base URL (required for --provider other)")
+    p.add_argument("--model", metavar="ID", type=str.strip,
+                   help="byok: one model id for every tier (default: the provider's usual "
+                        "models; required for --provider other)")
     p.add_argument("--max-classification", type=str.upper, choices=LEVELS,
                    help="byok: the most sensitive project it may see (default INTERNAL)")
     p.add_argument("--key-env", metavar="NAME",
@@ -613,6 +764,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="print every change; write nothing")
     p.add_argument("--release-check", action="store_true",
                    help="only report whether this checkout may be released")
+    p.add_argument("--onboard", action="store_true",
+                   help="only onboard the repo you are in, keeping this computer's engine "
+                        "and provider choice")
     return p
 
 
@@ -624,6 +778,8 @@ def main(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, run=subproces
             problems = release_problems()
             print("\n".join(problems) or "releasable")
             return 1 if problems else 0
+        if args.onboard:
+            return onboard(run, args.dry_run)
         if interactive is None:
             interactive = sys.stdin is not None and sys.stdin.isatty()
         Setup(args, input_fn, getpass_fn, run, interactive and not args.non_interactive,

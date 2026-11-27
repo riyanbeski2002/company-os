@@ -42,9 +42,10 @@ setup creates or edits".
 | 9 | PATH | `PATH      added to <rc file>` |
 | 10 | Wiring | The files in README's table for this engine, and no others |
 | 11 | Self-check | `cli       responds`, `engine    responds`, the status block, `tests     pass`; a `NOT releasable` line while the contact placeholder is in LICENSE |
-| 12 | End | `company onboard` / `company pm` instructions; the `launchable:` lines; when `no`, that workers cannot launch yet |
+| 12 | End | `install.sh --onboard` / `company pm` instructions; the `launchable:` lines; when `no`, that workers cannot launch yet |
 | 13 | New shell: `company engine status` | The chosen engine, `terms: acknowledged <date> (...)` |
 | 14 | Re-run setup with the same engine | `already configured`, `already wired`; one `# company-os` line in the rc file |
+| 15 | In a test repo with one commit: `~/.company-os/install.sh --onboard`, then `company engine status` | Onboard runs; `removed .../providers.yaml` and `removed .../harness.yaml`; status names the engine and provider chosen at setup, not `claude` / `native` (unless that was chosen) |
 
 ## Step 8, per engine
 
@@ -61,15 +62,22 @@ setup creates or edits".
 5. Add a provider key on the Keys page, copy the unified key, paste it. Nothing
    is echoed.
 6. `FreeLLMAPI healthy, <n> models`.
-7. In a test repo: `company onboard`, then `company pm` is refused until
-   `company consent free-tier` is typed `yes`; then it opens.
+7. In a test repo: `~/.company-os/install.sh --onboard`, then `company pm` is
+   refused until `company consent free-tier` is typed `yes`; then it opens.
+8. Add providers other than Groq (its free tier cannot run OpenCode: about 20k
+   tokens a request against 7-8k a minute). Gemini's allows about 20 requests a
+   day per model; read the live `/models` list rather than assuming one.
 
 ### `byok` (M, U)
 
-1. Choose a provider, accept `INTERNAL`, paste the key (not echoed).
-2. `provider <name> (<trust>, up to INTERNAL) written to ...`.
-3. `company pm` in a test repo, one prompt. **Known risk:** the PM config asks
-   for the model id `auto`; record what each provider answers.
+1. Choose a provider, accept `INTERNAL`, paste the key (not echoed), press
+   Enter to keep the model ids.
+2. `provider <name> (<trust>, up to INTERNAL) written to ...`, the `models:`
+   line, then `model ids: listed by the provider`, a `does not list` warning, or
+   `could not check`.
+3. `~/.company-os/install.sh --onboard` in a test repo, then `company pm`, one
+   prompt. **Check the default model ids** (they were written from memory, never
+   sent to a provider); record what each provider answers.
 
 ### `claude` (M, W, U)
 

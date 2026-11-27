@@ -6,8 +6,10 @@ stubbed: nothing is cloned, built, started or sent anywhere."""
 import contextlib
 import hashlib
 import io
+import json
 import os
 import shutil
+import site
 import stat
 import subprocess
 import sys
@@ -21,11 +23,14 @@ sys.path.insert(0, str(ROOT / "tools" / "install"))
 sys.path.insert(0, str(ROOT / "tools" / "company"))
 
 import freellmapi  # noqa: E402
+import harness  # noqa: E402
 import machine  # noqa: E402
+import opencode_config  # noqa: E402
 import providers  # noqa: E402
 import services  # noqa: E402
 import setup  # noqa: E402
 import yaml  # noqa: E402
+from verbs import pm  # noqa: E402
 
 # Built at run time: no key-shaped literal belongs in the tree.
 KEY = "sk-" + "Fake0Key" * 5
@@ -212,16 +217,16 @@ class TestEachEngine(Base):
         self.assert_common("opencode")
         self.assertEqual(self.provider_cfg(), {"providers": {"openai": {
             "auth": "env", "key_ref": "OPENAI_API_KEY", "trust": "first_party",
-            "max_classification": "INTERNAL", "base_url": "https://api.openai.com/v1"}},
-            "default": "openai"})
+            "max_classification": "INTERNAL", "base_url": "https://api.openai.com/v1",
+            "models": setup.BYOK_MODELS["openai"]}}, "default": "openai"})
         self.assertEqual(machine.credentials()["OPENAI_API_KEY"], KEY)
-        self.assertIn("model id `auto`", self.out)
         self.install.assert_not_called()
 
     def test_byok_trust(self):
         for provider, extra, trust in (
                 ("anthropic", [], "first_party"), ("openrouter", [], "third_party"),
-                ("other", ["--base-url", "https://llm.example.com/v1"], "third_party"),
+                ("other", ["--base-url", "https://llm.example.com/v1", "--model", "m1"],
+                 "third_party"),
                 ("openai", ["--base-url", "https://proxy.example.com/v1"], "third_party")):
             code = self.unattended("byok", "--provider", provider, "--key-env", "MY_KEY",
                                    "--max-classification", "public", *extra)
@@ -231,11 +236,13 @@ class TestEachEngine(Base):
 
     def test_byok_interactive(self):
         code = self.setup_run("--skip-self-test", interactive=True, keys=[KEY],
-                              answers=["2", "yes", "4", "https://llm.example.com/v1", ""])
+                              answers=["2", "yes", "4", "https://llm.example.com/v1", "",
+                                       "my-model"])
         self.assertEqual(code, 0, self.err)
         spec = self.provider_cfg()["providers"]["other"]
         self.assertEqual(spec["base_url"], "https://llm.example.com/v1")
         self.assertEqual(spec["max_classification"], "INTERNAL")
+        self.assertEqual(spec["models"], dict.fromkeys(setup.TIERS, "my-model"))
         self.assertNotIn(KEY, self.out + self.err)
 
     def test_byok_bad_base_url_stores_no_key(self):
@@ -284,6 +291,25 @@ class TestEachEngine(Base):
         self.assertEqual(self.unattended("codex"), 1)
         self.assertIn("tests FAILED", self.err)
 
+    def test_the_suite_cannot_see_the_machine_layer_setup_wrote(self):
+        seen = []
+
+        def run(argv, **kwargs):
+            if argv[-1].endswith("test.sh"):
+                env = kwargs["env"]
+                seen.append(env)
+                self.assertEqual(list(Path(env["HOME"]).iterdir()), [])
+            return Base.fake_run(self, argv, **kwargs)
+
+        self.fake_run = run
+        self.assertEqual(self.unattended("free"), 0, self.err)
+        (env,) = seen
+        self.assertNotEqual(env["HOME"], str(self.home))
+        self.assertFalse(Path(env["HOME"]).exists())  # removed afterwards
+        self.assertEqual(env["PYTHONUSERBASE"], site.getuserbase())
+        self.assertNotIn("CLAUDE_CONFIG_DIR", env)
+        self.assertNotIn("CODEX_HOME", env)
+
     def test_skip_self_test(self):
         self.assertEqual(self.unattended("codex", "--skip-self-test"), 0, self.err)
         self.assertNotIn(["sh", str(ROOT / "tools" / "test.sh")], self.calls)
@@ -298,6 +324,153 @@ class TestEachEngine(Base):
         os.environ["RELEASE_BUILD"] = "1"
         self.assertEqual(self.unattended("codex"), 1)
         self.assertIn("release build refused", self.err)
+
+
+class TestByokModels(Base):
+    def pm_models(self) -> dict:
+        config = json.loads((self.chome / "opencode" / "pm.json").read_text())
+        return {tier: m["id"] for tier, m in
+                config["provider"][opencode_config.PROVIDER]["models"].items()}
+
+    def worker_models(self, spec) -> dict:
+        """As worker.py renders a launch's opencode.json."""
+        config = opencode_config.render({}, "", provider_spec=spec, authority_table={},
+                                        secret_globs=(), models=spec.get("models") or {})
+        return {tier: m["id"] for tier, m in
+                config["provider"][opencode_config.PROVIDER]["models"].items()}
+
+    def test_tiers_are_opencodes(self):
+        self.assertEqual(set(setup.TIERS), set(opencode_config.TIERS))
+        for models in setup.BYOK_MODELS.values():
+            self.assertEqual(set(models), set(opencode_config.TIERS))
+
+    def test_no_vendor_is_asked_for_auto_by_workers_or_the_pm(self):
+        for name, models in setup.BYOK_MODELS.items():
+            code = self.unattended("byok", "--provider", name, "--key-env", "MY_KEY",
+                                   "--skip-self-test")
+            self.assertEqual(code, 0, self.err)
+            spec = self.provider_cfg()["providers"][name]
+            self.assertEqual(self.worker_models(spec), models)
+            self.assertEqual(self.pm_models(), models)
+            self.assertNotIn("auto", models.values())
+
+    def test_a_given_model_serves_every_tier_and_survives_a_re_run(self):
+        wanted = dict.fromkeys(setup.TIERS, "gpt-x")
+        self.assertEqual(self.unattended("byok", "--model", "gpt-x"), 0, self.err)
+        self.assertEqual(self.pm_models(), wanted)
+        self.assertEqual(self.unattended("byok"), 0, self.err)
+        self.assertEqual(self.provider_cfg()["providers"]["openai"]["models"], wanted)
+        self.assertEqual(self.pm_models(), wanted)
+        self.assertIn("already wired", self.out)
+
+    def test_a_typed_id_replaces_the_defaults(self):
+        code = self.setup_run("--skip-self-test", "--engine", "byok", "--provider", "openai",
+                              interactive=True, keys=[KEY], answers=["yes", "", "typed-id"])
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(self.pm_models(), dict.fromkeys(setup.TIERS, "typed-id"))
+
+    def test_auto_or_no_model_stops_before_any_write(self):
+        os.environ["MY_KEY"] = KEY
+        before = snapshot(self.base)
+        for extra in (["--provider", "openai", "--model", "auto"],
+                      ["--provider", "anthropic", "--model", "auto"],
+                      ["--provider", "openrouter", "--model", "auto"],
+                      ["--provider", "other", "--base-url", "https://x.example.com/v1"]):
+            self.assertEqual(self.unattended("byok", "--key-env", "MY_KEY", *extra), 1, extra)
+            self.assertIn("model", self.err)
+            self.assertEqual(snapshot(self.base), before, extra)
+
+    def test_the_live_model_list_is_reported(self):
+        self.healthy = {"ok": True, "models": ["gpt-x"], "error": None}
+        self.assertEqual(self.unattended("byok", "--model", "gpt-x"), 0, self.err)
+        self.assertIn("listed by the provider", self.out)
+        self.assertEqual(self.unattended("byok", "--model", "gpt-gone"), 0, self.err)
+        self.assertIn("does not list gpt-gone", self.out)
+        self.healthy = {"ok": False, "models": [], "error": "HTTP 401"}
+        self.assertEqual(self.unattended("byok"), 0, self.err)
+        self.assertIn("could not check the model ids", self.out)
+        self.assertNotIn(KEY, self.out + self.err)
+
+
+class TestMachineEntry(Base):
+    def test_the_stored_key_reaches_a_launch_on_both_paths(self):
+        """credentials.env is read only for an endpoint the machine's own
+        providers.yaml declares."""
+        carry = {"provider_env": {"key": "K", "base_url": "U"}, "_name": "opencode"}
+        for engine, name in (("free", "freellmapi"), ("byok", "openai")):
+            self.assertEqual(self.unattended(engine, "--skip-self-test"), 0, self.err)
+            spec = {**self.provider_cfg()["providers"][name], "_name": name}
+            env, _ = providers.worker_env(spec, carry, environ={})
+            self.assertEqual(env["K"], KEY, engine)
+
+
+class TestOnboard(Base):
+    """`company init` is the real one, run in a temp git repo; the rest of
+    `company onboard` (baseline, doctor) is not what is under test."""
+
+    def setUp(self):
+        super().setUp()
+        self.git_path = os.pathsep.join([str(self.bin), os.defpath])
+        self.repo = self.base / "repo"
+        self.repo.mkdir()
+        for args in (["init", "-q"],
+                     ["commit", "-qm", "init", "--allow-empty"]):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost",
+                            "-c", "commit.gpgsign=false", *args], cwd=self.repo, check=True,
+                           env={**os.environ, "PATH": self.git_path})
+        self.company = self.repo / ".company"
+        self.onboard_exit = 0
+
+    def fake_run(self, argv, **kwargs):
+        if argv[1:] != ["onboard"]:
+            return super().fake_run(argv, **kwargs)
+        subprocess.run([sys.executable, str(ROOT / "tools" / "company" / "cli.py"), "init"],
+                       cwd=kwargs["cwd"], check=True, capture_output=True,
+                       env={**os.environ, "PATH": self.git_path})
+        return subprocess.CompletedProcess(argv, self.onboard_exit)
+
+    def onboard(self, *args):
+        with contextlib.chdir(self.repo), mock.patch.dict(os.environ, PATH=self.git_path):
+            return self.setup_run("--onboard", *args)
+
+    def chosen(self):
+        return (harness.load_config(self.company)["default"],
+                providers.resolve(providers.load_config(self.company), "company-pm")["_name"])
+
+    def test_after_onboard_the_pm_and_workers_use_what_setup_chose(self):
+        self.assertEqual(self.unattended("byok", "--skip-self-test"), 0, self.err)
+        self.assertIn(f"{ROOT / 'install.sh'} --onboard\n  company pm", self.out)
+        # What a bare `company onboard` leaves behind: the defaults win.
+        with contextlib.chdir(self.repo):
+            self.fake_run(["company", "onboard"], cwd=self.repo)
+        self.assertEqual(self.chosen(), ("claude", "native"))
+
+        self.assertEqual(self.onboard(), 0, self.err)
+        for name in setup.MACHINE_CHOICE_FILES:
+            self.assertFalse((self.company / "config" / name).exists(), name)
+        self.assertTrue((self.company / "config" / "staffing.yaml").exists())
+        self.assertEqual(self.chosen(), ("opencode", "openai"))
+        argv, env, _ = pm.build("opencode", self.company)
+        self.assertEqual(argv[0], "opencode")
+        self.assertEqual(env["COMPANY_PROVIDER_KEY"], KEY)
+
+    def test_an_edited_copy_is_kept_and_named(self):
+        self.assertEqual(self.unattended("codex", "--skip-self-test"), 0, self.err)
+        path = self.company / "config" / "harness.yaml"
+        path.parent.mkdir(parents=True)
+        mine = (ROOT / "config" / "harness.yaml").read_bytes() + b"# mine\n"
+        path.write_bytes(mine)
+        self.onboard_exit = 3
+        self.assertEqual(self.onboard(), 3)
+        self.assertEqual(path.read_bytes(), mine)
+        self.assertIn(f"kept {path.resolve()}", self.out)
+        self.assertFalse((path.parent / "providers.yaml").exists())
+
+    def test_dry_run_writes_nothing(self):
+        before = snapshot(self.repo)
+        self.assertEqual(self.onboard("--dry-run"), 0, self.err)
+        self.assertEqual(snapshot(self.repo), before)
+        self.assertEqual(self.calls, [])
 
 
 class TestEngineCliMissing(Base):
@@ -325,7 +498,7 @@ class TestEngineCliMissing(Base):
     def test_typed_n_then_y_runs_the_second(self):
         code = self.setup_run("--engine", "byok", "--provider", "openai", "--skip-self-test",
                               "--max-classification", "INTERNAL", interactive=True,
-                              answers=["yes", "n", "y"], keys=[KEY])
+                              answers=["yes", "n", "y", ""], keys=[KEY])
         self.assertEqual(code, 0, self.err)
         self.assertEqual(self.installs(), [["npm", "install", "-g", "opencode-ai"]])
 

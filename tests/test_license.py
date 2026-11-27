@@ -22,6 +22,15 @@ SHA256 = "c0ea4a896d2c8c394b29f9427589996db826cd501c512279ff0ed3ef48fabbe5"
 NAME = "PolyForm Noncommercial License 1.0.0"
 
 
+def ships(env) -> bool:
+    """Whether this run guards something users get: get.sh clones main, so CI
+    on main (.github/workflows/tests.yml), on a PR into it, or on a tag does,
+    as does RELEASE_BUILD=1. A developer's or a user's own run does not."""
+    ref = env.get("GITHUB_REF", "")
+    return (env.get("RELEASE_BUILD") == "1" or env.get("GITHUB_BASE_REF") == "main"
+            or ref == "refs/heads/main" or ref.startswith("refs/tags/"))
+
+
 class TestLicense(unittest.TestCase):
     def test_license_starts_with_the_vendored_official_bytes(self):
         vendored = VENDORED.read_bytes()
@@ -90,10 +99,23 @@ class TestReleaseRefusal(unittest.TestCase):
         held = setup.CONTACT_PLACEHOLDER in (ROOT / "LICENSE").read_text(encoding="utf-8")
         self.assertEqual(self.release_check(), 1 if held else 0)
 
-    @unittest.skipUnless(os.environ.get("RELEASE_BUILD") == "1",
-                         "only a release build (RELEASE_BUILD=1) must be releasable")
+    @unittest.skipUnless(ships(os.environ),
+                         "only what ships (main, a PR to it, a tag, RELEASE_BUILD=1) "
+                         "must be releasable")
     def test_release_build_is_releasable(self):
         self.assertEqual(setup.release_problems(), [])
+
+    def test_ci_on_main_prs_to_it_and_tags_counts_as_shipping(self):
+        for env in ({"RELEASE_BUILD": "1"}, {"GITHUB_REF": "refs/heads/main"},
+                    {"GITHUB_REF": "refs/tags/v1"}, {"GITHUB_BASE_REF": "main"}):
+            self.assertTrue(ships(env), env)
+        for env in ({}, {"GITHUB_REF": "refs/pull/1/merge", "GITHUB_BASE_REF": "dev"},
+                    {"GITHUB_REF": "refs/heads/task/ta-08"}):
+            self.assertFalse(ships(env), env)
+
+    def test_get_sh_looks_for_the_same_placeholder(self):
+        self.assertIn(setup.CONTACT_PLACEHOLDER,
+                      (ROOT / "get.sh").read_text(encoding="utf-8"))
 
     def test_a_license_without_a_title_line_is_named(self):
         self.license_with("PolyForm\n")
