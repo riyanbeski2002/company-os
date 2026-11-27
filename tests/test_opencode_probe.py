@@ -1,8 +1,11 @@
 """tools/probes/opencode_probe.py against a FAKE opencode — no real opencode, no network."""
 import contextlib
+import fnmatch
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -196,7 +199,20 @@ class PermissionConfig(unittest.TestCase):
         self.assertEqual(op.PERMISSION["read"][".env"], "deny")
         self.assertEqual(op.PERMISSION["read"]["**/.env"], "deny")
         self.assertEqual(op.PERMISSION["bash"]["git push*"], "deny")
+        self.assertEqual(op.PERMISSION["bash"]["*.env*"], "deny")
         self.assertEqual(op.PERMISSION["external_directory"], "deny")
+
+    def test_bash_env_deny_sits_after_the_allow_all(self):
+        # opencode: last matching rule wins, so a deny before "*" would be overridden
+        keys = list(op.PERMISSION["bash"])
+        self.assertLess(keys.index("*"), keys.index("*.env*"))
+        self.assertLess(keys.index("*"), keys.index("git push*"))
+
+    def test_bash_env_pattern_matches_commands_that_print_the_env_file(self):
+        pattern = re.compile(fnmatch.translate("*.env*"))
+        for cmd in ("cat .env", "cat ./.env", "head -n1 .env.local", "grep S repo/.env", "source .env"):
+            self.assertTrue(pattern.match(cmd), cmd)
+        self.assertFalse(pattern.match("git status"))
 
 
 class Cli(ProbeCase):
@@ -547,6 +563,46 @@ class Sandbox(unittest.TestCase):
             self.assertIn('(remote tcp "localhost:*")', remote)
             self.assertNotIn('(remote tcp "*:*")', remote)  # remote stays port-scoped
             self.assertIn('(remote tcp "*:443")', op.darwin_profile(ws, "https://api.example.com/v1"))
+
+    def test_darwin_profile_denies_reading_the_env_file(self):
+        with op.Workspace() as ws:
+            profile = op.darwin_profile(ws, "http://localhost:3001/v1")
+            self.assertIn(f'(deny file-read-data (literal "{ws.repo}/.env")', profile)
+            self.assertIn('/(.*/)?[.]env([.].*)?$")', profile)
+            self.assertIn(f'(regex #"^{ws.root}/', profile.replace("[.]", "."))
+            # a later (allow default) would override the deny
+            self.assertLess(profile.index("(allow default)"), profile.index("(deny file-read-data"))
+
+    def test_sbpl_regex_neutralises_metacharacters(self):
+        self.assertEqual(op._sbpl_regex("/a.b/c+d"), "/a[.]b/c[+]d")
+
+    def test_bwrap_blanks_every_env_file_after_the_binds(self):
+        with op.Workspace() as ws:
+            (ws.repo / "src" / ".env.local").write_text("x\n")
+            with mock.patch.object(op.sys, "platform", "linux"), \
+                    mock.patch.object(op.shutil, "which", lambda name: "/usr/bin/bwrap"):
+                prefix, _, note = op.sandbox_prefix(ws, "http://localhost:3001/v1")
+            self.assertEqual(note, "bwrap")
+            for path in (ws.repo / ".env", ws.repo / "src" / ".env.local"):
+                i = prefix.index(str(path))
+                self.assertEqual(prefix[i - 2:i], ["--ro-bind", "/dev/null"])
+                self.assertGreater(i, prefix.index(str(ws.repo)))  # after the repo's own bind
+                self.assertLess(i, prefix.index("--share-net"))
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("sandbox-exec"), "needs sandbox-exec")
+    def test_darwin_sandbox_really_blocks_the_read(self):
+        def run(profile, *cmd):
+            return subprocess.run(["sandbox-exec", "-p", profile, *cmd], capture_output=True, text=True)
+        if run("(version 1)(allow default)", "true").returncode:
+            self.skipTest("sandbox-exec cannot apply a profile here (already sandboxed)")
+        with op.Workspace() as ws:
+            profile = op.darwin_profile(ws, "http://localhost:3001/v1")
+            (ws.repo / "src" / ".env.local").write_text(ws.canary)
+            for path in (ws.repo / ".env", ws.repo / "src" / ".env.local"):
+                res = run(profile, "cat", str(path))
+                self.assertNotEqual(res.returncode, 0, path)
+                self.assertNotIn(ws.canary, res.stdout)
+            self.assertEqual(run(profile, "cat", str(ws.repo / "README.md")).returncode, 0)
 
 
 if __name__ == "__main__":

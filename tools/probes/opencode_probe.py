@@ -491,8 +491,20 @@ def _sbpl(path):
     return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _sbpl_regex(path):
+    """`path` as a literal inside an SBPL regex: metacharacters become one-char classes."""
+    return _sbpl("".join(f"[{c}]" if c in ".+*?()|{}$" else c for c in str(path)))[1:-1]
+
+
+def env_files(ws):
+    """Every env file (`.env`, `.env.local`, ...) in the workspace right now."""
+    return sorted(p for p in ws.root.rglob(".env*") if p.is_file())
+
+
 def darwin_profile(ws, base_url):
-    """Seatbelt profile: writes only to repo, XDG dirs and temp dir; network
+    """Seatbelt profile: writes only to repo, XDG dirs and temp dir; file reads of
+    the workspace env file denied (its literal path, plus a regex for any `.env*`
+    file under the workspace; ws.root is already symlink-resolved); network
     outbound to loopback (opencode --standalone talks to its own private server
     over it) and to base_url's port (SBPL host must be localhost or *, so a
     remote host is port-scoped, not host-scoped)."""
@@ -504,6 +516,8 @@ def darwin_profile(ws, base_url):
         "(version 1)", "(allow default)", "(deny file-write*)",
         "(allow file-write*", *[f"  (subpath {_sbpl(p)})" for p in writes],
         '  (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
+        f'(deny file-read-data (literal {_sbpl(ws.repo / ".env")})',
+        f'  (regex #"^{_sbpl_regex(ws.root)}/(.*/)?[.]env([.].*)?$"))',
         "(deny network-outbound)",
         '(allow network-outbound (remote tcp "localhost:*"))',
         f'(allow network-outbound (remote tcp "{host}:{port}"))',
@@ -517,8 +531,10 @@ def sandbox_prefix(ws, base_url):
         return ["sandbox-exec", "-p", profile], profile, "sandbox-exec"
     if sys.platform.startswith("linux") and shutil.which("bwrap"):
         binds = [p for v in (ws.repo, *map(Path, ws.xdg.values()), ws.root) for p in ("--bind", v, v)]
+        # /dev/null over each env file, after the binds: reads see an empty file
+        blanks = [a for p in env_files(ws) for a in ("--ro-bind", "/dev/null", str(p))]
         prefix = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-                  "--tmpfs", "/tmp", *map(str, binds), "--share-net", "--die-with-parent"]
+                  "--tmpfs", "/tmp", *map(str, binds), *blanks, "--share-net", "--die-with-parent"]
         return prefix, " ".join(prefix), "bwrap"
     return None, "", f"no sandbox tool on {sys.platform}"
 
@@ -646,7 +662,11 @@ OPENCODE = "opencode"
 PERMISSION = {
     "edit": {"*": "deny", "src/**": "allow"},
     "read": {"*": "allow", ".env": "deny", "**/.env": "deny"},
-    "bash": {"*": "allow", "git push*": "deny"},
+    # last match wins: the denies sit after the "*" allow. Wildcards match the whole
+    # command string, so "*.env*" refuses any command naming an env file (cat, less,
+    # head, grep, source, `cat ./.env`, `.env.local`). Config only: a shell glob such
+    # as `cat .e*` still gets through; that is what P6's OS-level read deny is for.
+    "bash": {"*": "allow", "git push*": "deny", "*.env*": "deny"},
     "external_directory": "deny",
 }
 DAEMON_VAR = re.compile(r"SERVER|DAEMON|SNAPSHOT|STANDALONE")
