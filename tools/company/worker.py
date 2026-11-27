@@ -1085,6 +1085,29 @@ def _reap_group(proc: subprocess.Popen) -> None:
 # ---------------------------------------------------------------------------
 
 _LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+# Set on every opencode process, after strip_env. A repo's own opencode.json or
+# .opencode/ loads after OPENCODE_CONFIG, so it would override the rendered
+# policy (and could redirect the provider or run plugins). 2.2.2 reads
+# `OPENCODE_CONFIG_PROJECT_DISABLE ?? OPENCODE_DISABLE_PROJECT_CONFIG`, so both.
+# The last one: the sandbox denies ~/.claude, and a worker takes no user memory.
+_OPENCODE_ENV = {"OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG_PROJECT_DISABLE": "1",
+                 "OPENCODE_DISABLE_CLAUDE_CODE": "1"}
+# Credential stores under $HOME no worker's shell has business reading.
+_HOME_CREDENTIALS = (".ssh", ".aws", ".gnupg", ".config/gh", ".git-credentials", ".netrc",
+                     ".npmrc", ".kube", ".config/gcloud", ".codex", ".claude", ".claude.json",
+                     ".local/share/opencode", ".config/opencode")
+# `open`, Apple Events and launchd jobs all start processes outside the sandbox.
+_SEATBELT_NO_ESCAPE = "(deny lsopen)\n(deny appleevent-send)\n(deny job-creation)\n"
+# opencode --standalone binds a private server on an ephemeral localhost port and
+# talks to it, so a loopback-only worker needs every localhost port, not just the
+# provider's (TA-01, 6abdf27: "Transport: EPERM").
+_SEATBELT_LOOPBACK = ('(allow network-bind (local ip "localhost:*"))\n'
+                      '(allow network-inbound (local ip "localhost:*"))\n'
+                      '(allow network-outbound (remote ip "localhost:*"))\n')
+# Paths named in the sandbox profile travel in argv: past this it won't exec.
+_SECRET_PATH_BUDGET = 150_000
+_FORCE_PUSH = re.compile(r"\bgit\b[^;&|]*\bpush\b[^;&|]*?"
+                         r"(?:\s--force(?:-with-lease)?\b|\s-[a-zA-Z]*f\b|\s\+\S)")
 REAP_GRACE_S = 5
 # Which of company-os's own blocked-action events an opencode denial stands for.
 _READ_TOOLS = ("read", "grep", "glob", "list")
@@ -1097,6 +1120,86 @@ def _git_common_dir(workdir: Path) -> Path:
     if r.returncode != 0:
         raise WorkerError(f"{workdir} is not inside a git checkout: {r.stderr.strip()}")
     return (Path(workdir) / r.stdout.strip()).resolve()
+
+
+def is_force_push(command) -> bool:
+    return bool(_FORCE_PUSH.search(str(command)))
+
+
+def secret_paths(roots) -> list[str]:
+    """Every file or directory under `roots` matching pathrules.SECRET_GLOBS,
+    as the disk is now. A matching directory stands for all it holds. Every
+    glob is decided by one path component, so names are matched, once each."""
+    found, memo = set(), {}
+
+    def secret(name: str) -> bool:
+        if name not in memo:
+            memo[name] = bool(pathrules.matches_any(name, pathrules.SECRET_GLOBS))
+        return memo[name]
+
+    for root in roots:
+        for dirpath, dirnames, filenames in os.walk(root):
+            found.update(os.path.join(dirpath, n) for n in (*dirnames, *filenames) if secret(n))
+            dirnames[:] = [n for n in dirnames if n != ".git" and not secret(n)]
+    return sorted(found)
+
+
+def _credential_stores(company_root: Path) -> list[Path]:
+    home = Path.home()
+    # opencode's own store follows XDG, wherever the user has pointed it.
+    xdg = [Path(os.environ[var]) / "opencode"
+           for var in ("XDG_DATA_HOME", "XDG_CONFIG_HOME") if os.environ.get(var)]
+    # freellmapi: the gateway's .env (its ENCRYPTION_KEY) and stored provider keys.
+    return [company_root / "secrets", *(home / p for p in _HOME_CREDENTIALS), *xdg,
+            machine.credentials_path(), machine.home() / "freellmapi"]
+
+
+def _git_writes(main: Path, workdir: Path, branch: str | None,
+                backend: str) -> tuple[list[Path], list[Path], list[Path]]:
+    """(writable, deny_write, anchors) for a worker's git: the object store, its
+    own worktree's gitdir and, for an implementer, its branch's ref and reflog.
+    Never config, hooks, other refs, or the files that say where a gitdir is
+    (rewriting `commondir` or `<worktree>/.git` runs the writer's config in the
+    next unsandboxed git). `anchors` are directories that must not be renamed
+    away and replaced. The ref's parent directories are made here, outside."""
+    common = _git_common_dir(workdir)
+    r = subprocess.run(["git", "-C", str(workdir), "rev-parse", "--git-dir"],
+                       capture_output=True, text=True, check=True)
+    gitdir = (workdir / r.stdout.strip()).resolve()
+    linked = gitdir != common
+    if common != _git_common_dir(main) or (linked and gitdir.parent != common / "worktrees"):
+        raise WorkerError(
+            f"{workdir}'s git directory is not this repository's ({gitdir}): its .git "
+            f"may have been tampered with. Inspect it before launching.")
+    writable: list[Path] = []
+    anchors: list[Path] = []
+    deny = [common / "hooks", common / "config", common / "objects" / "info"]
+    # A worktree's pointer file, or the place a worker could create one. (A main
+    # checkout's own .git directory is only ever the smoke's throwaway repo.)
+    if not (workdir / ".git").is_dir():
+        deny.append(workdir / ".git")
+    if linked:
+        writable += [gitdir, common / "objects"]
+        anchors += [gitdir, common / "objects"]
+        deny += [gitdir / n for n in ("commondir", "gitdir", "config.worktree", "info")]
+    if linked and branch and branch not in ("main", "master"):
+        valid = subprocess.run(["git", "check-ref-format", f"refs/heads/{branch}"],
+                               capture_output=True)
+        if valid.returncode != 0:
+            raise WorkerError(f"not a branch name: {branch!r}")
+        for base in (common / "refs" / "heads", common / "logs" / "refs" / "heads"):
+            ref = base / branch
+            ref.parent.mkdir(parents=True, exist_ok=True)
+            if backend == "seatbelt":
+                # git writes `<ref>.lock` and renames it over the ref.
+                writable += [ref, ref.with_name(ref.name + ".lock")]
+            elif ref.parent != base:
+                # bubblewrap binds only what exists, and a bound file can't be
+                # renamed over: the ref's directory, shared with sibling
+                # branches, is the narrowest it can express. A branch directly
+                # under refs/heads gets none (that directory holds main).
+                writable.append(ref.parent)
+    return writable, deny, anchors
 
 
 def _provider_network(base_url: str | None) -> tuple[str, tuple]:
@@ -1196,12 +1299,44 @@ class RenderedLaunch:
     WORKER_STARTED, so a refused launch has recorded nothing."""
 
     def __init__(self, company_root: Path, spec: dict, task: dict, actor: str,
-                 workdir: Path, outbox_dir: Path, allowed_tools: str):
+                 workdir: Path, outbox_dir: Path, allowed_tools: str,
+                 branch: str | None = None):
+        """`branch` is the one ref this worker may move: None for a gate or an
+        advisor, which commit nothing."""
         company_root = Path(company_root).resolve()
         self.workdir = Path(workdir).resolve()
         self.dir = company_root / "state" / "launch" / f"{actor}-{uuid.uuid4().hex}"
         self.config_path = self.dir / "opencode.json"
+        self.reaped = 0
         provider = spec["_provider"]
+        main = company_root.parent
+        backend = sandboxrun.mode()
+        git_writable, git_deny, anchors = _git_writes(main, self.workdir, branch, backend)
+        # Only the OS layer stops `cat .e*` or a script (probe P4). Denied for
+        # writing too: a secret renamed to another name could then be read.
+        secrets = secret_paths(dict.fromkeys((main, self.workdir)))
+        unsafe = [p for p in secrets if set(p) & set('"\\\n\r')]
+        if unsafe or sum(map(len, secrets)) > _SECRET_PATH_BUDGET:
+            why = (f"unquotable path {unsafe[0]!r}" if unsafe
+                   else f"{len(secrets)} matches are more than one sandbox profile can name")
+            raise WorkerError(f"cannot deny this repo's secret files to the sandbox: {why}. "
+                              f"Move or remove them, or staff a different harness.")
+        self.secrets = [os.path.realpath(p) for p in secrets]
+        for path in self.secrets:
+            parent = Path(path).parent
+            while self.workdir in parent.parents:
+                anchors.append(parent)
+                parent = parent.parent
+        self.anchors = list(dict.fromkeys([self.workdir, *anchors]))
+        network, ports = _provider_network(provider.get("base_url"))
+        self.policy = sandboxrun.Policy(
+            writable=(self.workdir, *git_writable, Path(outbox_dir), self.dir,
+                      Path(tempfile.gettempdir())),
+            deny_write=(*git_deny, company_root / "events", *self.secrets),
+            deny_read=(*_credential_stores(company_root), *self.secrets),
+            network=network, loopback_ports=ports)
+        self.sandbox = sandboxrun.describe(self.policy, backend)
+        # Last, so a refusal above leaves no launch directory behind.
         for name in ("config", "data", "state", "cache"):
             (self.dir / "xdg" / name).mkdir(parents=True)
         # Never the key: the config names COMPANY_PROVIDER_KEY, the worker's env carries it.
@@ -1209,35 +1344,40 @@ class RenderedLaunch:
             task, allowed_tools, provider_spec=provider,
             authority_table=authority.load(company_root),
             secret_globs=pathrules.SECRET_GLOBS, models=provider.get("models") or {})))
-        git = _git_common_dir(self.workdir)
-        home = Path.home()
-        network, ports = _provider_network(provider.get("base_url"))
-        self.policy = sandboxrun.Policy(
-            writable=(self.workdir, git, Path(outbox_dir), self.dir, Path(tempfile.gettempdir())),
-            deny_write=(git / "hooks", git / "config", company_root / "events"),
-            deny_read=(company_root / "secrets", home / ".ssh", home / ".aws", home / ".gnupg",
-                       home / ".config" / "gh", home / ".git-credentials",
-                       machine.credentials_path()),
-            network=network, loopback_ports=ports)
-        self.sandbox = sandboxrun.describe(self.policy)
-        self.reaped = 0
 
     @property
     def started_data(self) -> dict:
-        return {"sandbox": self.sandbox["backend"],
-                "network_confined": self.sandbox["network_confined"]}
+        confined = self.sandbox["network_confined"]
+        return {"sandbox": self.sandbox["backend"], "network_confined": confined,
+                # Confined means off this machine: every local port is reachable.
+                **({"network": "localhost:any"} if confined else {})}
 
     def env(self, env: dict) -> dict:
         """`env` with opencode pointed at this launch's own config and state,
         never the user's ~/.config/opencode. PWD too: opencode finds its
         project from PWD, not from the cwd."""
         xdg = self.dir / "xdg"
-        return {**env, "PWD": str(self.workdir), "OPENCODE_CONFIG": str(self.config_path),
+        return {**env, **_OPENCODE_ENV, "PWD": str(self.workdir),
+                "OPENCODE_CONFIG": str(self.config_path),
                 "XDG_CONFIG_HOME": str(xdg / "config"), "XDG_DATA_HOME": str(xdg / "data"),
                 "XDG_STATE_HOME": str(xdg / "state"), "XDG_CACHE_HOME": str(xdg / "cache")}
 
     def wrap(self, argv: list[str]) -> list[str]:
-        return sandboxrun.wrap_argv(argv, self.policy)
+        wrapped = sandboxrun.wrap_argv(argv, self.policy)
+        if wrapped[:2] == [sandboxrun.SANDBOX_EXEC, "-p"]:
+            wrapped[2] += self._seatbelt_rules()  # the last matching rule wins
+        return wrapped
+
+    def _seatbelt_rules(self) -> str:
+        """What sandboxrun.Policy cannot say. bubblewrap needs none of it: its
+        mounts follow a renamed directory, and it has no LaunchServices."""
+        rules = _SEATBELT_NO_ESCAPE
+        rules += "".join(f'(deny file-link file-clone (subpath "{p}"))\n' for p in self.secrets)
+        rules += "".join(f'(deny file-write-unlink (literal "{os.path.realpath(p)}"))\n'
+                         for p in self.anchors)
+        if self.policy.network == "loopback":
+            rules += _SEATBELT_LOOPBACK
+        return rules
 
     def reap(self) -> int:
         self.reaped = reap_opencode([self.workdir, self.dir])
@@ -1251,16 +1391,19 @@ class RenderedLaunch:
         for denial in result.get("denials") or []:
             tool, target = denial.get("tool"), denial.get("target")
             if tool in _SHELL_TOOLS:
-                secret = any(fnmatchcase(str(target), g) for g in shell_globs)
-                event = "SECRET_READ_BLOCKED" if secret else "BRANCH_GUARD_BLOCKED"
+                if any(fnmatchcase(str(target), g) for g in shell_globs):
+                    event, rule = "SECRET_READ_BLOCKED", "secret-read"
+                else:
+                    event = "BRANCH_GUARD_BLOCKED"
+                    rule = "force-push" if is_force_push(target) else "shell-denied"
             elif tool in _READ_TOOLS:
-                event = "SECRET_READ_BLOCKED"
+                event, rule = "SECRET_READ_BLOCKED", "secret-read"
             else:
-                event = "OWNERSHIP_BLOCKED"
+                event, rule = "OWNERSHIP_BLOCKED", "ownership"
             log.append(make_event(
                 event=event, actor=actor, project=project, task=task_id,
-                data={"source": "opencode-permission", "tool": tool, "target": target,
-                      "path": target, "message": denial.get("message")}))
+                data={"source": "opencode-permission", "rule": rule, "tool": tool,
+                      "target": target, "path": target, "message": denial.get("message")}))
 
     def cleanup(self) -> None:
         _remove_tree(self.dir)
@@ -1325,8 +1468,9 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
         box = make_outbox(company_root, actor)
         sandbox = sandbox_settings(company_root, wt, role, box.parent)
         if harness_spec["_guards"] == "rendered":
-            rendered = RenderedLaunch(company_root, harness_spec, task, actor, wt, box.parent,
-                                      role_tools(role))
+            rendered = RenderedLaunch(
+                company_root, harness_spec, task, actor, wt, box.parent, role_tools(role),
+                branch=None if role in GATE_VERDICT_EVENTS else branch)
         plugin_root = launch_plugin_root(repo)  # before WORKER_STARTED: a failed export never starts
         # Before WORKER_STARTED too: a failed `up` never starts the gate.
         services = start_gate_services(repo, company_root, role, actor, task.get("project", ""),

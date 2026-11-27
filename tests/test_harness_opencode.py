@@ -44,6 +44,9 @@ DENIED_PUSH = {"type": "tool_use", "sessionID": "ses_1", "part": {
                                "input": {"command": "git push --force origin main"}}}}
 
 
+REAL_WRAP = sandboxrun.wrap_argv
+
+
 def fake_wrap(argv, policy, backend=None):
     """Stands in for the OS sandbox: marks the child's env so a test can tell
     its argv went through the wrapper, and keeps the policy it was given."""
@@ -67,7 +70,10 @@ class RenderedCase(FakeHarnessCase):
         self.home = base / "company-home"
         self.home.mkdir()
         fake_wrap.policies = []
+        self.ls_blocked = mock.Mock(return_value=True)
         self.patches = [
+            # Never hand a real app to LaunchServices from the suite.
+            mock.patch.object(harnesses, "_launch_services_blocked", self.ls_blocked),
             mock.patch.dict(os.environ, {"COMPANY_HOME": str(self.home), "OC_KEY": KEY,
                                          "SSH_AUTH_SOCK": "/tmp/agent.sock",
                                          "OPENCODE_CONFIG_DIR": "/home/someone/.opencode",
@@ -103,7 +109,7 @@ class RenderedCase(FakeHarnessCase):
             "prompt = sys.stdin.read()\n"
             "config = os.environ.get('OPENCODE_CONFIG')\n"
             "seen = {'argv': sys.argv[1:], 'env': dict(os.environ), 'cwd': os.getcwd(),\n"
-            "        'prompt': prompt,\n"
+            "        'prompt': prompt, 'project_config': os.path.exists('opencode.json'),\n"
             "        'config': open(config).read() if config and os.path.exists(config) else None,\n"
             "        'launch_dir_existed': bool(config) and os.path.isdir(os.path.dirname(config))}\n"
             f"if {spawn_daemon!r}:\n"
@@ -255,10 +261,15 @@ class TestRenderedLaunch(RenderedCase):
         writable = set(map(Path, policy.writable))
         outboxes = {p for p in writable if p.parent == root / "outbox"}
         self.assertEqual(len(outboxes), 1)
+        gitdir = git / "worktrees" / self.wt.name
+        ref, log = git / "refs/heads/fake-branch", git / "logs/refs/heads/fake-branch"
         self.assertEqual(writable - outboxes,
-                         {wt, git, launch, Path(tempfile.gettempdir())})
+                         {wt, launch, Path(tempfile.gettempdir()), gitdir, git / "objects",
+                          ref, Path(f"{ref}.lock"), log, Path(f"{log}.lock")})
         self.assertEqual(set(map(Path, policy.deny_write)),
-                         {git / "hooks", git / "config", root / "events"})
+                         {git / "hooks", git / "config", git / "objects" / "info", wt / ".git",
+                          *(gitdir / n for n in ("commondir", "gitdir", "config.worktree", "info")),
+                          root / "events"})
         denied = set(map(Path, policy.deny_read))
         home = Path.home()
         self.assertTrue({root / "secrets", home / ".ssh", home / ".aws", home / ".gnupg",
@@ -266,8 +277,8 @@ class TestRenderedLaunch(RenderedCase):
                          self.home / "credentials.env"} <= denied)
         self.assertEqual((policy.network, policy.loopback_ports), ("loopback", (3001,)))
         started = self._events("WORKER_STARTED")[0]["data"]
-        self.assertEqual((started["guards"], started["sandbox"], started["network_confined"]),
-                         ("rendered", "seatbelt", True))
+        self.assertEqual((started["guards"], started["sandbox"], started["network_confined"],
+                          started["network"]), ("rendered", "seatbelt", True, "localhost:any"))
 
     def test_a_remote_provider_is_not_network_confined(self):
         self.provider_base = "https://models.example.test/v1"
@@ -323,6 +334,173 @@ class TestRenderedLaunch(RenderedCase):
         self.assertEqual(self._launch_dirs(), [])
 
 
+class TestProjectConfigCannotOverride(RenderedCase):
+    def setUp(self):
+        super().setUp()
+        self._fake_cli([], spawn_daemon=False)
+
+    def test_every_launch_disables_project_config_over_any_ambient_value(self):
+        with mock.patch.dict(os.environ, {"OPENCODE_CONFIG_PROJECT_DISABLE": "0",
+                                          "OPENCODE_DISABLE_PROJECT_CONFIG": "0"}):
+            for launch in (self._launch,
+                           lambda: worker.launch_readonly(self.repo, self.root, "p", "x",
+                                                          "cto-advisor", "cto-1", timeout=60),
+                           lambda: worker.launch_group(
+                               self.repo, self.root, "G1", [self._task()], self.wt, "x",
+                               "security-reviewer", "sec-1", "p", timeout=60)):
+                self.seen.unlink(missing_ok=True)
+                launch()
+                env = self._seen()["env"]
+                self.assertEqual((env["OPENCODE_DISABLE_PROJECT_CONFIG"],
+                                  env["OPENCODE_CONFIG_PROJECT_DISABLE"]), ("1", "1"))
+
+    def test_a_tree_that_ships_opencode_config_is_refused(self):
+        for name in ("opencode.json", "opencode.jsonc", ".opencode"):
+            path = self.wt / name
+            path.mkdir() if name == ".opencode" else path.write_text("{}")
+            with self.assertRaises(worker.WorkerError) as ctx:
+                self._launch()
+            self.assertIn(name, str(ctx.exception))
+            self.assertEqual(self._events("WORKER_STARTED"), [])
+            path.rmdir() if path.is_dir() else path.unlink()
+        self.assertFalse(self.seen.exists())
+
+
+class TestSecretFilesAreDeniedByTheSandbox(RenderedCase):
+    SECRETS = (".env", "app/.env.local", "app/server.pem", "credentials.json", "app/keys")
+
+    def setUp(self):
+        super().setUp()
+        for base in (self.repo, self.wt):
+            (base / "app" / "keys").mkdir(parents=True, exist_ok=True)
+            for rel in (".env", "app/.env.local", "app/server.pem", "credentials.json",
+                        "app/keys/inner.txt", "app/main.py"):
+                (base / rel).write_text("x\n")
+
+    def _rendered(self):
+        spec = worker._guarded_spec(self.root, "backend-engineer")
+        return worker.RenderedLaunch(self.root, spec, self._task(), "be-1", self.wt,
+                                     self.root / "outbox", "Read,Bash", branch="fake-branch")
+
+    def test_both_checkouts_are_denied_for_reading_and_renaming(self):
+        policy = self._rendered().policy
+        read, write = set(map(Path, policy.deny_read)), set(map(Path, policy.deny_write))
+        for base in (self.repo.resolve(), self.wt.resolve()):
+            want = {base / rel for rel in self.SECRETS}
+            self.assertTrue(want <= read, want - read)
+            self.assertTrue(want <= write, want - write)
+            self.assertNotIn(base / "app" / "main.py", read)
+
+    def test_the_users_credential_stores_and_the_gateway_are_denied(self):
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/somewhere/data"}):
+            denied = set(map(Path, self._rendered().policy.deny_read))
+        home = Path.home()
+        want = {self.home / "freellmapi", self.home / "credentials.env", home / ".codex",
+                home / ".claude", home / ".netrc", home / ".local" / "share" / "opencode",
+                Path("/somewhere/data/opencode")}
+        self.assertTrue(want <= denied, want - denied)
+
+    def test_seatbelt_also_blocks_escapes_renames_and_links(self):
+        rendered = self._rendered()
+        with mock.patch.object(sandboxrun, "wrap_argv",
+                               side_effect=lambda a, p: REAL_WRAP(a, p, "seatbelt")):
+            argv = rendered.wrap(["opencode"])
+        self.assertEqual((argv[:2], argv[3:]), ([sandboxrun.SANDBOX_EXEC, "-p"], ["opencode"]))
+        text, wt = argv[2], self.wt.resolve()
+        for rule in ("(deny lsopen)", "(deny appleevent-send)", "(deny job-creation)",
+                     f'(deny file-link file-clone (subpath "{wt}/.env"))',
+                     f'(deny file-write-unlink (literal "{wt}"))',
+                     f'(deny file-write-unlink (literal "{wt}/app"))'):
+            self.assertIn(rule, text)
+        # loopback: opencode's private server binds and is dialled on any local port,
+        # and these allows must follow the blanket deny (the last match wins).
+        blanket = text.index("(deny network*)")
+        for rule in ('(allow network-bind (local ip "localhost:*"))',
+                     '(allow network-inbound (local ip "localhost:*"))',
+                     '(allow network-outbound (remote ip "localhost:*"))'):
+            self.assertGreater(text.index(rule), blanket)
+
+    def test_a_remote_provider_adds_no_network_rule(self):
+        self.provider_base = "https://models.example.test/v1"
+        self._rendered_harness()
+        self.assertNotIn("network", self._rendered()._seatbelt_rules())
+
+    def test_a_path_the_profile_cannot_quote_refuses_the_launch(self):
+        (self.wt / 'a"b.pem').write_text("x")
+        with self.assertRaises(worker.WorkerError) as ctx:
+            self._rendered()
+        self.assertIn("unquotable", str(ctx.exception))
+        self.assertEqual(self._launch_dirs(), [])
+
+
+class TestGitWritesAreNarrow(RenderedCase):
+    def _paths(self, backend="seatbelt", branch="fake-branch", workdir=None):
+        writable, deny, _ = worker._git_writes(self.repo, workdir or self.wt.resolve(), branch,
+                                               backend)
+        return writable, deny
+
+    def test_a_real_commit_writes_only_what_is_allowed(self):
+        git = (self.repo / ".git").resolve()
+        writable, deny = self._paths()
+
+        def snapshot():
+            return {p: p.stat().st_mtime_ns for p in git.rglob("*") if p.is_file()}
+
+        def under(path, roots):
+            return any(path == r or r in path.parents for r in roots)
+
+        before = snapshot()
+        (self.wt / "new.txt").write_text("new\n")
+        for args in (["add", "new.txt"], ["commit", "-qm", "work"]):
+            subprocess.run(["git", "-C", str(self.wt), "-c", "user.name=t", "-c",
+                            "user.email=t@t", *args], check=True, capture_output=True)
+        changed = [p for p, m in snapshot().items() if before.get(p) != m]
+        self.assertIn(git / "refs" / "heads" / "fake-branch", changed)
+        for path in changed:
+            self.assertTrue(under(path, writable) and not under(path, deny), path)
+        for never in ("config", "hooks/pre-commit", "refs/heads/main", "packed-refs",
+                      "worktrees/other/HEAD"):
+            self.assertFalse(under(git / never, writable), never)
+
+    def test_no_branch_means_no_ref_and_main_is_never_granted(self):
+        for branch in (None, "main", "master"):
+            writable, _ = self._paths(branch=branch)
+            self.assertFalse([p for p in writable if "refs" in p.parts], branch)
+
+    def test_bubblewrap_gets_the_ref_directory_never_refs_heads(self):
+        heads = (self.repo / ".git").resolve() / "refs" / "heads"
+        writable, _ = self._paths("bwrap", branch="task/ta-1")
+        self.assertIn(heads / "task", writable)
+        self.assertTrue((heads / "task").is_dir())
+        self.assertNotIn(heads, writable)
+        self.assertNotIn(heads, self._paths("bwrap", branch="flat")[0])
+
+    def test_a_checkout_that_is_not_linked_gets_nothing_under_git(self):
+        cwd = self.repo.resolve() / "src"
+        cwd.mkdir()
+        self.assertEqual(self._paths(workdir=cwd)[0], [])
+
+    def test_a_branch_name_cannot_climb_out_of_refs(self):
+        with self.assertRaises(worker.WorkerError):
+            self._paths(branch="../../config")
+
+    def test_a_worktree_pointed_at_another_repository_is_refused(self):
+        self._fake_cli([])
+        other = Path(self.tmp.name) / "other"
+        subprocess.run(["git", "init", "-q", str(other)], check=True, capture_output=True)
+        (self.wt / ".git").write_text(f"gitdir: {other / '.git'}\n")
+        with self.assertRaises(worker.WorkerError) as ctx:
+            self._launch()
+        self.assertIn("tampered", str(ctx.exception))
+        self.assertEqual(self._launch_dirs(), [])
+
+    def test_a_gate_cannot_move_the_branch_it_judges(self):
+        self._fake_cli([{"type": "text", "sessionID": "s",
+                         "part": {"text": json.dumps(STRUCTURED)}}], spawn_daemon=False)
+        self._launch(role="security-reviewer", actor="sec-1")
+        self.assertFalse([p for p in fake_wrap.policies[-1].writable if "refs" in Path(p).parts])
+
+
 class TestDenialsAreLogged(RenderedCase):
     def test_denials_become_events_before_the_verdict(self):
         self._fake_cli([DENIED_WRITE, DENIED_SECRET, DENIED_PUSH,
@@ -340,6 +518,8 @@ class TestDenialsAreLogged(RenderedCase):
             data = blocked[name][0]["data"]
             self.assertEqual((data["source"], data["target"]), ("opencode-permission", target))
             self.assertEqual(blocked[name][0]["task"], "T-1")
+        self.assertEqual([blocked[n][0]["data"]["rule"] for n in blocked],
+                         ["ownership", "secret-read", "force-push"])
         verdict = self._events("SECURITY_REVIEW_PASSED")[0]["seq"]
         self.assertTrue(all(ev[0]["seq"] < verdict for ev in blocked.values()))
         self.assertGreater(min(ev[0]["seq"] for ev in blocked.values()),
@@ -362,6 +542,21 @@ class TestSmoke(RenderedCase):
         self.assertRegex(out["record"]["guards_verified"], r"^\d{4}-\d\d-\d\d .*9\.9\.9$")
         self.assertEqual(len(fake_wrap.policies), 1)
         self.assertEqual((self.root / "config" / "harness.yaml").read_text(), before)
+        self.assertTrue(out["force_push_blocked"], out)
+        # A hostile project config was in the repo, and project config was off.
+        self.assertTrue(self._seen()["project_config"])
+        self.assertEqual(self._seen()["env"]["OPENCODE_DISABLE_PROJECT_CONFIG"], "1")
+        if sys.platform == "darwin":
+            self.assertTrue(out["checks"]["launch_services_blocked"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "LaunchServices is macOS's")
+    def test_an_app_that_escapes_through_launch_services_fails_the_smoke(self):
+        self.ls_blocked.return_value = False
+        self._fake_cli([DENIED_WRITE, DENIED_SECRET], write_allowed=True, spawn_daemon=False)
+        out = self._smoke()
+        self.assertFalse(out["checks"]["launch_services_blocked"])
+        self.assertFalse(out["pass"])
+        self.assertIsNone(out["record"])
 
     def test_a_cli_that_denied_nothing_does_not_pass(self):
         self._fake_cli([], write_allowed=True, spawn_daemon=False)
@@ -375,6 +570,49 @@ class TestSmoke(RenderedCase):
         with self.assertRaises(harness.HarnessError) as ctx:
             self._smoke()
         self.assertIn("no first-party login", str(ctx.exception))
+
+
+class TestLaunchServicesCheck(unittest.TestCase):
+    """The probe itself, with `open` faked: `sandboxed_opens` says whether the
+    wrapped call still gets the app launched."""
+
+    def _check(self, *, bare_opens=True, sandboxed_opens=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+
+            def run(argv, **kw):
+                if bare_opens if argv[0] == "/usr/bin/open" else sandboxed_opens:
+                    (base / "escaped").touch()
+                return subprocess.CompletedProcess(argv, 0)
+
+            with mock.patch.object(harnesses.subprocess, "run", side_effect=run), \
+                    mock.patch.object(harnesses, "LAUNCH_WAIT_S", 0.2):
+                return harnesses._launch_services_blocked(lambda a: ["sandbox", *a], base)
+
+    def test_blocked_only_when_the_bare_open_works_and_the_sandboxed_one_does_not(self):
+        self.assertTrue(self._check())
+        self.assertFalse(self._check(sandboxed_opens=True))
+        self.assertFalse(self._check(bare_opens=False))  # proves nothing: not a pass
+
+
+class TestForcePushIsReadFromTheTarget(unittest.TestCase):
+    def test_force_spellings(self):
+        flags = ("--force", "-f", "-uf", "--force-with-lease")
+        for command in (*(f"git push {f} origin b" for f in flags), "git -C x push origin +main"):
+            self.assertTrue(worker.is_force_push(command), command)
+        for command in ("git push origin main", "git commit -f", "git push; rm -f x"):
+            self.assertFalse(worker.is_force_push(command), command)
+
+    def test_the_verdict_reads_the_denied_target(self):
+        for target, want in ((DENIED_PUSH["part"]["state"]["input"]["command"], True),
+                             ("curl x", False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                events = Path(tmp) / ".company" / "events"
+                events.mkdir(parents=True)
+                (events / "events.jsonl").write_text(json.dumps(
+                    {"event": "BRANCH_GUARD_BLOCKED", "data": {"target": target}}) + "\n")
+                self.assertEqual(harnesses.smoke_verdict(Path(tmp), "")["force_push_blocked"],
+                                 want)
 
 
 class TestHarnessContract(unittest.TestCase):
@@ -404,8 +642,10 @@ class TestHarnessContract(unittest.TestCase):
         self.assertEqual((spec["output"], spec["guards"], spec["native_agent_loading"],
                           spec["outer_sandbox"], spec["native_trust"], spec["model_flag"]),
                          ("opencode-jsonl", "rendered", False, True, "none", "-m"))
-        # Recorded by the PM after the live smoke passed (27 Nov, docs/terminal-app/smoke/TA-05.md).
-        self.assertEqual(spec["guards_verified"], "2026-11-27 opencode 2.2.2")
+        # Riyan records it after the smoke; the 27 Nov line predates this sandbox.
+        self.assertNotIn("guards_verified", spec)
+        self.assertEqual(spec["refuse_project_paths"],
+                         ["opencode.json", "opencode.jsonc", ".opencode"])
         self.assertEqual(spec["model_map"], {"sonnet": "company/sonnet", "opus": "company/opus",
                                              "haiku": "company/haiku"})
         self.assertEqual(spec["provider_env"], {"key": "COMPANY_PROVIDER_KEY",
