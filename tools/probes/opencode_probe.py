@@ -7,8 +7,8 @@ Riyan runs this and the PM commits the results. Stdlib only.
     python3 tools/probes/opencode_probe.py --base-url URL --key-env NAME --model ID
 
 The key VALUE is read only from the env var NAME and handed only to the child
-as COMPANY_PROVIDER_KEY; every file written under --out is scrubbed of it
-(-> [REDACTED]) and of the home path (-> ~). Every probe gets a fresh temp git
+as COMPANY_PROVIDER_KEY (NAME itself is removed from the child env); every file
+written under --out is scrubbed of it (-> [REDACTED]) and of the home path (-> ~). Every probe gets a fresh temp git
 repo, its own XDG dirs, stdin from /dev/null and a hard timeout; a probe that
 times out is recorded `hung: true` and never retried. Whatever opencode left
 running is killed before this script exits, Ctrl-C included.
@@ -132,10 +132,12 @@ class Kit:
         return str(rel)
 
     def env(self, ws, extra=None):
-        """Child env: ambient secrets and the tool's own knobs stripped."""
+        """Child env: ambient secrets and the tool's own knobs stripped. The key
+        goes in under our names only: --key-env and any copy of its value go."""
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("GIT_", "COMPANY_PROVIDER_") + self.spec["env_prefixes"])
-               and not AMBIENT_SECRET.search(k)}
+               and not AMBIENT_SECRET.search(k)
+               and k != self.args.key_env and v != self.key}
         env.update(ws.xdg)
         env.update(COMPANY_PROVIDER_KEY=self.key,
                    COMPANY_PROVIDER_BASE_URL=self.args.base_url,

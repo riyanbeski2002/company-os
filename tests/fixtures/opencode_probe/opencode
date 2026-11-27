@@ -19,7 +19,8 @@ FAKE_LEAK_STANDALONE=1  `run --standalone` leaves a daemon too (cwd = the repo)
 FAKE_NOROUTE=1    `run --standalone` also fails with provider.no-route
 FAKE_OPENCODE_HANG_ON=TXT  sleeps forever if the prompt contains TXT
 FAKE_OPENCODE_EXIT=N       exit code of `run`
-FAKE_ENV_LOG=FILE          appends {"pwd": $PWD, "cwd": process cwd} of every `run`
+FAKE_ENV_LOG=FILE          appends {"pwd": $PWD, "cwd": process cwd, "key_vars": names of
+                           the env vars holding the key} of every `run`
 FAKE_RATE_LIMIT_ONCE=FILE  the first `run` (FILE absent) emits a provider.quota 429 error event
 FAKE_ARGV_LOG=FILE         appends the argv of every `run`, one JSON list per line
 FAKE_PS_REGISTRY=FILE      where the daemon is recorded for the fake `ps`/`lsof` beside this file
@@ -50,7 +51,9 @@ elif argv[:1] == ["run"]:
             log.write(json.dumps(argv) + "\n")
     if os.environ.get("FAKE_ENV_LOG"):
         with open(os.environ["FAKE_ENV_LOG"], "a") as log:
-            log.write(json.dumps({"pwd": os.environ.get("PWD"), "cwd": os.getcwd()}) + "\n")
+            key = os.environ.get("COMPANY_PROVIDER_KEY")
+            log.write(json.dumps({"pwd": os.environ.get("PWD"), "cwd": os.getcwd(),
+                                  "key_vars": sorted(k for k, v in os.environ.items() if v == key)}) + "\n")
     once = os.environ.get("FAKE_RATE_LIMIT_ONCE")
     if once and not os.path.exists(once):
         open(once, "w").close()

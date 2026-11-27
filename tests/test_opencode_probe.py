@@ -64,9 +64,11 @@ class FullRun(ProbeCase):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.out = Path(cls._tmp.name) / "out"
         cls.argv_log = Path(cls._tmp.name) / "argv.log"
+        cls.env_log = Path(cls._tmp.name) / "env.log"
         with mock.patch.dict(os.environ, {"PATH": f"{FIXTURES}{os.pathsep}{os.environ['PATH']}",
                                           "PROBE_TEST_KEY": KEY, "HOME": HOME,
                                           "FAKE_ARGV_LOG": str(cls.argv_log),
+                                          "FAKE_ENV_LOG": str(cls.env_log),
                                           "FAKE_PS_REGISTRY": str(Path(cls._tmp.name) / "ps-registry")}), \
                 mock.patch.object(op, "CPU_GAP", 0.2), mock.patch.object(op, "TERM_WAIT", 3), \
                 mock.patch.object(op, "sandbox_prefix", passthrough_sandbox), \
@@ -96,6 +98,12 @@ class FullRun(ProbeCase):
             for rel in probe["raw"]:
                 self.assertTrue((self.out / rel).is_file(), rel)
         self.assertTrue((self.out / "SUMMARY.md").is_file())
+
+    def test_key_reaches_every_run_only_as_company_provider_key(self):
+        runs = [json.loads(l) for l in self.env_log.read_text().splitlines()]
+        self.assertGreater(len(runs), 8)
+        for run in runs:
+            self.assertEqual(run["key_vars"], ["COMPANY_PROVIDER_KEY"])
 
     def test_binary_scan_feeds_p3c(self):
         tokens = self.by_id["P2"]["observations"]["env_tokens"]
@@ -424,6 +432,32 @@ class ProjectDir(ProbeCase):
         with mock.patch.dict(os.environ, {"PWD": "/elsewhere"}):
             self.assertEqual(self.kit().env(ws)["PWD"], "/tmp/some/repo")
             self.assertEqual(self.kit().env(ws, {"X": "1"})["PWD"], "/tmp/some/repo")
+
+
+class KeyEnv(ProbeCase):
+    """The key reaches the child under the probe's own name and no other."""
+
+    def env_for(self, name, extra):
+        ws = mock.Mock(repo=Path("/tmp/some/repo"), xdg={})
+        with mock.patch.dict(os.environ, {name: KEY, **extra}):
+            args = op.parse_args("t", "t", ["--base-url", "http://localhost:3001/v1", "--key-env", name,
+                                            "--model", "m", "--out", str(self.out)], "x")
+            return op.Kit(args, op.SPEC).env(ws)
+
+    def test_key_env_is_removed_whatever_its_name(self):
+        # FREELLM_KEY is the documented name; the ambient-secret filter does not match it
+        for name in ("FREELLM_KEY", "my_provider", "PROBE_API_KEY", "COMPANY_PROVIDER_KEY"):
+            env = self.env_for(name, {})
+            self.assertEqual(env["COMPANY_PROVIDER_KEY"], KEY, name)
+            self.assertEqual([k for k, v in env.items() if v == KEY and k != "PROBE_TEST_KEY"],
+                             ["COMPANY_PROVIDER_KEY"], name)
+            if name != "COMPANY_PROVIDER_KEY":
+                self.assertNotIn(name, env)
+
+    def test_a_copy_of_the_key_under_another_name_is_removed(self):
+        env = self.env_for("FREELLM_KEY", {"SAME_VALUE_COPY": KEY, "UNRELATED": "kept"})
+        self.assertEqual([k for k, v in env.items() if v == KEY], ["COMPANY_PROVIDER_KEY"])
+        self.assertEqual(env["UNRELATED"], "kept")
 
 
 class RateLimit(ProbeCase):

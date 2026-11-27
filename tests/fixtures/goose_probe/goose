@@ -99,6 +99,8 @@ elif argv[:1] == ["run"]:
                               "command": " ".join(cmd), "cwd": os.getcwd()}) + "\n")
     env = {k: os.environ.get(k) for k in ("GOOSE_TELEMETRY_OFF", "GOOSE_MODE", "GOOSE_PATH_ROOT", "HOME",
                                           "GOOSE_PROVIDER", "GOOSE_MODEL", "OPENAI_HOST", "OPENAI_BASE_PATH")}
+    key = os.environ.get("COMPANY_PROVIDER_KEY")
+    env["key_vars"] = sorted(k for k, v in os.environ.items() if v == key)
     say("PONG" if "PONG" in prompt else "fake reply")
     say(f"key={os.environ.get('OPENAI_API_KEY')} also={os.environ.get('COMPANY_PROVIDER_KEY')}")
     say("env=" + json.dumps(env))

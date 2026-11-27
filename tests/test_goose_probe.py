@@ -107,6 +107,13 @@ class FullRun(unittest.TestCase):
         for var in ("HOME", "GOOSE_PATH_ROOT"):
             self.assertIn("company-probe-", env[var])
 
+    def test_key_reaches_goose_only_under_the_two_provider_names(self):
+        text = (self.out / "G5" / "stream.jsonl").read_text()
+        env = json.loads(next(json.loads(l)["message"]["content"][0]["text"][4:]
+                              for l in text.splitlines() if '"env=' in l))
+        # COMPANY_PROVIDER_KEY (the harness) and OPENAI_API_KEY (goose's openai provider)
+        self.assertEqual(env["key_vars"], ["COMPANY_PROVIDER_KEY", "OPENAI_API_KEY"])
+
     def test_no_secret_under_out(self):
         files = [p for p in self.out.rglob("*") if p.is_file()]
         self.assertGreater(len(files), 8)
