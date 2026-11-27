@@ -78,9 +78,12 @@ def build(engine: str, root: Path, environ=None) -> tuple[list[str], dict, list[
         if engine == "opencode" and spec["_name"] == providers.NATIVE:
             die("opencode has no login of its own: route company-pm to a provider in "
                 "providers.yaml (or register FreeLLMAPI), then run the installer.", 1)
-        problems = providers.native_problems(harness_spec, environ, Path.cwd(), Path.home())
-        if problems:
-            die("; ".join(problems), 1)
+        # `native_trust: none` only says the engine has no login of its own,
+        # which a PM routed to a provider never uses.
+        if spec["_name"] == providers.NATIVE or harness_spec.get("native_trust") != "none":
+            problems = providers.native_problems(harness_spec, environ, Path.cwd(), Path.home())
+            if problems:
+                die("; ".join(problems), 1)
         providers.check_eligibility(spec, root)
         env, remove = _provider_env(engine, spec, harness_spec)
     except (providers.ProviderError, harness.HarnessError, machine.MachineError) as exc:
@@ -92,9 +95,13 @@ def build(engine: str, root: Path, environ=None) -> tuple[list[str], dict, list[
         pm_json = opencode_engine.pm_json_path(machine.home())
         if not pm_json.exists():
             die(f"{pm_json} does not exist: run the installer's engine wiring first.", 1)
-        argv = ["opencode", "--agent", ROLE]
+        # Only `mini` takes --agent. Without --standalone opencode attaches to the
+        # shared background service, which never sees this launch's env.
+        argv = ["opencode", "mini", "--standalone", "--agent", ROLE]
         # opencode resolves its project from PWD, not cwd.
-        env = {**env, "OPENCODE_CONFIG": str(pm_json), "PWD": os.getcwd()}
+        env = {**env, **opencode_engine.PM_ENV, "OPENCODE_CONFIG": str(pm_json),
+               "PWD": os.getcwd()}
+        remove = [*remove, *opencode_engine.PM_STRIP_ENV]
     else:  # codex
         argv = ["codex", "-c", _codex_hook_layer(harness_spec),
                 harness.load_persona(PLUGIN_ROOT, ROLE)]
