@@ -4,6 +4,7 @@ the only thing that lets a free_tier provider launch for this repo."""
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -44,7 +45,9 @@ class ConsentCase(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith("COMPANY_")}
         env["COMPANY_HOME"] = str(base / "chome")
         patches = [mock.patch.dict(os.environ, env, clear=True),
-                   mock.patch.object(providers, "FREE_TIER_NOTICE", self.notice)]
+                   mock.patch.object(providers, "FREE_TIER_NOTICE", self.notice),
+                   # a person at a terminal; TestConsentNeedsATerminal covers the rest
+                   mock.patch.object(consent, "_at_terminal", return_value=True)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -204,6 +207,54 @@ class TestVerb(ConsentCase):
         args = parser.parse_args(["consent", "free-tier", "--provider", "x", "--revoke"])
         self.assertEqual((args.provider, args.revoke), ("x", True))
         self.assertIs(args.fn, consent.cmd_consent_free_tier)
+
+
+# Captured before ConsentCase patches it out.
+AT_TERMINAL = consent._at_terminal
+
+
+class TestConsentNeedsATerminal(ConsentCase):
+    def with_streams(self, stdin_tty, stdout_tty):
+        stdin = mock.Mock(**{"isatty.return_value": stdin_tty})
+        stdout = io.StringIO()
+        stdout.isatty = lambda: stdout_tty
+        asked = []
+        args = types.SimpleNamespace(root=str(self.root), provider=None, revoke=False,
+                                     project="p", actor=None)
+        with mock.patch.object(consent, "_at_terminal", AT_TERMINAL), \
+                mock.patch.object(sys, "stdin", stdin), \
+                contextlib.redirect_stdout(stdout), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as ctx:
+            consent.cmd_consent_free_tier(args, input_fn=lambda: asked.append(1) or "yes")
+        return ctx.exception.code, len(asked)
+
+    def test_either_end_off_a_terminal_is_refused_before_asking(self):
+        for ttys in ((False, True), (True, False), (False, False)):
+            with self.subTest(stdin_stdout=ttys):
+                self.assertEqual(self.with_streams(*ttys), (2, 0))
+        self.assertEqual(self.consents(), [])
+
+    def test_both_ends_on_a_terminal_may_agree(self):
+        self.assertEqual(self.with_streams(True, True), (0, 1))
+        self.eligible()
+
+    def test_a_closed_or_missing_stdin_is_not_a_terminal(self):
+        closed = io.StringIO()
+        closed.close()
+        for stdin in (None, closed):
+            with mock.patch.object(sys, "stdin", stdin):
+                self.assertFalse(AT_TERMINAL())
+
+    def test_yes_piped_into_the_real_cli_records_nothing(self):
+        result = subprocess.run(
+            [sys.executable, str(HERE.parent / "tools" / "company" / "cli.py"),
+             "--root", str(self.root), "consent", "free-tier", "--provider", "freeA",
+             "--project", "p"],
+            input="yes\n", capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("needs a person at a terminal", result.stderr)
+        self.assertEqual(self.consents(), [])
 
 
 class TestWorkerCannotSpoolConsent(ConsentCase):
