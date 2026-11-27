@@ -339,6 +339,75 @@ class _GitCommitSecret:
         return None
 
 
+class _HookSkip:
+    """A RULES entry, worker sessions only: a git command that skips the
+    repo's hooks (`commit --no-verify`/`-n`, `-c core.hooksPath=...`,
+    `git config core.hooksPath`). The pre-commit hook runs the suite; TA-02
+    (26 Nov) committed with --no-verify when it failed. Judged on the git
+    command's own words, so a message that mentions -n is not a skip."""
+
+    _SKIPS_HOOKS = {"commit", "merge", "am", "rebase", "cherry-pick", "revert"}
+    _COMMIT_VALUE_FLAGS = set("mFCct")
+
+    def search(self, command: str):
+        if not os.environ.get("COMPANY_TASK"):
+            return None  # the PM and advisors are not restricted
+        for seg in _segments(command):
+            try:
+                lex = shlex.shlex(seg, posix=True, punctuation_chars=True)
+                lex.whitespace_split = True
+                words = list(lex)
+            except ValueError:  # unbalanced quote: judge the raw words
+                words = seg.split()
+            hit = self._judge(words)
+            if hit:
+                return hit
+        return None
+
+    def _judge(self, words: list[str]):
+        starts = [i for i, w in enumerate(words) if w == "git" or w.endswith("/git")]
+        for i in starts:
+            j = i + 1
+            while j < len(words) and words[j].startswith("-"):
+                opt = words[j]
+                if opt in ("-c", "-C") and j + 1 < len(words):
+                    if opt == "-c" and words[j + 1].lower().startswith("core.hookspath"):
+                        return opt
+                    j += 2
+                    continue
+                if opt.startswith("-c") and opt[2:].lower().startswith("core.hookspath"):
+                    return opt
+                j += 1
+            if j >= len(words):
+                continue
+            sub, args = words[j], words[j + 1:]
+            if sub == "config" and any(a.lower() == "core.hookspath" for a in args):
+                return sub
+            if sub not in self._SKIPS_HOOKS:
+                continue
+            skip_next = False
+            for a in args:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if a in ("--message", "--file", "--reuse-message", "--reedit-message",
+                         "--template", "--author", "--date", "--cleanup"):
+                    skip_next = True
+                    continue
+                if a == "--no-verify":
+                    return a
+                if sub == "commit" and re.fullmatch(r"-[A-Za-z]+", a):
+                    for k, ch in enumerate(a[1:]):
+                        if ch == "n":
+                            return a
+                        if ch in self._COMMIT_VALUE_FLAGS:
+                            skip_next = k == len(a) - 2  # value is the next word
+                            break
+                if a in ("&&", "||", "|", ";"):
+                    break
+        return None
+
+
 class _SymlinkEscape:
     """A RULES entry, worker sessions only: a symlink whose target is outside
     the worktree. Incident: a sandboxed worker that could not `pnpm install`
@@ -437,7 +506,61 @@ DB_RULES: list[tuple] = [
      "destructive database operation (docker compose down -v deletes database volumes)"),
 ]
 RULES += DB_RULES
+
+
+class _OutsideQuotedArg:
+    """A RULES pattern that does not fire on text quoted as an argument to a
+    command that won't execute it: a commit message naming a forbidden
+    command, or a `company run --why "..."` describing what a probe tried
+    (27 Nov: three launches and three worker commands blocked this way). A
+    match inside quotes still counts where the segment's command runs its
+    arguments as code (sh -c, eval, python -c, ssh, ...)."""
+
+    _EXECUTES = re.compile(
+        r"^(?:sudo|env|nohup|time|xargs|eval|exec|ssh|watch|timeout|"
+        r"(?:ba|z|da|k)?sh|python[\d.]*|node|perl|ruby|deno|bun|npx|pnpm|yarn)$")
+    _ASSIGN = re.compile(r"^\w+=")
+
+    def __init__(self, pattern: re.Pattern[str]):
+        self.pattern = pattern
+
+    def _command_word(self, seg: str) -> str:
+        for word in seg.replace("(", " ").replace("{", " ").split():
+            if self._ASSIGN.match(word) or word in ("!", "then", "do", "else", "if"):
+                continue
+            return word.rsplit("/", 1)[-1]
+        return ""
+
+    # Quoted text piped into an interpreter runs: `echo "..." | sh`.
+    _PIPED_INTO = re.compile(
+        r"\|\s*(?:\S*/)?(?:(?:ba|z|da|k)?sh|eval|xargs|python[\d.]*|node|perl|ruby)\b")
+
+    def _inert_spans(self, seg: str) -> list[tuple[int, int]]:
+        """Quoted spans the shell passes on as plain text: single quotes, and
+        double quotes with no command substitution inside."""
+        return [m.span() for m in _QUOTED.finditer(seg)
+                if m.group(0)[0] == "'" or not ("$(" in m.group(0) or "`" in m.group(0))]
+
+    def search(self, command: str):
+        for seg in _segments(command):
+            executes = bool(self._EXECUTES.match(self._command_word(seg))) or \
+                bool(self._PIPED_INTO.search(_QUOTED.sub(" ", seg)))
+            spans = [] if executes else self._inert_spans(seg)
+            for m in self.pattern.finditer(seg):
+                if not any(a <= m.start() and m.end() <= b for a, b in spans):
+                    return m
+        return None
+
+
+# Rules whose command is a plain git/read-tool invocation: judged outside
+# quoted arguments. The rest keep matching the raw command line.
+RULES[:] = [
+    (_OutsideQuotedArg(p) if isinstance(p, re.Pattern) and (
+        "push" in lbl or lbl.startswith("reading a secret")) else p, lbl)
+    for p, lbl in RULES]
 RULES.append((_GitCommitSecret(), "committing a secret or environment file"))
+RULES.append((_HookSkip(), "skipping the repo's git hooks (--no-verify / core.hooksPath): "
+               "the pre-commit hook is the suite; if it fails, report blocked"))
 RULES.append((_SymlinkEscape(),
               "symlink leaving the worktree: a later install or cleanup in the worktree "
               "would act on the target (install the dependency in the worktree, or stop "

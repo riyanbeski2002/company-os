@@ -103,6 +103,8 @@ class InitDoesNotListSecretsForWorktrees(unittest.TestCase):
             lines = inc.read_text().split() if inc.exists() else []
             self.assertNotIn(".env", lines)
             self.assertNotIn(".env.local", lines)
+            # workers' spooled events are runtime state, never committed
+            self.assertIn(".company/outbox/", (repo / ".gitignore").read_text().split())
 
 
 class RunWaitsForALiveDependency(unittest.TestCase):

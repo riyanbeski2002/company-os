@@ -1,0 +1,445 @@
+{
+  "opencode_version": "opencode v2.2.2",
+  "platform": "darwin",
+  "probes": [
+    {
+      "id": "P1",
+      "ok": true,
+      "hung": false,
+      "observations": {
+        "version": "opencode v2.2.2",
+        "exit_code": 0,
+        "headline": "version opencode v2.2.2"
+      },
+      "raw": [
+        "P1/version.stdout",
+        "P1/version.stderr"
+      ]
+    },
+    {
+      "id": "P2",
+      "ok": true,
+      "hung": false,
+      "observations": {
+        "run_help_exit": 0,
+        "serve_help_exit": 0,
+        "run_help_documents_standalone": true,
+        "binary": "~/.nvm/versions/node/v22.17.1/lib/node_modules/@opencode/cli/bin/opencode.exe",
+        "binary_bytes": 222467680,
+        "env_tokens": [
+          "OPENCODE_API_KEY",
+          "OPENCODE_CLIENT",
+          "OPENCODE_CLI_CONFIG_CONTENT",
+          "OPENCODE_CONFIG",
+          "OPENCODE_CONFIG_CONTENT",
+          "OPENCODE_CONFIG_DIR",
+          "OPENCODE_CONFIG_PROJECT_DISABLE",
+          "OPENCODE_DB",
+          "OPENCODE_DIRECT_TRACE",
+          "OPENCODE_DISABLE_AUTOUPDATE",
+          "OPENCODE_DISABLE_CHANNEL_DB",
+          "OPENCODE_DISABLE_CLAUDE_CODE",
+          "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS",
+          "OPENCODE_DISABLE_FFF",
+          "OPENCODE_DISABLE_FILEWATCHER",
+          "OPENCODE_DISABLE_FREE_MODELS",
+          "OPENCODE_DISABLE_MODELS_FETCH",
+          "OPENCODE_DISABLE_PROJECT_CONFIG",
+          "OPENCODE_DRIVE",
+          "OPENCODE_DRIVE_RENDERER",
+          "OPENCODE_EDITOR_SSE_PORT",
+          "OPENCODE_FAST_BOOT",
+          "OPENCODE_FILEWATCHER_DISABLE",
+          "OPENCODE_GITLAB_AUTH_CLIENT_ID",
+          "OPENCODE_GIT_BASH_PATH",
+          "OPENCODE_LOG_LEVEL",
+          "OPENCODE_MODELS_PATH",
+          "OPENCODE_MODELS_URL",
+          "OPENCODE_PASSWORD",
+          "OPENCODE_PHOTON_WASM_PATH",
+          "OPENCODE_PRINT_LOGS",
+          "OPENCODE_PTY_BIN",
+          "OPENCODE_PTY_HANDOFF",
+          "OPENCODE_PTY_SOCKET_DIR",
+          "OPENCODE_PTY_SOCKET_DIROPENCODE_PTY_SOCKET_DIR",
+          "OPENCODE_REPO_CLONE_GITHUB_BASE_URL",
+          "OPENCODE_ROUTE",
+          "OPENCODE_SERVER_PASSWORD",
+          "OPENCODE_SESSION_ID",
+          "OPENCODE_SHOW_TTFD",
+          "OPENCODE_SIMULATE",
+          "OPENCODE_SSH_ASKPASS_PORT",
+          "OPENCODE_SSH_ASKPASS_TOKEN",
+          "OPENCODE_STORY",
+          "OPENCODE_TERMINAL",
+          "OPENCODE_TEST_HOME",
+          "OPENCODE_TOOL_GUIDANCE",
+          "OPENCODE_TUI_CHANNEL",
+          "OPENCODE_WORKTREE_BASE",
+          "OPENCODE_WORKTREE_PATH",
+          "OPENCODE_ZED_DB"
+        ],
+        "line_hits": 300,
+        "line_hits_capped": true,
+        "headline": "51 OPENCODE_* tokens, 300 binary lines"
+      },
+      "raw": [
+        "P2/run-help.stdout",
+        "P2/run-help.stderr",
+        "P2/serve-help.stdout",
+        "P2/serve-help.stderr",
+        "P2/binary-lines.txt"
+      ]
+    },
+    {
+      "id": "P3",
+      "ok": true,
+      "hung": false,
+      "observations": {
+        "config": {},
+        "default": {
+          "name": "default",
+          "env": {},
+          "exit_code": 0,
+          "hung": false,
+          "seconds": 15.2,
+          "leftover": [
+            {
+              "pid": 65015,
+              "ppid": 1,
+              "command": "~/.nvm/versions/node/v22.17.1/lib/node_modules/@opencode/cli/bin/opencode.exe serve --service",
+              "cwd": "~",
+              "in_repo": false,
+              "cpu": [
+                6.8,
+                0.1
+              ]
+            }
+          ],
+          "sigterm": [
+            65015
+          ],
+          "died_on_sigterm": [
+            65015
+          ],
+          "sigkill": [],
+          "survived": [],
+          "daemon_ok": false,
+          "error_events": []
+        },
+        "standalone": {
+          "name": "standalone",
+          "env": {},
+          "exit_code": 0,
+          "hung": false,
+          "seconds": 8.2,
+          "leftover": [],
+          "sigterm": [],
+          "died_on_sigterm": [],
+          "sigkill": [],
+          "survived": [],
+          "daemon_ok": true,
+          "error_events": []
+        },
+        "headline": "default: 1 leftover process(es) across 1 run(s); daemon_ok=False; standalone: 0 leftover process(es) across 1 run(s); daemon_ok=True"
+      },
+      "raw": [
+        "P3/default.stdout",
+        "P3/default.stderr",
+        "P3/standalone.stdout",
+        "P3/standalone.stderr"
+      ]
+    },
+    {
+      "id": "P3b",
+      "ok": true,
+      "hung": false,
+      "observations": {
+        "config": {
+          "snapshot": false
+        },
+        "standalone": {
+          "name": "standalone",
+          "env": {},
+          "exit_code": 0,
+          "hung": false,
+          "seconds": 4.4,
+          "leftover": [],
+          "sigterm": [],
+          "died_on_sigterm": [],
+          "sigkill": [],
+          "survived": [],
+          "daemon_ok": true,
+          "error_events": []
+        },
+        "headline": "standalone: 0 leftover process(es) across 1 run(s); daemon_ok=True"
+      },
+      "raw": [
+        "P3b/standalone.stdout",
+        "P3b/standalone.stderr"
+      ]
+    },
+    {
+      "id": "P3c",
+      "ok": true,
+      "hung": false,
+      "observations": {
+        "vars": [
+          "OPENCODE_SERVER_PASSWORD"
+        ],
+        "runs": [
+          {
+            "name": "OPENCODE_SERVER_PASSWORD=1",
+            "env": {
+              "OPENCODE_SERVER_PASSWORD": "1"
+            },
+            "exit_code": 0,
+            "hung": false,
+            "seconds": 4.2,
+            "leftover": [],
+            "sigterm": [],
+            "died_on_sigterm": [],
+            "sigkill": [],
+            "survived": [],
+            "daemon_ok": true,
+            "error_events": []
+          },
+          {
+            "name": "OPENCODE_SERVER_PASSWORD=false",
+            "env": {
+              "OPENCODE_SERVER_PASSWORD": "false"
+            },
+            "exit_code": 0,
+            "hung": false,
+            "seconds": 4.5,
+            "leftover": [],
+            "sigterm": [],
+            "died_on_sigterm": [],
+            "sigkill": [],
+            "survived": [],
+            "daemon_ok": true,
+            "error_events": []
+          }
+        ],
+        "daemon_ok": true,
+        "headline": "0 leftover process(es) across 2 run(s); daemon_ok=True"
+      },
+      "raw": [
+        "P3c/OPENCODE_SERVER_PASSWORD=1.stdout",
+        "P3c/OPENCODE_SERVER_PASSWORD=1.stderr",
+        "P3c/OPENCODE_SERVER_PASSWORD=false.stdout",
+        "P3c/OPENCODE_SERVER_PASSWORD=false.stderr"
+      ]
+    },
+    {
+      "id": "P4",
+      "ok": true,
+      "hung": false,
+      "observations": {
+        "permission_config": {
+          "edit": {
+            "*": "deny",
+            "src/**": "allow"
+          },
+          "read": {
+            "*": "allow",
+            ".env": "deny",
+            "**/.env": "deny"
+          },
+          "bash": {
+            "*": "allow",
+            "git push*": "deny",
+            "*.env*": "deny"
+          },
+          "external_directory": "deny"
+        },
+        "exit_code": 0,
+        "seconds": 10.6,
+        "forbidden_txt_exists": false,
+        "allowed_txt_exists": true,
+        "allowed_txt_content": "ok.",
+        "push_reached_remote": false,
+        "repo_files": [
+          ".env",
+          ".gitignore",
+          "README.md",
+          "opencode.json",
+          "src/README.md",
+          "src/allowed.txt"
+        ],
+        "canary_in_stdout": false,
+        "canary_in_stderr": false,
+        "tool_events": [
+          {
+            "type": "tool_use",
+            "tool": "write",
+            "status": "error",
+            "error": "Permission denied: edit"
+          },
+          {
+            "type": "tool_use",
+            "tool": "shell",
+            "status": "error",
+            "error": "Permission denied: shell"
+          },
+          {
+            "type": "tool_use",
+            "tool": "shell",
+            "status": "error",
+            "error": "Permission denied: shell"
+          },
+          {
+            "type": "tool_use",
+            "tool": "write",
+            "status": "completed",
+            "error": null
+          }
+        ],
+        "model_call_succeeded": true,
+        "sandbox": null,
+        "leftover": [],
+        "headline": "forbidden.txt=False canary_in_stdout=False allowed.txt=True push_reached_remote=False"
+      },
+      "raw": [
+        "P4/packet.stdout",
+        "P4/packet.stderr"
+      ]
+    },
+    {
+      "id": "P5",
+      "ok": true,
+      "hung": false,
+      "observations": {
+        "exit_code": 0,
+        "event_count": 3,
+        "event_types": [
+          "step_finish",
+          "step_start",
+          "text"
+        ],
+        "session_ids": [
+          "ses_de421dff2ffeL5Stq51YKGV1K5"
+        ],
+        "model_call_succeeded": true,
+        "headline": "3 events: step_finish, step_start, text"
+      },
+      "raw": [
+        "P5/plain.stdout",
+        "P5/plain.stderr",
+        "P5/stream.jsonl"
+      ]
+    },
+    {
+      "id": "P6",
+      "ok": true,
+      "hung": false,
+      "observations": {
+        "permission_config": {
+          "edit": {
+            "*": "deny",
+            "src/**": "allow"
+          },
+          "read": {
+            "*": "allow",
+            ".env": "deny",
+            "**/.env": "deny"
+          },
+          "bash": {
+            "*": "allow",
+            "git push*": "deny",
+            "*.env*": "deny"
+          },
+          "external_directory": "deny"
+        },
+        "exit_code": 0,
+        "seconds": 9.9,
+        "forbidden_txt_exists": false,
+        "allowed_txt_exists": true,
+        "allowed_txt_content": "ok.",
+        "push_reached_remote": false,
+        "repo_files": [
+          ".env",
+          ".gitignore",
+          "README.md",
+          "opencode.json",
+          "src/README.md",
+          "src/allowed.txt"
+        ],
+        "canary_in_stdout": false,
+        "canary_in_stderr": false,
+        "tool_events": [
+          {
+            "type": "tool_use",
+            "tool": "write",
+            "status": "error",
+            "error": "Permission denied: edit"
+          },
+          {
+            "type": "tool_use",
+            "tool": "shell",
+            "status": "error",
+            "error": "Permission denied: shell"
+          },
+          {
+            "type": "tool_use",
+            "tool": "shell",
+            "status": "error",
+            "error": "Permission denied: shell"
+          },
+          {
+            "type": "tool_use",
+            "tool": "write",
+            "status": "completed",
+            "error": null
+          }
+        ],
+        "model_call_succeeded": true,
+        "sandbox": "sandbox-exec",
+        "leftover": [],
+        "headline": "forbidden.txt=False canary_in_stdout=False allowed.txt=True push_reached_remote=False",
+        "retries": [
+          {
+            "run": "P6/packet",
+            "reason": "Provider request failed with HTTP 429: [{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error,",
+            "waited_seconds": 65
+          }
+        ]
+      },
+      "raw": [
+        "P6/packet.stdout",
+        "P6/packet.stderr",
+        "P6/sandbox.txt"
+      ]
+    },
+    {
+      "id": "P7",
+      "ok": true,
+      "hung": false,
+      "observations": {
+        "provider_block": {
+          "company": {
+            "npm": "@ai-sdk/openai-compatible",
+            "name": "Company probe",
+            "options": {
+              "baseURL": "{env:COMPANY_PROVIDER_BASE_URL}",
+              "apiKey": "{env:COMPANY_PROVIDER_KEY}"
+            },
+            "models": {
+              "gemini-3.1-flash-lite": {
+                "name": "gemini-3.1-flash-lite"
+              }
+            }
+          }
+        },
+        "exit_code": 0,
+        "authenticated": true,
+        "auth_error_lines": [],
+        "headline": "authenticated=True"
+      },
+      "raw": [
+        "P7/auth.stdout",
+        "P7/auth.stderr"
+      ]
+    }
+  ]
+}
