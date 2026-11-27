@@ -1084,7 +1084,6 @@ def _reap_group(proc: subprocess.Popen) -> None:
 # in a per-launch directory that is deleted when the launch ends.
 # ---------------------------------------------------------------------------
 
-_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 # Set on every opencode process, after strip_env. A repo's own opencode.json or
 # .opencode/ loads after OPENCODE_CONFIG, so it would override the rendered
 # policy (and could redirect the provider or run plugins). 2.2.2 reads
@@ -1095,7 +1094,11 @@ _OPENCODE_ENV = {"OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG_PROJEC
 # Credential stores under $HOME no worker's shell has business reading.
 _HOME_CREDENTIALS = (".ssh", ".aws", ".gnupg", ".config/gh", ".git-credentials", ".netrc",
                      ".npmrc", ".kube", ".config/gcloud", ".codex", ".claude", ".claude.json",
-                     ".local/share/opencode", ".config/opencode")
+                     ".local/share/opencode", ".config/opencode",
+                     # Docker's logins and per-user control sockets; the Linux keyring.
+                     ".docker", ".colima", ".local/share/keyrings")
+# A proxy outside the sandbox's private network (bubblewrap) can't be reached.
+_PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
 # `open`, Apple Events and launchd jobs all start processes outside the sandbox.
 _SEATBELT_NO_ESCAPE = "(deny lsopen)\n(deny appleevent-send)\n(deny job-creation)\n"
 # opencode --standalone binds a private server on an ephemeral localhost port and
@@ -1206,9 +1209,22 @@ def _provider_network(base_url: str | None) -> tuple[str, tuple]:
     """A provider on this machine (FreeLLMAPI) is the only host its worker needs:
     loopback on that port. Anywhere else, the endpoint is not ours to name."""
     parts = urlparse(base_url or "")
-    if parts.hostname in _LOOPBACK_HOSTS:
+    if parts.hostname in sandboxrun.LOOPBACK_HOSTS:
         return "loopback", (parts.port or (443 if parts.scheme == "https" else 80),)
     return "all", ()
+
+
+def _provider_relay(base_url: str | None) -> sandboxrun.Relay:
+    """bubblewrap's private network reaches the provider, and only it, through this."""
+    parts = urlparse(base_url or "")
+    if not parts.hostname:
+        raise WorkerError("this sandbox's network reaches only the provider, and the "
+                          "provider declares no base_url: add one to providers.yaml")
+    try:
+        return sandboxrun.Relay(parts.hostname,
+                                parts.port or (443 if parts.scheme == "https" else 80))
+    except (OSError, ValueError) as exc:
+        raise WorkerError(f"cannot forward the provider into the sandbox: {exc}") from None
 
 
 def _commands(pids) -> dict[int, str]:
@@ -1329,35 +1345,46 @@ class RenderedLaunch:
                 parent = parent.parent
         self.anchors = list(dict.fromkeys([self.workdir, *anchors]))
         network, ports = _provider_network(provider.get("base_url"))
+        # Never the key: the config names COMPANY_PROVIDER_KEY, the worker's env carries it.
+        config = json.dumps(opencode_config.render(
+            task, allowed_tools, provider_spec=provider,
+            authority_table=authority.load(company_root),
+            secret_globs=pathrules.SECRET_GLOBS, models=provider.get("models") or {}))
+        # bubblewrap gives the worker its own /tmp: the host's holds control sockets.
+        scratch = () if backend == "bwrap" else (Path(tempfile.gettempdir()),)
+        relay = _provider_relay(provider.get("base_url")) if backend == "bwrap" else None
         self.policy = sandboxrun.Policy(
-            writable=(self.workdir, *git_writable, Path(outbox_dir), self.dir,
-                      Path(tempfile.gettempdir())),
+            writable=(self.workdir, *git_writable, Path(outbox_dir), self.dir, *scratch),
             deny_write=(*git_deny, company_root / "events", *self.secrets),
             deny_read=(*_credential_stores(company_root), *self.secrets),
-            network=network, loopback_ports=ports)
+            network=network, loopback_ports=ports,
+            readable=(main, PLUGIN_ROOT), relay=relay)
         self.sandbox = sandboxrun.describe(self.policy, backend)
         # Last, so a refusal above leaves no launch directory behind.
         for name in ("config", "data", "state", "cache"):
             (self.dir / "xdg" / name).mkdir(parents=True)
-        # Never the key: the config names COMPANY_PROVIDER_KEY, the worker's env carries it.
-        self.config_path.write_text(json.dumps(opencode_config.render(
-            task, allowed_tools, provider_spec=provider,
-            authority_table=authority.load(company_root),
-            secret_globs=pathrules.SECRET_GLOBS, models=provider.get("models") or {})))
+        self.config_path.write_text(config)
 
     @property
     def started_data(self) -> dict:
         confined = self.sandbox["network_confined"]
+        relay = self.policy.relay
+        # Seatbelt confines to this machine, where every local port is reachable;
+        # bubblewrap to the provider alone.
+        reach = f"{relay.host}:{relay.port}" if relay else "localhost:any"
         return {"sandbox": self.sandbox["backend"], "network_confined": confined,
-                # Confined means off this machine: every local port is reachable.
-                **({"network": "localhost:any"} if confined else {})}
+                **({"network": reach} if confined else {})}
 
     def env(self, env: dict) -> dict:
         """`env` with opencode pointed at this launch's own config and state,
         never the user's ~/.config/opencode. PWD too: opencode finds its
         project from PWD, not from the cwd."""
         xdg = self.dir / "xdg"
-        return {**env, **_OPENCODE_ENV, "PWD": str(self.workdir),
+        private = {}
+        if self.sandbox["backend"] == "bwrap":
+            env = {k: v for k, v in env.items() if k.upper() not in _PROXY_VARS}
+            private = {"TMPDIR": "/tmp"}
+        return {**env, **private, **_OPENCODE_ENV, "PWD": str(self.workdir),
                 "OPENCODE_CONFIG": str(self.config_path),
                 "XDG_CONFIG_HOME": str(xdg / "config"), "XDG_DATA_HOME": str(xdg / "data"),
                 "XDG_STATE_HOME": str(xdg / "state"), "XDG_CACHE_HOME": str(xdg / "cache")}
@@ -1369,8 +1396,9 @@ class RenderedLaunch:
         return wrapped
 
     def _seatbelt_rules(self) -> str:
-        """What sandboxrun.Policy cannot say. bubblewrap needs none of it: its
-        mounts follow a renamed directory, and it has no LaunchServices."""
+        """The opencode launch's own rules, past what sandboxrun.Policy says.
+        bubblewrap needs none of them: its mounts follow a renamed directory,
+        and it has no LaunchServices."""
         rules = _SEATBELT_NO_ESCAPE
         rules += "".join(f'(deny file-link file-clone (subpath "{p}"))\n' for p in self.secrets)
         rules += "".join(f'(deny file-write-unlink (literal "{os.path.realpath(p)}"))\n'
@@ -1406,6 +1434,8 @@ class RenderedLaunch:
                       "target": target, "path": target, "message": denial.get("message")}))
 
     def cleanup(self) -> None:
+        if self.policy.relay:
+            self.policy.relay.close()
         _remove_tree(self.dir)
 
 

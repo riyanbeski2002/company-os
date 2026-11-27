@@ -372,6 +372,22 @@ harnesses:
       - GH_TOKEN
       - GITHUB_TOKEN
       - GIT_ASKPASS
+      # Addresses of control sockets, which run commands outside the sandbox.
+      # The sandbox is what blocks them; this stops advertising them.
+      - TMUX
+      - TMUX_PANE
+      - TMUX_TMPDIR
+      - STY
+      - DBUS_SESSION_BUS_ADDRESS
+      - DBUS_SYSTEM_BUS_ADDRESS
+      - WSL_INTEROP
+      - WSL_DISTRO_NAME
+      - WSLENV
+      - DOCKER_HOST
+      - XDG_RUNTIME_DIR
+      - WAYLAND_DISPLAY
+      - PULSE_SERVER
+      - PIPEWIRE_REMOTE
     # Capability states from the probe, not from memory; UNKNOWN where it did
     # not exercise the feature.
     capabilities:

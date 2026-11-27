@@ -47,6 +47,11 @@ DENIED_PUSH = {"type": "tool_use", "sessionID": "ses_1", "part": {
 REAL_WRAP = sandboxrun.wrap_argv
 
 
+# Each names a control socket, which would run a command outside the sandbox.
+SOCKET_VARS = ("TMUX", "TMUX_PANE", "DBUS_SESSION_BUS_ADDRESS", "WSL_INTEROP",
+               "WSL_DISTRO_NAME", "WSLENV", "DOCKER_HOST", "XDG_RUNTIME_DIR")
+
+
 def fake_wrap(argv, policy, backend=None):
     """Stands in for the OS sandbox: marks the child's env so a test can tell
     its argv went through the wrapper, and keeps the policy it was given."""
@@ -77,7 +82,8 @@ class RenderedCase(FakeHarnessCase):
             mock.patch.dict(os.environ, {"COMPANY_HOME": str(self.home), "OC_KEY": KEY,
                                          "SSH_AUTH_SOCK": "/tmp/agent.sock",
                                          "OPENCODE_CONFIG_DIR": "/home/someone/.opencode",
-                                         "GH_TOKEN": "ghp_notforworkers"}),
+                                         "GH_TOKEN": "ghp_notforworkers",
+                                         **{var: "/tmp/control.sock" for var in SOCKET_VARS}}),
             mock.patch.object(sandboxrun, "mode", return_value="seatbelt"),
             mock.patch.object(sandboxrun, "wrap_argv", side_effect=fake_wrap),
             mock.patch.object(worker, "REAP_GRACE_S", 2),
@@ -239,7 +245,7 @@ class TestRenderedLaunch(RenderedCase):
         self.assertEqual(env["COMPANY_PROVIDER_BASE_URL"], self.provider_base)
         self.assertEqual(env["COMPANY_PROVIDER_KEY"], KEY)
         self.assertNotIn("OC_KEY", env)
-        for stripped in ("SSH_AUTH_SOCK", "GH_TOKEN", "OPENCODE_CONFIG_DIR"):
+        for stripped in ("SSH_AUTH_SOCK", "GH_TOKEN", "OPENCODE_CONFIG_DIR", *SOCKET_VARS):
             self.assertNotIn(stripped, env)
 
     def test_the_written_config_holds_no_key_shaped_string(self):
@@ -396,6 +402,7 @@ class TestSecretFilesAreDeniedByTheSandbox(RenderedCase):
             denied = set(map(Path, self._rendered().policy.deny_read))
         home = Path.home()
         want = {self.home / "freellmapi", self.home / "credentials.env", home / ".codex",
+                home / ".docker",
                 home / ".claude", home / ".netrc", home / ".local" / "share" / "opencode",
                 Path("/somewhere/data/opencode")}
         self.assertTrue(want <= denied, want - denied)
@@ -431,6 +438,53 @@ class TestSecretFilesAreDeniedByTheSandbox(RenderedCase):
             self._rendered()
         self.assertIn("unquotable", str(ctx.exception))
         self.assertEqual(self._launch_dirs(), [])
+
+
+class TestBubblewrapReachesOnlyTheProvider(RenderedCase):
+    def setUp(self):
+        super().setUp()
+        self._fake_cli([], spawn_daemon=False)
+        sandboxrun.mode.return_value = "bwrap"
+        self.relay_cls = mock.patch.object(
+            sandboxrun, "Relay",
+            side_effect=lambda host, port: mock.Mock(host=host, port=port)).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def test_the_launch_relays_the_provider_and_records_the_reach(self):
+        self._launch()
+        policy = fake_wrap.policies[-1]
+        self.relay_cls.assert_called_once_with("localhost", 3001)
+        self.assertEqual((policy.relay.host, policy.relay.port), ("localhost", 3001))
+        policy.relay.close.assert_called_once_with()
+        self.assertEqual(set(policy.readable), {self.repo.resolve(), worker.PLUGIN_ROOT})
+        started = self._events("WORKER_STARTED")[0]["data"]
+        self.assertEqual((started["network_confined"], started["network"]),
+                         (True, "localhost:3001"))
+
+    def test_the_worker_gets_a_private_tmp_and_no_proxy(self):
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://proxy:8", "http_proxy": "x"}):
+            self._launch()
+        self.assertNotIn(Path(tempfile.gettempdir()),
+                         map(Path, fake_wrap.policies[-1].writable))
+        env = self._seen()["env"]
+        self.assertEqual(env["TMPDIR"], "/tmp")
+        self.assertFalse({"HTTPS_PROXY", "http_proxy"} & set(env))
+
+    def test_a_remote_provider_is_relayed_on_its_scheme_port(self):
+        self.provider_base = "https://models.example.test/v1"
+        self._rendered_harness()
+        self._launch()
+        self.relay_cls.assert_called_once_with("models.example.test", 443)
+        self.assertEqual(self._events("WORKER_STARTED")[0]["data"]["network"],
+                         "models.example.test:443")
+
+    def test_a_provider_that_cannot_be_forwarded_refuses_the_launch(self):
+        self.relay_cls.side_effect = ValueError("not to an IP address")
+        with self.assertRaises(worker.WorkerError) as ctx:
+            self._launch()
+        self.assertIn("IP address", str(ctx.exception))
+        self.assertEqual(self._launch_dirs(), [])
+        self.assertEqual(self._events("WORKER_STARTED"), [])
 
 
 class TestGitWritesAreNarrow(RenderedCase):
@@ -653,7 +707,7 @@ class TestHarnessContract(unittest.TestCase):
         probe = json.loads((REPO / "docs" / "terminal-app" / "opencode-probe-results.json")
                            .read_text())["probes"][1]["observations"]["env_tokens"]
         want = {t for t in probe if t.startswith("OPENCODE_")}
-        want |= {"SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "GIT_ASKPASS"}
+        want |= {"SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "GIT_ASKPASS", *SOCKET_VARS}
         self.assertTrue(want <= set(spec["strip_env"]), want - set(spec["strip_env"]))
         self.assertIn("ANTHROPIC_BASE_URL", cfg["harnesses"]["claude"]["strip_env"])
         harnesses.validate_capabilities("opencode", spec["capabilities"])
