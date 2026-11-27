@@ -29,6 +29,7 @@ Owner: **PM** = company-pm does it; **Riyan** = only Riyan can; **Sonnet/Opus** 
 | W-61 | Free-tier findings (27 Nov, probe): Groq free TPM 7–8k vs ~20k tokens per opencode request (unusable); Gemini free = 20 requests/day per model and ~5/min, overloaded models return 503; model ids retire fast (llama-3.3-70b-versatile, gemini-2.5-flash gone for new users); opencode reports quota/overload as `provider.no-route` | Product | Open | Feed into TA-06/TA-07/TA-08: FreeLLMAPI rotation is the default, setup reads live `/models`, rate-limit errors are named and retried, setup warns free-only users about daily limits | PM |
 | W-62 | opencode resolves its project from `$PWD`, not the process cwd: every launcher must set PWD (lesson recorded) | Product | Open | TA-04/TA-05 acceptance criterion | PM |
 | W-63 | Secrets must be denied at the OS-sandbox read layer, whatever the harness: the first valid probe run leaked the .env canary through the shell tool | Security | Open | TA-02/TA-05: Seatbelt/bwrap deny-read of secret globs in worker worktrees | PM |
+| W-64 | Worktree-escape guard flags `python3 - <<EOF` edit scripts as 'shell write outside the worktree' (TA-05, 27 Nov: seq 1852, 1875) although they write relative paths inside the worktree; workers fall back to the Edit tool | Guard | Open | Reproduce from the logged commands, fix find_escape for heredoc bodies + tests | PM |
 
 ### Terminal app (ESC-028/029/031; plan `docs/terminal-app/BUILD-PLAN.md`, spec `docs/terminal-app/spec.json`)
 
