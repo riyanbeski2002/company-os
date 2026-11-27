@@ -183,12 +183,12 @@ class TestShippedCatalogue(unittest.TestCase):
                 self.assertTrue(hs[name].get("capabilities"), name)
                 self.assertTrue(hs[name].get("verified_with"), name)
 
-    def test_agy_and_opencode_are_catalogued_only_until_a_live_run(self):
+    def test_agy_is_catalogued_only_until_a_live_run(self):
+        # opencode is wired; tests/test_harness_opencode.py covers it.
         hs = harness.load_config(REPO)["harnesses"]
-        for name in ("agy", "opencode"):
-            with self.assertRaises(harness.HarnessError) as ctx:
-                harness.resolve({"default": name, "harnesses": hs}, None)
-            self.assertIn("catalogued", str(ctx.exception))
+        with self.assertRaises(harness.HarnessError) as ctx:
+            harness.resolve({"default": "agy", "harnesses": hs}, None)
+        self.assertIn("catalogued", str(ctx.exception))
 
     def test_opencode_records_its_missing_blocking_hook(self):
         caps = harness.load_config(REPO)["harnesses"]["opencode"]["capabilities"]

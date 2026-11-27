@@ -37,6 +37,8 @@ import re
 from pathlib import Path
 
 import adapters
+import machine
+import sandboxrun
 import staffing  # reuses the repo-config-wins-over-plugin-default loader
 
 _PLACEHOLDER_RE = re.compile(r"^\{(\w+)\}$")
@@ -48,7 +50,18 @@ class HarnessError(RuntimeError):
 
 
 def load_config(company_root: Path) -> dict:
-    return staffing.load_config(company_root, "harness.yaml")
+    """The repo's harness.yaml, else the plugin's. A repo that has none of its
+    own takes the machine's chosen engine (machine.yaml `engine`, written by
+    setup) as its default harness; one that wrote its own file has chosen."""
+    config = staffing.load_config(company_root, "harness.yaml")
+    if not (Path(company_root) / "config" / "harness.yaml").exists():
+        try:
+            engine = machine.load().get("engine")
+        except machine.MachineError as exc:
+            raise HarnessError(str(exc)) from None
+        if engine and engine in (config.get("harnesses") or {}):
+            config = {**config, "default": engine}
+    return config
 
 
 def resolve(config: dict, role: str | None) -> dict:
@@ -79,6 +92,10 @@ def resolve(config: dict, role: str | None) -> dict:
     if spec.get("guards") is not None and spec["guards"] not in GUARD_MODES:
         raise HarnessError(f"harness {name!r} declares guards {spec['guards']!r}; known "
                            f"modes: {', '.join(sorted(GUARD_MODES))}")
+    if spec.get("outer_sandbox") and sandboxrun.mode() not in ("seatbelt", "bwrap"):
+        raise HarnessError(
+            f"harness {name} needs company-os's OS sandbox, which isn't available here "
+            f"(mode={sandboxrun.mode()})")
     return {**spec, "_name": name}
 
 
@@ -87,10 +104,14 @@ def resolve(config: dict, role: str | None) -> dict:
 #   claude-plugin  hooks/hooks.json, loaded by Claude Code via --plugin-dir
 #   shim           company-os installs hooks/guard.py into the harness's own
 #                  blocking pre-tool hook for each launch
+#   rendered       the harness has no blocking pre-tool hook: company-os
+#                  renders the policy into its own permission config for each
+#                  launch (opencode_config.py) and confines its shell with
+#                  company-os's OS sandbox (`outer_sandbox: true`)
 #   external       the operator asserts this harness enforces equivalent
 #                  policy by its own means — explicit, reviewable in config,
 #                  and recorded in every WORKER_STARTED
-GUARD_MODES = {"claude-plugin", "shim", "external"}
+GUARD_MODES = {"claude-plugin", "shim", "rendered", "external"}
 
 
 def guard_mode(spec: dict) -> str | None:
@@ -115,9 +136,20 @@ def require_guards(spec: dict) -> str:
             f"harness {spec.get('_name')!r} has no guards: nothing would stop its "
             f"worker writing outside its owned files, reading secrets, or "
             f"force-pushing. Declare how hooks/policy.py reaches it — `guards: shim` "
-            f"(company-os installs its hook) or `guards: external` (you vouch for "
+            f"(company-os installs its hook), `guards: rendered` (company-os renders "
+            f"its permission config) or `guards: external` (you vouch for "
             f"equivalent enforcement) — in its harness.yaml entry. See "
             f"docs/HARNESS-AGNOSTIC-MIGRATION.md §4.6.")
+    if mode == "rendered" and not spec.get("guards_verified"):
+        # The same standard as a shim: a permission block the CLI ignored (a
+        # renamed key, a config it never loaded) denies nothing and looks like
+        # a run where nothing was attempted.
+        raise HarnessError(
+            f"harness {spec.get('_name')!r} has its permission config rendered per launch "
+            f"but not yet verified live: until a real run shows its denials firing under "
+            f"this CLI version, it can't be told apart from a config the CLI silently "
+            f"ignored. Run `company harnesses --smoke {spec.get('_name')}`, then set "
+            f"`guards_verified`.")
     if mode == "shim" and not spec.get("guards_verified"):
         # Codex skips an untrusted hook silently, and a skipped hook is
         # indistinguishable from one that allowed everything. A shim counts
@@ -189,7 +221,8 @@ def build_command(spec: dict, *, role: str, plugin_root: Path, allowed_tools: st
     `settings` (worker.sandbox_settings()'s per-launch OS sandbox policy) is
     passed inline via the harness's `settings_flag`. A harness with no such
     flag must declare `self_sandboxed: true` (its command template applies
-    its own containment, e.g. codex's `sandbox_mode`) — otherwise this
+    its own containment, e.g. codex's `sandbox_mode`) or `outer_sandbox: true`
+    (worker.py wraps its argv in company-os's own OS sandbox) — otherwise this
     raises rather than launching unsandboxed. Fail-closed on purpose: a repo
     whose .company/config/harness.yaml predates settings_flag would
     otherwise silently drop the sandbox.
@@ -262,10 +295,11 @@ def build_command(spec: dict, *, role: str, plugin_root: Path, allowed_tools: st
         if spec.get("settings_flag"):
             cmd += [spec["settings_flag"],
                     json.dumps({**(spec.get("settings_defaults") or {}), **settings})]
-        elif not spec.get("self_sandboxed"):
+        elif not (spec.get("self_sandboxed") or spec.get("outer_sandbox")):
             raise HarnessError(
                 f"harness {spec.get('_name')!r} has no `settings_flag` to carry the "
-                f"launch sandbox and does not declare `self_sandboxed: true` — "
+                f"launch sandbox and declares neither `self_sandboxed: true` nor "
+                f"`outer_sandbox: true` — "
                 f"refusing to launch unsandboxed. Add `settings_flag: --settings` "
                 f"to its entry in config/harness.yaml (and any .company/config "
                 f"copy of it).")

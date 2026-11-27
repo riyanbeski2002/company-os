@@ -15,18 +15,25 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
+from fnmatch import fnmatchcase
 from pathlib import Path
+from urllib.parse import urlparse
 
 from eventlog import EventLog, EvidenceError, make_event
 import authority
 import gate_evidence
 import gatesig
 import harness
+import machine
+import opencode_config
 import outbox
+import pathrules
 import providers
+import sandboxrun
 import staffing
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
@@ -1066,6 +1073,199 @@ def _reap_group(proc: subprocess.Popen) -> None:
         pass
 
 
+# ---------------------------------------------------------------------------
+# guards: rendered (harness.py GUARD_MODES) — opencode
+#
+# opencode has no blocking pre-tool hook, so each launch gets (1) an
+# opencode.json whose `permission` block is rendered from the task's policy
+# (opencode_config.py), and (2) company-os's own OS sandbox around the whole
+# CLI, the only thing between its shell and the secrets: the first live probe
+# leaked its canary through the shell tool past a denied read tool. Both live
+# in a per-launch directory that is deleted when the launch ends.
+# ---------------------------------------------------------------------------
+
+_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+REAP_GRACE_S = 5
+# Which of company-os's own blocked-action events an opencode denial stands for.
+_READ_TOOLS = ("read", "grep", "glob", "list")
+_SHELL_TOOLS = ("bash", "shell")
+
+
+def _git_common_dir(workdir: Path) -> Path:
+    r = subprocess.run(["git", "-C", str(workdir), "rev-parse", "--git-common-dir"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise WorkerError(f"{workdir} is not inside a git checkout: {r.stderr.strip()}")
+    return (Path(workdir) / r.stdout.strip()).resolve()
+
+
+def _provider_network(base_url: str | None) -> tuple[str, tuple]:
+    """A provider on this machine (FreeLLMAPI) is the only host its worker needs:
+    loopback on that port. Anywhere else, the endpoint is not ours to name."""
+    parts = urlparse(base_url or "")
+    if parts.hostname in _LOOPBACK_HOSTS:
+        return "loopback", (parts.port or (443 if parts.scheme == "https" else 80),)
+    return "all", ()
+
+
+def _commands(pids) -> dict[int, str]:
+    """pid -> full command line, for the platforms with no /proc (`ps`).
+    Empty when `ps` can't be run (a sandbox may deny it): the caller then has
+    only lsof's short command name, which is `opencode.exe` for the real CLI."""
+    try:
+        r = subprocess.run(["ps", "-ww", "-o", "pid=,command=", "-p",
+                            ",".join(map(str, pids))], capture_output=True, text=True)
+    except OSError:
+        return {}
+    out = {}
+    for line in r.stdout.splitlines():
+        pid, _, command = line.strip().partition(" ")
+        if pid.isdigit():
+            out[int(pid)] = command
+    return out
+
+
+def _processes() -> list[tuple[int, int, str, str]]:
+    """(pid, ppid, command, cwd) for every process we can see. linux: /proc;
+    darwin: lsof, which names the cwd (there is no /proc to read it from)."""
+    rows = []
+    if sys.platform != "darwin":
+        for entry in Path("/proc").glob("[0-9]*"):
+            try:
+                stat = (entry / "stat").read_text()
+                command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+                rows.append((int(entry.name), int(stat.rpartition(")")[2].split()[1]),
+                             command, os.readlink(entry / "cwd")))
+            except (OSError, ValueError, IndexError):
+                continue  # gone, or not ours to read
+        return rows
+    r = subprocess.run(["lsof", "-a", "-d", "cwd", "+c", "0", "-FpRcn"],
+                       capture_output=True, text=True)
+    fields: dict = {}
+    for line in r.stdout.splitlines() + ["p"]:
+        if line[:1] == "p":
+            if "n" in fields:
+                rows.append((int(fields["p"]), int(fields.get("R") or 0), fields.get("c", ""),
+                             fields["n"]))
+            fields = {}
+        if line:
+            fields[line[0]] = line[1:]
+    full = _commands([row[0] for row in rows])
+    return [(pid, ppid, full.get(pid, comm), cwd) for pid, ppid, comm, cwd in rows]
+
+
+def reap_opencode(roots) -> int:
+    """SIGTERM, then SIGKILL after REAP_GRACE_S, every process whose command
+    contains 'opencode' and whose cwd is inside one of `roots`; returns how
+    many. `opencode run` can leave a detached `opencode serve` behind (probe
+    P3): a session leader of its own, so the launcher's process-group kill
+    never reaches it, and one left in a worktree snapshots it forever.
+    Never this process or its ancestors: a launcher's own argv may say 'opencode'."""
+    import slots
+    procs = _processes()
+    parent = {pid: ppid for pid, ppid, _, _ in procs}
+    own, pid = {os.getpid()}, os.getpid()
+    while parent.get(pid, 0) > 1 and parent[pid] not in own:
+        pid = parent[pid]
+        own.add(pid)
+    prefixes = [os.path.realpath(r).rstrip("/") + "/" for r in roots]
+    found = [pid for pid, _, command, cwd in procs
+             if pid not in own and "opencode" in command
+             and any((os.path.realpath(cwd) + "/").startswith(p) for p in prefixes)]
+    for pid in found:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.monotonic() + REAP_GRACE_S
+    while time.monotonic() < deadline and any(slots._alive(p) for p in found):
+        time.sleep(0.05)
+    for pid in found:
+        if slots._alive(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+    return len(found)
+
+
+class RenderedLaunch:
+    """One launch of a `guards: rendered` harness: its private directory
+    (opencode.json and the XDG dirs opencode keeps its state in), the sandbox
+    policy, and what to do once the process is gone. Built before
+    WORKER_STARTED, so a refused launch has recorded nothing."""
+
+    def __init__(self, company_root: Path, spec: dict, task: dict, actor: str,
+                 workdir: Path, outbox_dir: Path, allowed_tools: str):
+        company_root = Path(company_root).resolve()
+        self.workdir = Path(workdir).resolve()
+        self.dir = company_root / "state" / "launch" / f"{actor}-{uuid.uuid4().hex}"
+        self.config_path = self.dir / "opencode.json"
+        provider = spec["_provider"]
+        for name in ("config", "data", "state", "cache"):
+            (self.dir / "xdg" / name).mkdir(parents=True)
+        # Never the key: the config names COMPANY_PROVIDER_KEY, the worker's env carries it.
+        self.config_path.write_text(json.dumps(opencode_config.render(
+            task, allowed_tools, provider_spec=provider,
+            authority_table=authority.load(company_root),
+            secret_globs=pathrules.SECRET_GLOBS, models=provider.get("models") or {})))
+        git = _git_common_dir(self.workdir)
+        home = Path.home()
+        network, ports = _provider_network(provider.get("base_url"))
+        self.policy = sandboxrun.Policy(
+            writable=(self.workdir, git, Path(outbox_dir), self.dir, Path(tempfile.gettempdir())),
+            deny_write=(git / "hooks", git / "config", company_root / "events"),
+            deny_read=(company_root / "secrets", home / ".ssh", home / ".aws", home / ".gnupg",
+                       home / ".config" / "gh", home / ".git-credentials",
+                       machine.credentials_path()),
+            network=network, loopback_ports=ports)
+        self.sandbox = sandboxrun.describe(self.policy)
+        self.reaped = 0
+
+    @property
+    def started_data(self) -> dict:
+        return {"sandbox": self.sandbox["backend"],
+                "network_confined": self.sandbox["network_confined"]}
+
+    def env(self, env: dict) -> dict:
+        """`env` with opencode pointed at this launch's own config and state,
+        never the user's ~/.config/opencode. PWD too: opencode finds its
+        project from PWD, not from the cwd."""
+        xdg = self.dir / "xdg"
+        return {**env, "PWD": str(self.workdir), "OPENCODE_CONFIG": str(self.config_path),
+                "XDG_CONFIG_HOME": str(xdg / "config"), "XDG_DATA_HOME": str(xdg / "data"),
+                "XDG_STATE_HOME": str(xdg / "state"), "XDG_CACHE_HOME": str(xdg / "cache")}
+
+    def wrap(self, argv: list[str]) -> list[str]:
+        return sandboxrun.wrap_argv(argv, self.policy)
+
+    def reap(self) -> int:
+        self.reaped = reap_opencode([self.workdir, self.dir])
+        return self.reaped
+
+    def record_denials(self, log: EventLog, result: dict, *, actor: str, project: str,
+                       task_id: str | None) -> None:
+        """What opencode's permission block refused, as company-os's own
+        blocked-action events: its denials never pass through hooks/policy.py."""
+        shell_globs = opencode_config._shell_globs(pathrules.SECRET_GLOBS)
+        for denial in result.get("denials") or []:
+            tool, target = denial.get("tool"), denial.get("target")
+            if tool in _SHELL_TOOLS:
+                secret = any(fnmatchcase(str(target), g) for g in shell_globs)
+                event = "SECRET_READ_BLOCKED" if secret else "BRANCH_GUARD_BLOCKED"
+            elif tool in _READ_TOOLS:
+                event = "SECRET_READ_BLOCKED"
+            else:
+                event = "OWNERSHIP_BLOCKED"
+            log.append(make_event(
+                event=event, actor=actor, project=project, task=task_id,
+                data={"source": "opencode-permission", "tool": tool, "target": target,
+                      "path": target, "message": denial.get("message")}))
+
+    def cleanup(self) -> None:
+        _remove_tree(self.dir)
+
+
 def launch(repo: Path, company_root: Path, task: dict, packet: str,
            role: str, actor: str, timeout: int = 1800,
            model_override: str | None = None, effort_override: str | None = None,
@@ -1117,12 +1317,16 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
             f"one worktree overwrite each other. Wait for it, or `company stop`."
         )
     services = None
+    rendered = None
     try:
         log = EventLog(company_root)
         wt, branch = ensure_worktree(repo, company_root, task)
         _check_project(harness_spec, wt)
         box = make_outbox(company_root, actor)
         sandbox = sandbox_settings(company_root, wt, role, box.parent)
+        if harness_spec["_guards"] == "rendered":
+            rendered = RenderedLaunch(company_root, harness_spec, task, actor, wt, box.parent,
+                                      role_tools(role))
         plugin_root = launch_plugin_root(repo)  # before WORKER_STARTED: a failed export never starts
         # Before WORKER_STARTED too: a failed `up` never starts the gate.
         services = start_gate_services(repo, company_root, role, actor, task.get("project", ""),
@@ -1150,7 +1354,8 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
                       "effort": policy.get("effort"), "model_reason": model_reason,
                       "harness": harness_spec["_name"],
                       "guards": harness_spec["_guards"],
-                      "provider": harness_spec["_provider"]["_name"]}
+                      "provider": harness_spec["_provider"]["_name"],
+                      **(rendered.started_data if rendered else {})}
         if model_override or effort_override or skip_permissions:
             event_data["policy_override"] = {
                 "reason": override_reason,
@@ -1178,13 +1383,16 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
                         allowed_tools=role_tools(role), plugin_root=plugin_root,
                         extra_env=services and services["inject"])
         env["COMPANY_OUTBOX"] = str(box)
+        argv = build_command(task, role, model=policy.get("model"), effort=policy.get("effort"),
+                             skip_permissions=skip_permissions, harness_spec=harness_spec,
+                             sandbox=sandbox, plugin_root=plugin_root)
+        if rendered:
+            env, argv = rendered.env(env), rendered.wrap(argv)
 
         started = time.monotonic()
         with open(out_path, "w") as out, open(err_path, "w") as err:
             proc = subprocess.Popen(
-                build_command(task, role, model=policy.get("model"), effort=policy.get("effort"),
-                              skip_permissions=skip_permissions, harness_spec=harness_spec,
-                              sandbox=sandbox, plugin_root=plugin_root),
+                argv,
                 cwd=str(wt),
                 env=env,
                 stdin=subprocess.PIPE, stdout=out, stderr=err, text=True,
@@ -1218,6 +1426,8 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
                 timed_out = True
             finally:
                 _reap_group(proc)
+                if rendered:
+                    rendered.reap()
 
         # Before WORKER_EXITED: once the exit is visible a relaunch may start
         # its own `up` under the same VERIFY_ID, and our `down` must not kill
@@ -1254,8 +1464,12 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
                   # Harness-dependent: present for `claude` (the result JSON
                   # reports it directly), absent for a harness whose adapter
                   # doesn't populate it yet.
-                  "num_turns": result.get("num_turns")},
+                  "num_turns": result.get("num_turns"),
+                  **({"reaped": rendered.reaped} if rendered else {})},
         ))
+        if rendered:
+            rendered.record_denials(log, result, actor=actor, project=task.get("project", ""),
+                                    task_id=task["id"])
 
         if timed_out:
             log.append(make_event(
@@ -1284,6 +1498,8 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
         # that never reached the release call in the normal path.
         stop_gate_services(services)
         release_claim(company_root, task["id"])
+        if rendered:
+            rendered.cleanup()
 
 
 def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict],
@@ -1313,6 +1529,7 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
             f"Wait for it, or `company stop`."
         )
     services = None
+    rendered = None
     try:
         log = EventLog(company_root)
         state = company_root / "state" / "workers" / actor
@@ -1324,6 +1541,9 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
         task_ids = [t["id"] for t in tasks]
         box = make_outbox(company_root, actor)
         sandbox = sandbox_settings(company_root, worktree, role, box.parent)
+        if harness_spec["_guards"] == "rendered":
+            rendered = RenderedLaunch(company_root, harness_spec, {}, actor, worktree, box.parent,
+                                      role_tools(role))
         plugin_root = launch_plugin_root(repo)  # before WORKER_STARTED: a failed export never starts
         # Per role: the group's three gates run concurrently, so each needs
         # its own service instance or one gate's `down` kills another's DB.
@@ -1343,7 +1563,8 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
                   "worktree": str(worktree), "timeout_s": timeout,
                   "model": policy.get("model"), "effort": policy.get("effort"),
                   "harness": harness_spec["_name"], "guards": harness_spec["_guards"],
-                  "provider": harness_spec["_provider"]["_name"]},
+                  "provider": harness_spec["_provider"]["_name"],
+                  **(rendered.started_data if rendered else {})},
         ), finalize=gate_key and gatesig.sign_started(gate_key, task_ids, commits))
 
         env = build_env(repo, company_root, {"id": "", "project": project}, actor,
@@ -1357,12 +1578,16 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
         if not harness_spec.get("native_agent_loading"):
             worker_input = harness.load_persona(plugin_root, role) + "\n\n---\n\n" + worker_input
 
+        argv = build_command({"id": claim_id}, role, model=policy.get("model"),
+                             effort=policy.get("effort"), harness_spec=harness_spec,
+                             sandbox=sandbox, plugin_root=plugin_root)
+        if rendered:
+            env, argv = rendered.env(env), rendered.wrap(argv)
+
         started = time.monotonic()
         with open(out_path, "w") as out, open(err_path, "w") as err:
             proc = subprocess.Popen(
-                build_command({"id": claim_id}, role, model=policy.get("model"),
-                              effort=policy.get("effort"), harness_spec=harness_spec,
-                              sandbox=sandbox, plugin_root=plugin_root),
+                argv,
                 cwd=str(worktree), env=env,
                 stdin=subprocess.PIPE, stdout=out, stderr=err, text=True,
                 start_new_session=True,
@@ -1384,6 +1609,8 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
                 timed_out = True
             finally:
                 _reap_group(proc)
+                if rendered:
+                    rendered.reap()
 
         # Before WORKER_EXITED: once the exit is visible a relaunch may start
         # its own `up` under the same VERIFY_ID, and our `down` must not kill
@@ -1405,8 +1632,11 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
                   "terminal_reason": result.get("terminal_reason"),
                   "cost_usd_estimate": result.get("cost_usd"),
                   "tokens": _usage(result),
-                  "num_turns": result.get("num_turns")},
+                  "num_turns": result.get("num_turns"),
+                  **({"reaped": rendered.reaped} if rendered else {})},
         ))
+        if rendered:
+            rendered.record_denials(log, result, actor=actor, project=project, task_id=None)
 
         missing_verdict = []
         if role in GATE_VERDICT_EVENTS:
@@ -1426,6 +1656,8 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
     finally:
         stop_gate_services(services)
         release_claim(company_root, claim_id)
+        if rendered:
+            rendered.cleanup()
 
 
 def _usage(result: dict) -> dict:
@@ -1444,6 +1676,18 @@ def _usage(result: dict) -> dict:
     }
 
 
+def check_rendered_provider(spec: dict, prov: dict, role: str, company_root: Path) -> None:
+    """A `rendered` harness (opencode) has no first-party login to fall back
+    on, so a role left on the `native` provider is refused with why, rather
+    than launched at an endpoint nobody chose."""
+    if prov["_name"] != providers.NATIVE:
+        return
+    problems = providers.native_problems(spec, os.environ, Path(company_root).parent, Path.home())
+    raise providers.ProviderError("; ".join(problems) or (
+        f"harness {spec['_name']} has no native login: route role {role} to a provider "
+        f"in providers.yaml"))
+
+
 def _guarded_spec(company_root: Path, role: str, *, project: str = "", actor: str = "",
                   task: str | None = None) -> dict:
     """The role's harness, refused before anything is claimed, created, or
@@ -1452,9 +1696,11 @@ def _guarded_spec(company_root: Path, role: str, *, project: str = "", actor: st
     read-only role exactly as much as a writing one.
 
     Also the role's model provider (providers.py, M4), refused at the same
-    point if the harness can't carry it, its key isn't set, or the project's
-    data classification forbids it. That last one is a judgment call
-    (reroute or reclassify), so it is escalated, never silently rerouted."""
+    point if the harness can't carry it, its key isn't set, or the provider is
+    ineligible: a free-tier one without this repo's consent, any other above
+    the project's data classification. That last one is a judgment call
+    (reroute, reclassify or consent), so it is escalated, never silently
+    rerouted."""
     spec = harness.resolve(harness.load_config(company_root), role)
     try:
         spec["_guards"] = harness.require_guards(spec)
@@ -1462,15 +1708,17 @@ def _guarded_spec(company_root: Path, role: str, *, project: str = "", actor: st
         raise WorkerError(str(exc)) from None
     try:
         prov = providers.resolve(providers.load_config(company_root), role)
-        providers.check_classification(prov, providers.project_classification(company_root))
+        if spec["_guards"] == "rendered":
+            check_rendered_provider(spec, prov, role, company_root)
+        providers.check_eligibility(prov, company_root)
         providers.worker_env(prov, spec)  # raises now, not mid-launch
     except providers.ProviderIneligible as exc:
         import escalations
         escalations.raise_escalation(
             company_root, project=project, actor=actor, kind="decision", task=task,
             project_wide=not task,  # a provider/classification mismatch is project config
-            need=f"{role} is routed to a model provider this project's data "
-                 f"classification forbids: reroute the role or reclassify the project",
+            need=f"{role} is routed to a model provider this repo hasn't cleared: reroute "
+                 f"the role, reclassify the project, or consent to a free-tier provider",
             detail=str(exc))
         raise WorkerError(str(exc)) from None
     except providers.ProviderError as exc:
@@ -1549,64 +1797,79 @@ def launch_readonly(repo: Path, company_root: Path, project: str, packet: str,
     policy = staffing.model_policy(policy_cfg, tier=1, gated=False, role=role)
     harness_spec = _guarded_spec(company_root, role, project=project, actor=actor)
     _check_project(harness_spec, repo)  # the cwd is inside the repo
+    rendered = (RenderedLaunch(company_root, harness_spec, {}, actor, cwd, box.parent,
+                               READONLY_TOOLS)
+                if harness_spec["_guards"] == "rendered" else None)
 
-    log.append(make_event(
-        event="WORKER_STARTED", actor=actor, project=project,
-        data={"role": role, "tier": 1, "readonly": True, "timeout_s": timeout,
-              "model": policy.get("model"), "effort": policy.get("effort"),
-              "harness": harness_spec["_name"], "guards": harness_spec["_guards"],
-              "provider": harness_spec["_provider"]["_name"]}))
+    try:
+        log.append(make_event(
+            event="WORKER_STARTED", actor=actor, project=project,
+            data={"role": role, "tier": 1, "readonly": True, "timeout_s": timeout,
+                  "model": policy.get("model"), "effort": policy.get("effort"),
+                  "harness": harness_spec["_name"], "guards": harness_spec["_guards"],
+                  "provider": harness_spec["_provider"]["_name"],
+                  **(rendered.started_data if rendered else {})}))
 
-    env = build_env(repo, company_root, {"id": "", "project": project}, actor, repo,
-                     thinking=bool(policy.get("thinking", True)), harness_spec=harness_spec,
-                     allowed_tools=READONLY_TOOLS)
-    env.pop("COMPANY_TASK", None)   # not task-scoped; nothing to own
-    env["COMPANY_OUTBOX"] = str(box)
+        env = build_env(repo, company_root, {"id": "", "project": project}, actor, repo,
+                         thinking=bool(policy.get("thinking", True)), harness_spec=harness_spec,
+                         allowed_tools=READONLY_TOOLS)
+        env.pop("COMPANY_TASK", None)   # not task-scoped; nothing to own
+        env["COMPANY_OUTBOX"] = str(box)
 
-    cmd = harness.build_command(
-        harness_spec, role=role, plugin_root=PLUGIN_ROOT,
-        allowed_tools=READONLY_TOOLS, schema=None,
-        model=policy.get("model"), effort=policy.get("effort"), settings=sandbox,
-    )
+        cmd = harness.build_command(
+            harness_spec, role=role, plugin_root=PLUGIN_ROOT,
+            allowed_tools=READONLY_TOOLS, schema=None,
+            model=policy.get("model"), effort=policy.get("effort"), settings=sandbox,
+        )
+        if rendered:
+            env, cmd = rendered.env(env), rendered.wrap(cmd)
 
-    worker_input = packet
-    if not harness_spec.get("native_agent_loading"):
-        worker_input = harness.load_persona(PLUGIN_ROOT, role) + "\n\n---\n\n" + packet
+        worker_input = packet
+        if not harness_spec.get("native_agent_loading"):
+            worker_input = harness.load_persona(PLUGIN_ROOT, role) + "\n\n---\n\n" + packet
 
-    started = time.monotonic()
-    with open(out_path, "w") as out, open(err_path, "w") as err:
-        proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
-                                stdout=out, stderr=err, text=True,
-                                start_new_session=True)
-        (state / "pid").write_text(str(proc.pid))
-        try:
-            proc.communicate(input=worker_input, timeout=timeout)
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            proc.send_signal(signal.SIGTERM)
+        started = time.monotonic()
+        with open(out_path, "w") as out, open(err_path, "w") as err:
+            proc = subprocess.Popen(cmd, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
+                                    stdout=out, stderr=err, text=True,
+                                    start_new_session=True)
+            (state / "pid").write_text(str(proc.pid))
             try:
-                proc.wait(timeout=30)
+                proc.communicate(input=worker_input, timeout=timeout)
+                timed_out = False
             except subprocess.TimeoutExpired:
-                proc.kill()
-            timed_out = True
-        finally:
-            _reap_group(proc)
+                proc.send_signal(signal.SIGTERM)
+                try:
+                    proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                timed_out = True
+            finally:
+                _reap_group(proc)
+                if rendered:
+                    rendered.reap()
 
-    elapsed = round(time.monotonic() - started, 1)
-    ingest_outbox(company_root, box, actor=actor, task_ids=[], project=project)
-    result = _read_result(out_path, harness_spec, proc.returncode)
-    log.append(make_event(
-        event="WORKER_EXITED", actor=actor, project=project,
-        data={"exit_code": proc.returncode, "timed_out": timed_out,
-              "elapsed_s": elapsed, "readonly": True,
-              "session_id": result.get("session_id"),
-              "cost_usd_estimate": result.get("cost_usd"),
-              "tokens": _usage(result),
-              "num_turns": result.get("num_turns")}))
+        elapsed = round(time.monotonic() - started, 1)
+        ingest_outbox(company_root, box, actor=actor, task_ids=[], project=project)
+        result = _read_result(out_path, harness_spec, proc.returncode)
+        log.append(make_event(
+            event="WORKER_EXITED", actor=actor, project=project,
+            data={"exit_code": proc.returncode, "timed_out": timed_out,
+                  "elapsed_s": elapsed, "readonly": True,
+                  "session_id": result.get("session_id"),
+                  "cost_usd_estimate": result.get("cost_usd"),
+                  "tokens": _usage(result),
+                  "num_turns": result.get("num_turns"),
+                  **({"reaped": rendered.reaped} if rendered else {})}))
+        if rendered:
+            rendered.record_denials(log, result, actor=actor, project=project, task_id=None)
 
-    return {"actor": actor, "role": role, "exit_code": proc.returncode,
-            "timed_out": timed_out, "elapsed_s": elapsed,
-            "stdout": str(out_path), "stderr": str(err_path)}
+        return {"actor": actor, "role": role, "exit_code": proc.returncode,
+                "timed_out": timed_out, "elapsed_s": elapsed,
+                "stdout": str(out_path), "stderr": str(err_path)}
+    finally:
+        if rendered:
+            rendered.cleanup()
 
 
 def stop_all(company_root: Path, project: str | None = None) -> list[dict]:

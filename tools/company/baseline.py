@@ -42,11 +42,13 @@ COUNT_PATTERNS = [
 
 
 def measure(repo: Path, verify: str, timeout: int = 900,
-            sandbox: str | None = None) -> dict:
+            sandbox: str | None = None,
+            policy: sandboxrun.Policy | None = None) -> dict:
     """Run the verify command and describe the result. No judgement, just facts.
 
-    `sandbox` is an SBPL profile (sandboxrun.profile); the command then runs
-    under sandbox-exec. None runs it as-is.
+    `policy` (sandboxrun.Policy) runs it under the platform's OS sandbox
+    (Seatbelt or bubblewrap); `sandbox` is the older form, an SBPL profile
+    (sandboxrun.profile) run under sandbox-exec. Neither runs it as-is.
 
     CTO live-reproduced a runaway-process incident: `subprocess.run(...,
     timeout=...)` only kills the immediate shell process on timeout, not any
@@ -56,10 +58,12 @@ def measure(repo: Path, verify: str, timeout: int = 900,
     puts the whole tree in its own process group; on timeout we kill the
     group (`os.killpg`), not just the one process Python knows about.
     """
-    if sandbox is None:
-        argv, shell = verify, True
-    else:
+    if policy is not None:
+        argv, shell = sandboxrun.wrap_argv(["/bin/sh", "-c", verify], policy), False
+    elif sandbox is not None:
         argv, shell = sandboxrun.wrap(verify, sandbox), False
+    else:
+        argv, shell = verify, True
     proc = subprocess.Popen(argv, shell=shell, cwd=str(repo),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, start_new_session=True)
@@ -131,13 +135,13 @@ def record(company_root: Path, repo: Path, *, project: str, verify: str,
            timeout: int = 900) -> dict:
     """Measure the repo as it stands and write the result to the event log."""
     try:
-        sandbox_mode, profile = sandboxrun.suite_sandbox(repo, repo, company_root)
+        sandbox_mode, policy = sandboxrun.suite_policy(repo, repo, company_root)
     except sandboxrun.SandboxUnavailable as exc:
         raise BaselineSandboxUnavailable(
-            f"{exc}: sandbox-exec is missing, so the suite would run with access to "
-            f"secrets. Set {sandboxrun.ALLOW_ENV}=1 to run it anyway.") from exc
+            f"{exc}: no OS sandbox (sandbox-exec or bwrap) is usable, so the suite "
+            f"would run with access to secrets. Set {sandboxrun.ALLOW_ENV}=1 to run it anyway.") from exc
     with _single_flight(company_root, project):
-        result = measure(repo, verify, timeout=timeout, sandbox=profile)
+        result = measure(repo, verify, timeout=timeout, policy=policy)
     sha = _head(repo)
     data = {
         "verify": verify,
