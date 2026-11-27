@@ -275,7 +275,8 @@ class TestPerRoleGroupWorktrees(GitRepoCase):
 
 class TestPacketBudget(GitRepoCase):
     def test_over_budget_raises_same_as_a_solo_packet(self):
-        tasks = [{"id": "TASK-1", "title": "t", "acceptance_criteria": ["a" * 9000]}]
+        too_big = (packet_mod.group_token_budget(1) + 500) * packet_mod.CHARS_PER_TOKEN
+        tasks = [{"id": "TASK-1", "title": "t", "acceptance_criteria": ["a" * too_big]}]
         with self.assertRaises(packet_mod.PacketTooLarge):
             packet_mod.render_group(tasks, group_id="g", why="w", diff_summary=None,
                                     verify="pytest")
