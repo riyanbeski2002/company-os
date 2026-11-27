@@ -99,6 +99,9 @@ harnesses:
       - CLAUDE_CODE_SESSION_ID
       - CLAUDE_CODE_CHILD_SESSION
       - CLAUDE_CODE_ENTRYPOINT
+      # A redirected endpoint would send the claude.ai login's traffic
+      # elsewhere; a routed role gets it set again below, after the strip.
+      - ANTHROPIC_BASE_URL
     # How a non-native provider (providers.yaml) reaches the worker: Claude
     # Code sends ANTHROPIC_AUTH_TOKEN as a bearer token to ANTHROPIC_BASE_URL.
     # Set after strip_env, so only an explicitly routed role ever gets them.
@@ -260,34 +263,135 @@ harnesses:
     # instead. Even a read-only role needs the shell, to record its verdict
     # with `company`. Revisit only if a sandbox setting is shown, live, to
     # confine shell writes to the workdir plus .company/.
+  # Wired 2026-11-27 because of the committed probe results (opencode 2.2.2,
+  # docs/terminal-app/opencode-probe-results.json, OPENCODE-PROBE.md): the
+  # permission block denied an unowned write, a force-push and a secret-file
+  # read (P4/P6), `--standalone` leaves no daemon (P3), and the provider key
+  # reached the model through COMPANY_PROVIDER_KEY (P7). It is still not
+  # launchable: `guards: rendered` needs `guards_verified`, which Riyan records
+  # only after `company harnesses --smoke opencode` passes
+  # (docs/terminal-app/smoke/TA-05.md).
+  #
+  # Guards: opencode has no blocking pre-tool hook (none found on 2.2.2), so
+  # `rendered` — worker.py writes the policy into a per-launch opencode.json
+  # (opencode_config.py) and wraps the whole CLI in company-os's OS sandbox
+  # (`outer_sandbox`). The sandbox is not optional: the first probe run leaked
+  # its canary through the shell tool past a denied read tool, so secrets are
+  # denied at the OS read layer too. Neither layer is hooks/policy.py: see
+  # docs/HARNESS-AGNOSTIC-MIGRATION.md §4.6 for what `rendered` does not give.
   opencode:
     binary: opencode
     verified_with: "opencode 2.2.2"
+    output: opencode-jsonl
+    # No `--agent` persona loader is wired: the persona travels in the packet.
+    native_agent_loading: false
+    guards: rendered
+    guards_verified: "2026-11-27 opencode 2.2.2"
+    outer_sandbox: true
+    # OpenCode has no first-party login: every role it serves names a provider
+    # (providers.py native_problems refuses `native`).
+    native_trust: none
+    command: [opencode, run, --format, json]
+    # Without --standalone `opencode run` talks to the shared background
+    # service, which never reads the launch's opencode.json: every run answers
+    # provider.no-route (P3, live). Last, as it follows the model flag.
+    trailing_args: [--standalone]
+    # The prompt is read from stdin (P5). Tiers map onto the models the
+    # rendered config declares under its `company` provider.
+    model_flag: -m
+    model_map:
+      sonnet: company/sonnet
+      opus: company/opus
+      haiku: company/haiku
+    provider_env:
+      key: COMPANY_PROVIDER_KEY
+      base_url: COMPANY_PROVIDER_BASE_URL
+    # Every OPENCODE_* name in the binary (probe P2, 51 tokens; the glued
+    # OPENCODE_PTY_SOCKET_DIR pair is the probe's own extraction artefact),
+    # which could redirect its config, database or server; plus the ambient
+    # credentials its shell tool would otherwise inherit.
+    strip_env:
+      - OPENCODE_API_KEY
+      - OPENCODE_CLIENT
+      - OPENCODE_CLI_CONFIG_CONTENT
+      - OPENCODE_CONFIG
+      - OPENCODE_CONFIG_CONTENT
+      - OPENCODE_CONFIG_DIR
+      - OPENCODE_CONFIG_PROJECT_DISABLE
+      - OPENCODE_DB
+      - OPENCODE_DIRECT_TRACE
+      - OPENCODE_DISABLE_AUTOUPDATE
+      - OPENCODE_DISABLE_CHANNEL_DB
+      - OPENCODE_DISABLE_CLAUDE_CODE
+      - OPENCODE_DISABLE_CLAUDE_CODE_SKILLS
+      - OPENCODE_DISABLE_FFF
+      - OPENCODE_DISABLE_FILEWATCHER
+      - OPENCODE_DISABLE_FREE_MODELS
+      - OPENCODE_DISABLE_MODELS_FETCH
+      - OPENCODE_DISABLE_PROJECT_CONFIG
+      - OPENCODE_DRIVE
+      - OPENCODE_DRIVE_RENDERER
+      - OPENCODE_EDITOR_SSE_PORT
+      - OPENCODE_FAST_BOOT
+      - OPENCODE_FILEWATCHER_DISABLE
+      - OPENCODE_GITLAB_AUTH_CLIENT_ID
+      - OPENCODE_GIT_BASH_PATH
+      - OPENCODE_LOG_LEVEL
+      - OPENCODE_MODELS_PATH
+      - OPENCODE_MODELS_URL
+      - OPENCODE_PASSWORD
+      - OPENCODE_PHOTON_WASM_PATH
+      - OPENCODE_PRINT_LOGS
+      - OPENCODE_PTY_BIN
+      - OPENCODE_PTY_HANDOFF
+      - OPENCODE_PTY_SOCKET_DIR
+      - OPENCODE_PTY_SOCKET_DIROPENCODE_PTY_SOCKET_DIR
+      - OPENCODE_REPO_CLONE_GITHUB_BASE_URL
+      - OPENCODE_ROUTE
+      - OPENCODE_SERVER_PASSWORD
+      - OPENCODE_SESSION_ID
+      - OPENCODE_SHOW_TTFD
+      - OPENCODE_SIMULATE
+      - OPENCODE_SSH_ASKPASS_PORT
+      - OPENCODE_SSH_ASKPASS_TOKEN
+      - OPENCODE_STORY
+      - OPENCODE_TERMINAL
+      - OPENCODE_TEST_HOME
+      - OPENCODE_TOOL_GUIDANCE
+      - OPENCODE_TUI_CHANNEL
+      - OPENCODE_WORKTREE_BASE
+      - OPENCODE_WORKTREE_PATH
+      - OPENCODE_ZED_DB
+      - SSH_AUTH_SOCK
+      - GH_TOKEN
+      - GITHUB_TOKEN
+      - GIT_ASKPASS
+    # Capability states from the probe, not from memory; UNKNOWN where it did
+    # not exercise the feature.
     capabilities:
-      # `opencode run` exits, but it spawns a detached `opencode serve
-      # --service` daemon that outlives it. Run from a non-project dir, that
-      # daemon git-snapshotted the whole home directory, at ~45% CPU, until
-      # it was killed (live, 2026-10-31). A launch would have to stop the
-      # daemon and confine its snapshot root before this could be staffed.
-      headless: SUPPORTED              # opencode run
+      headless: SUPPORTED              # opencode run --standalone (P3-P7)
       stdin_prompt: SUPPORTED          # `opencode run` with no message, live
       json_output: SUPPORTED           # run --format json: JSONL events
-                                       # (step_start, text{part.text},
-                                       # sessionID on each), live 2026-10-31
-      schema_output: UNKNOWN
-      model_select: SUPPORTED          # -m provider/model; `opencode models`
+                                       # (step_start, text, tool_use,
+                                       # step_finish, error), P4/P5
+      schema_output: UNKNOWN           # the adapter reads JSON out of the text
+      model_select: SUPPORTED          # -m company/<tier>, P7 authenticated
       effort: REQUIRES_CONFIGURATION   # model #variant suffix
       resume: SUPPORTED                # -s <id>
-      # No blocking pre-tool hook found on v2.2.2 (v1's tool.execute.before
-      # is absent from the binary). Without one it can never be guards: shim
-      # — only `external`, or not launched at all.
+      # Not a hook: P4/P6 show a permission block denying tool calls
+      # (`Permission denied: edit|shell`), which is how `rendered` guards.
       blocking_pre_tool_hook: UNKNOWN
-      persona_files: SUPPORTED         # run --agent
-      os_sandbox: UNKNOWN              # none found
-      tool_allowlist: REQUIRES_CONFIGURATION  # config permissions only
+      persona_files: SUPPORTED         # run --agent; unused, see above
+      # None of its own: company-os wraps it (sandbox-exec P6, bwrap). Default
+      # `opencode run` leaves a detached `opencode serve --service` that
+      # snapshots its cwd (P3); --standalone left 0, and
+      # worker.reap_opencode kills any that remain.
+      os_sandbox: UNSUPPORTED
+      tool_allowlist: SUPPORTED        # permission block: edit/read/bash/
+                                       # external_directory, P4/P6
       mcp: SUPPORTED
-      byok: SUPPORTED                  # baseURL, openai-compatible providers
-      cost_reporting: UNKNOWN
+      byok: SUPPORTED                  # openai-compatible baseURL + key, P7
+      cost_reporting: UNSUPPORTED      # tokens only; its `cost` is 0 on a gateway
 
   # Template for a THIRD backend — commented out rather than guessed-and-
   # shipped, same discipline as `codex` above was held to before it was

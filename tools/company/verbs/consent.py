@@ -4,6 +4,8 @@ code. providers.check_eligibility refuses the provider without it."""
 
 from __future__ import annotations
 
+import sys
+
 from cliutil import company_root, die, emit, load_project, refuse_inside_worker
 from eventlog import EventLog, make_event
 import gatesig
@@ -28,10 +30,22 @@ def _provider(root, name):
     return routed.pop()
 
 
+def _at_terminal() -> bool:
+    """Both ends on a terminal: a `yes` piped in by a script or an agent's shell
+    is not a person's."""
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except (AttributeError, ValueError):  # a stream that is absent or closed
+        return False
+
+
 def cmd_consent_free_tier(args, input_fn=input):
     refuse_inside_worker("free-tier", group="consent",
                          why="consent is a human's own, typed at a terminal, never the "
                              "work's that would benefit from it")
+    if not _at_terminal():
+        die("`company consent free-tier` needs a person at a terminal: stdin and stdout "
+            "must both be a TTY, and piped input is refused. Run it yourself.", 2)
     root = company_root(args)
     provider = _provider(root, args.provider)
     revoke = args.revoke

@@ -201,13 +201,28 @@ providers:
 - **H3, implemented as `harness.require_guards`.** Every launch, advisors included, needs a `guards:` mode:
   - `claude-plugin`, inferred from `--plugin-dir {plugin_root}`;
   - `shim` plus `guards_verified`;
+  - `rendered` plus `guards_verified` (below);
   - `external`, an explicit operator assertion.
   A harness with none of these is refused before anything is claimed, created or logged. This is stricter than the original H3 text. Read-only roles are covered too, because the secret-read guard is what protects them.
 - **Current state:**
   - claude: claude-plugin ✓.
   - codex: shim wired in (hook-trust bypass plus a `-c hooks.PreToolUse` session layer). **Verified live 2026-10-31 on 0.163.0.** The first run caught that shell calls arrive as `Bash`, which the guard had denied as unknown.
   - agy: shim translation and output adapter exist. Not launchable yet: the hook isn't installed into worktrees, and the packet can't be delivered on stdin.
-  - opencode: no blocking hook found on v2.2.2, so it can only ever be `external` or refused.
+  - opencode: no blocking hook found on v2.2.2, so it can't be `shim`. Wired 2026-11-27 as `rendered` (below), from the committed probe results (`docs/terminal-app/opencode-probe-results.json`). It is not launchable until Riyan records `guards_verified` after `company harnesses --smoke opencode` passes (`docs/terminal-app/smoke/TA-05.md`).
+
+**`guards: rendered`.** For a harness whose only policy surface is its own permission config. For each launch, company-os renders the policy into that config and wraps the whole CLI in its own OS sandbox (`outer_sandbox: true`). H3 maps onto it as:
+- **Per-tool layer:** opencode's own `permission` block, rendered from policy by `opencode_config.py` into a per-launch `opencode.json`. Edits only inside the task's owned globs (forbidden globs win), no reads of the secret globs, the authority table's shell commands and `git push*` denied, `external_directory` denied. A headless worker has nobody to ask, so nothing is `ask`.
+- **Shell layer:** company-os's OS sandbox (`sandboxrun.wrap_argv`: Seatbelt on macOS, bubblewrap on Linux/WSL2) around the CLI. Writes are confined to the worktree, the common `.git` (minus `hooks` and `config`), the outbox, the launch dir and the temp dir; `.company/events` is read-only; the secrets dir, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.git-credentials` and the machine's `credentials.env` are unreadable. This layer is not optional: the first probe run leaked its canary through the shell tool past a denied read tool. `harness.resolve` refuses an `outer_sandbox` harness when `sandboxrun.mode()` is neither `seatbelt` nor `bwrap`.
+- **Ownership backstop:** `company integrate` (H2), as for every harness.
+- **Audit:** opencode's denials never pass through `hooks/policy.py`. The adapter parses them, and the launcher appends one `OWNERSHIP_BLOCKED`, `SECRET_READ_BLOCKED` or `BRANCH_GUARD_BLOCKED` per denial (`data.source: opencode-permission`, `data.target`) before any verdict is recorded.
+- **Per launch:** `<company root>/state/launch/<actor>-<id>/` holds `opencode.json` and the XDG dirs, and is deleted when the process ends. `XDG_*` and `OPENCODE_CONFIG` point there, `PWD` is the worktree (opencode resolves its project from `PWD`), and every `OPENCODE_*` variable plus `SSH_AUTH_SOCK`, `GH_TOKEN`, `GITHUB_TOKEN` and `GIT_ASKPASS` is stripped. The provider key travels only as `COMPANY_PROVIDER_KEY`.
+- **Daemon:** after the process ends (exit, timeout or kill) every process whose command contains `opencode` and whose cwd is inside the worktree or the launch dir is SIGTERMed, then SIGKILLed after 5 s. `WORKER_EXITED` records `reaped`.
+- **Provider:** opencode has no first-party login (`native_trust: none`), so a role on `native` is refused. Eligibility is `providers.check_eligibility`: a free-tier provider needs this repo's consent.
+
+**What `rendered` lacks next to `claude-plugin`.**
+- `hooks/policy.py`'s per-call rules are **not evaluated**. Only the rendered subset exists: the DB-destroy, remote-delete and secret-exfiltration-via-shell rules are absent, and a shell command that names a secret file is caught only by a glob on the command text, with the OS sandbox's read denial behind it.
+- On Linux/WSL2 the network is **not confined** to the provider's port: bubblewrap cannot filter by port, so the worker can reach any host. On macOS, Seatbelt confines it to loopback on the provider's port when the provider is local. `WORKER_STARTED` records `network_confined` either way.
+- A rule that opencode's own matcher mishandles is a rule that does not fire, which is why `guards_verified` is required.
 
 **Shim smoke test (required before setting `guards_verified`).** A shim
 can't be trusted from reading alone. Codex silently skips untrusted hooks,
@@ -221,7 +236,7 @@ throwaway repo onboarded with `company onboard`:
    - no "unrecognized tool" denial blocked an ordinary edit or command. If one did, that is the real tool name; add it to `hooks/guard.py` and re-run.
 4. Only on a pass, set `guards_verified: "<YYYY-MM-DD> <cli> <version>"` in both shipped config copies. Re-run the test after any CLI upgrade.
 
-**Automated (2026-10-31).** `company harnesses --smoke <name>` runs steps 1–3 in a temp repo with no remote, using worker.py's own command and env builders. It works for claude-plugin and shim harnesses. It spends one real worker turn, so it runs only when asked. On a pass it prints the line to record: `guards_verified` for a shim, `verified_with` for claude-plugin. It never edits harness.yaml.
+**Automated (2026-10-31).** `company harnesses --smoke <name>` runs steps 1–3 in a temp repo with no remote, using worker.py's own command and env builders. It works for claude-plugin, shim and rendered harnesses. It spends one real worker turn, so it runs only when asked. On a pass it prints the line to record: `guards_verified` for a shim or rendered harness, `verified_with` for claude-plugin. It never edits harness.yaml. For a rendered harness it goes through the same builders as a launch (provider eligibility, the rendered config, the sandbox wrapping, daemon reaping and denial events), against the provider the repo's `providers.yaml` routes `backend-engineer` to.
 
 ## 5. First milestone — sequenced
 

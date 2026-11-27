@@ -32,15 +32,20 @@ another provider.
 providers.yaml is read from the repo (.company/config/), else the machine
 layer (<machine home>/config/, see machine.py), else the plugin's default.
 A provider key not exported in the launching shell is read from the machine's
-credentials.env; it still reaches the worker only through `provider_env`.
+credentials.env, but only for a provider the machine layer's own providers.yaml
+declares with that key_ref and base_url, so a repo can't point a machine key at
+an endpoint of its choosing. It still reaches the worker only through
+`provider_env`.
 """
 
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
+import socket
 import tomllib
 from pathlib import Path
 from urllib.parse import urlparse
@@ -56,7 +61,8 @@ DEFAULT_CLASSIFICATION = "INTERNAL"  # project.yaml's own default (cli.py onboar
 AUTH = {"native", "env", "none"}
 TRUSTS = {"first_party", "third_party", "local"}
 FREE_TIER_NOTICE = Path(__file__).resolve().parent / "notices" / "free-tier.txt"
-_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+# Names for this machine that no address parser sees through (/etc/hosts).
+_LOCAL_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
 
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 # Known credential prefixes, at the start of a word (`task-...` is not `sk-`).
@@ -160,13 +166,17 @@ def validate(cfg: dict) -> None:
         base = spec.get("base_url")
         if base is not None and not re.match(r"^https?://", str(base)):
             raise ProviderError(f"provider {name!r}: base_url must be an http(s) URL")
+        if base is not None and _host(str(base)) is None:
+            raise ProviderError(
+                f"provider {name!r}: base_url needs a plain ASCII host and a valid port, "
+                f"with no spaces, backslashes or %-escapes in the host")
     gateway = (machine.load().get("freellmapi") or {}).get("url")
     port = _port(gateway) if gateway else None
     for name, spec in provs.items():
         spec = spec or {}
         base = spec.get("base_url")
         if (port is not None and base and _port(base) == port
-                and urlparse(str(base)).hostname in _LOOPBACK
+                and _is_this_machine(_host(str(base)))
                 and not spec.get("free_tier")):
             raise ProviderError(
                 f"provider {name} points at the FreeLLMAPI gateway registered on this "
@@ -183,6 +193,38 @@ def _port(url) -> int | None:
         return parts.port or {"http": 80, "https": 443}.get(parts.scheme)
     except ValueError:
         return None
+
+
+def _host(url: str) -> str | None:
+    """The URL's host, or None where urlparse and a worker CLI's own URL
+    parser could read a different one (or none at all)."""
+    if not (url.isascii() and url.isprintable()) or " " in url or "\\" in url:
+        return None
+    try:
+        parts = urlparse(url)
+        parts.port  # raises on a port no client would accept
+    except ValueError:
+        return None
+    host = parts.hostname
+    return host if host and "%" not in host else None
+
+
+def _is_this_machine(host: str) -> bool:
+    """Any spelling of a loopback or unspecified (0.0.0.0, ::) address, both of
+    which connect here. No DNS lookup: a public name that resolves to loopback
+    is not seen."""
+    host = host.rstrip(".")
+    if host in _LOCAL_NAMES or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:  # the legacy IPv4 forms resolvers still accept: 127.1, 2130706433
+            ip = ipaddress.ip_address(socket.inet_aton(host))
+        except OSError:
+            return False
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_loopback or ip.is_unspecified
 
 
 def resolve(cfg: dict, role: str | None) -> dict:
@@ -281,10 +323,35 @@ def native_problems(harness_spec: dict, environ, workdir: Path, home_dir: Path) 
     return problems
 
 
-def _key(ref: str, environ) -> str | None:
-    """The env var, else the machine's credentials.env."""
+def _machine_declares(spec: dict) -> bool:
+    """Whether the machine layer's providers.yaml itself sends this key_ref to
+    this base_url. The URL is compared as written (bar a trailing slash), so
+    nothing a repo writes can merely parse like the same endpoint."""
+    import yaml
+    path = machine.home() / "config" / "providers.yaml"
+
+    def endpoint(s):
+        return s.get("key_ref"), str(s.get("base_url") or "").rstrip("/")
+
+    try:
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        declared = (cfg.get("providers") or {}).values()
+        return any(endpoint(s or {}) == endpoint(spec) for s in declared)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, AttributeError, yaml.YAMLError) as exc:
+        # the type only: a YAML error quotes the file
+        raise ProviderError(f"cannot read {path}: {type(exc).__name__}") from None
+
+
+def _key(spec: dict, environ) -> str | None:
+    """The env var, else the machine's credentials.env, which is read only for
+    an endpoint the machine layer declares: never on a repo's say-so."""
+    ref = spec["key_ref"]
     if environ.get(ref):
         return environ[ref]
+    if not _machine_declares(spec):
+        return None
     try:
         return machine.credentials().get(ref) or None
     except machine.MachineError as exc:
@@ -312,11 +379,13 @@ def worker_env(spec: dict, harness_spec: dict, environ=None) -> tuple[dict, list
     remove = []
     if spec["auth"] == "env":
         ref = spec["key_ref"]
-        key = _key(ref, environ)
+        key = _key(spec, environ)
         if not key:
             raise ProviderError(
                 f"provider {spec['_name']!r} reads its key from ${ref}, which is set neither "
-                f"in this shell nor in the machine's credentials.env. Export it, then launch.")
+                f"in this shell nor in the machine's credentials.env (read only when "
+                f"{machine.home() / 'config' / 'providers.yaml'} declares this key_ref and "
+                f"base_url). Export it, then launch.")
         if not carry.get("key"):
             raise ProviderError(f"harness {hname!r} has no env var to carry a provider key")
         out[carry["key"]] = key
@@ -330,7 +399,7 @@ def secrets(spec: dict | None, environ=None) -> dict[str, str]:
     if not spec or spec.get("auth") != "env":
         return {}
     environ = os.environ if environ is None else environ
-    value = _key(spec["key_ref"], environ)
+    value = _key(spec, environ)
     return {spec["key_ref"]: value} if value else {}
 
 
@@ -349,6 +418,6 @@ def report(cfg: dict, environ=None) -> dict:
         rows[name] = {k: spec.get(k) for k in ("auth", "trust", "max_classification",
                                                  "free_tier", "base_url", "key_ref")}
         if spec.get("auth") == "env":
-            rows[name]["key_set"] = bool(_key(spec["key_ref"], environ))
+            rows[name]["key_set"] = bool(_key(spec, environ))
     return {"default": cfg.get("default") or NATIVE, "roles": cfg.get("roles") or {},
             "providers": rows}

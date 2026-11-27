@@ -2,6 +2,7 @@
 COMPANY_HOME are temp dirs and the CLIs are stub scripts on a temp PATH; nothing
 here touches the real ~/.claude, ~/.codex or ~/.config/opencode."""
 
+import fnmatch
 import json
 import os
 import stat
@@ -232,7 +233,8 @@ class TestOpencode(Base):
         self.assertEqual(pm["prompt"], harness.load_persona(self.plugin, "company-pm"))
         asked = opencode_config.opencode_permissions(authority.load(self.plugin), "pm")
         self.assertTrue(asked)
-        self.assertEqual(pm["permission"], {"bash": {"*": "allow", **asked}})
+        denied = {glob: "deny" for glob in opencode.PM_DENIED}
+        self.assertEqual(pm["permission"], {"bash": {"*": "allow", **asked, **denied}})
         self.assertEqual(set(asked.values()), {"ask"})
         # the base URL and key are launch-env placeholders, never values
         self.assertEqual(data["provider"]["company"]["options"],
@@ -240,6 +242,23 @@ class TestOpencode(Base):
                           "apiKey": "{env:COMPANY_PROVIDER_KEY}"})
         self.assertFalse(providers._looks_like_key(text))
         self.assertNotIn("FREELLMAPI_API_KEY", text)
+
+    def test_the_pm_shell_denies_company_consent(self):
+        self.register_gateway()
+        self.wire("opencode")
+        data = json.loads((self.machine_home / "opencode" / "pm.json").read_text())
+        rules = data["agent"]["company-pm"]["permission"]["bash"]
+
+        def verdict(command):  # opencode: `*` wildcards, the last matching rule wins
+            return [v for glob, v in rules.items() if fnmatch.fnmatchcase(command, glob)][-1]
+
+        for command in ("company consent free-tier", "yes | company consent free-tier",
+                        "echo yes | /usr/local/bin/company consent free-tier",
+                        "script -q /dev/null company consent free-tier",
+                        "company --root .company consent free-tier",
+                        "python3 tools/company/cli.py consent free-tier"):
+            self.assertEqual(verdict(command), "deny", command)
+        self.assertEqual(verdict("company status"), "allow")
 
     def test_no_provider_writes_nothing(self):
         lines = self.wire("opencode")

@@ -26,12 +26,14 @@ import harness  # noqa: E402
 import harnesses  # noqa: E402
 import machine  # noqa: E402
 import providers  # noqa: E402
+import sandboxrun  # noqa: E402
 import services  # noqa: E402
 from engines import opencode as opencode_engine  # noqa: E402
 from verbs import engine, pm  # noqa: E402
 
 KEY = "sk-freellm-0123456789abcdef0123456789abcdef"
 URL = "http://127.0.0.1:3001/v1"
+OPENCODE_ARGV = ["opencode", "mini", "--standalone", "--agent", "company-pm"]
 GATEWAY = {"auth": "env", "key_ref": "FREELLMAPI_API_KEY", "trust": "third_party",
            "free_tier": True, "base_url": URL}
 
@@ -111,11 +113,13 @@ class TestPmArgv(Base):
         self.consent()
         self.wire_pm_json()
         argv, env, remove = pm.build("opencode", self.root)
-        self.assertEqual(argv, ["opencode", "--agent", "company-pm"])
+        self.assertEqual(argv, OPENCODE_ARGV)
         self.assertEqual(env, {"OPENCODE_CONFIG": str(self.machine_home / "opencode" / "pm.json"),
+                               "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
                                "PWD": os.getcwd(), "COMPANY_PROVIDER_BASE_URL": URL,
                                "COMPANY_PROVIDER_KEY": KEY})
-        self.assertEqual(remove, ["FREELLMAPI_API_KEY"])
+        self.assertEqual(remove, ["FREELLMAPI_API_KEY", "OPENCODE_CONFIG_PROJECT_DISABLE",
+                                  "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR"])
 
     def test_codex_uses_the_workers_hook_layer_and_the_persona_prompt(self):
         argv, env, remove = pm.build("codex", self.root)
@@ -133,9 +137,10 @@ class TestPmArgv(Base):
         code, out, err = self.dry_run("opencode")
         self.assertEqual(code, 0, err)
         shown = json.loads(out)
-        self.assertEqual(shown["argv"], ["opencode", "--agent", "company-pm"])
+        self.assertEqual(shown["argv"], OPENCODE_ARGV)
         self.assertEqual(shown["env_set"], ["COMPANY_PROVIDER_BASE_URL", "COMPANY_PROVIDER_KEY",
-                                            "OPENCODE_CONFIG", "PWD"])
+                                            "OPENCODE_CONFIG",
+                                            "OPENCODE_DISABLE_PROJECT_CONFIG", "PWD"])
         self.assertNotIn(KEY, out)
         self.assertNotIn(URL, out)
 
@@ -176,6 +181,23 @@ class TestPmRefusals(Base):
         code, _, err = self.dry_run("opencode")
         self.assertEqual(code, 1)
         self.assertIn("pm.json", err)
+
+    def test_native_trust_none_still_refuses_a_native_login(self):
+        spec = {"harnesses": {"claude": {"native_trust": "none"}}}
+        with mock.patch.object(harness, "load_config", return_value=spec):
+            code, _, err = self.dry_run("claude")
+        self.assertEqual(code, 1)
+        self.assertIn("no first-party login", err)
+
+    def test_the_plugins_opencode_entry_opens_on_a_routed_provider(self):
+        self.assertEqual(
+            harness.load_config(self.root)["harnesses"]["opencode"]["native_trust"], "none")
+        self.providers({"roles": {"company-pm": "paid"}, "providers": {
+            "paid": {"auth": "none", "trust": "third_party", "max_classification": "SECRET"}}},
+            where=self.machine_home)
+        self.wire_pm_json()
+        code, _, err = self.dry_run("opencode")
+        self.assertEqual(code, 0, err)
 
     def test_opencode_without_a_provider_is_refused(self):
         code, _, err = self.dry_run("opencode")
@@ -219,11 +241,17 @@ class TestPmExec(Base):
         self.consent()
         self.wire_pm_json()
         os.environ["FREELLMAPI_API_KEY"] = KEY
+        # Inherited names that would re-enable project config or layer over pm.json.
+        os.environ.update({name: "0" for name in opencode_engine.PM_STRIP_ENV},
+                          OPENCODE_DISABLE_PROJECT_CONFIG="0")
         with mock.patch.object(os, "execvpe") as execvpe:
             code, _, _ = run(pm.cmd_pm, engine="opencode", dry_run=False, root=None)
         execvpe.assert_called_once()
         file, argv, env = execvpe.call_args.args
-        self.assertEqual((file, argv), ("opencode", ["opencode", "--agent", "company-pm"]))
+        self.assertEqual((file, argv), ("opencode", OPENCODE_ARGV))
+        self.assertEqual(env["OPENCODE_DISABLE_PROJECT_CONFIG"], "1")
+        for name in opencode_engine.PM_STRIP_ENV:
+            self.assertNotIn(name, env)
         self.assertEqual(env["COMPANY_PROVIDER_KEY"], KEY)
         self.assertNotIn("FREELLMAPI_API_KEY", env)
 
@@ -279,11 +307,24 @@ class TestEngineStatus(Base):
         health.assert_called_once_with(URL, KEY)
         self.assertEqual(data["eligibility"], "free-tier consent for this repo: not given: "
                                               "run `company consent free-tier`")
-        self.assertFalse(data["launchable"])  # opencode has no verified worker command yet
+        self.assertFalse(data["launchable"])  # the patched version is not the verified one
         self.consent()
         data, _ = self.status("opencode")
         self.assertRegex(data["eligibility"], r"^free-tier consent for this repo: given \d{4}-")
         self.assertNotIn(KEY, json.dumps(data))
+
+    def test_network_confinement_is_what_the_wrapper_enforces(self):
+        self.route_gateway()
+        for backend, confined in (("seatbelt", True), ("bwrap", False), ("none", False)):
+            with mock.patch.object(sandboxrun, "mode", return_value=backend):
+                data, _ = self.status("opencode")
+            self.assertEqual(data["sandbox"]["network_confined"], confined, backend)
+        self.providers({"default": "paid", "providers": {
+            "paid": {"auth": "none", "trust": "third_party", "max_classification": "SECRET",
+                     "base_url": "https://models.example/v1"}}})
+        with mock.patch.object(sandboxrun, "mode", return_value="seatbelt"):
+            data, _ = self.status("opencode")
+        self.assertFalse(data["sandbox"]["network_confined"])
 
     def test_classification_versus_ceiling(self):
         self.providers({"default": "paid", "providers": {

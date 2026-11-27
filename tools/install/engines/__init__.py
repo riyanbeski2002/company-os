@@ -54,14 +54,12 @@ INSTALL_COMMANDS = {
     "agy": {"macos": [_AGY], "linux": [_AGY], "wsl2": [_AGY]},
 }
 
-# Whether the engine's OS sandbox keeps a worker off the network, by platform.
-# Not derived at runtime: each value is what ENGINES.md claims and the probe or
-# harness.yaml supports. opencode has no sandbox of its own; company-os wraps it
-# (sandboxrun) and can leave only the gateway's loopback port open on macOS,
-# but bubblewrap cannot do loopback-only, so on Linux/WSL2 it is not confined.
+# Whether the engine's own OS sandbox keeps a worker off the network, by
+# platform. Not derived at runtime: each value is what ENGINES.md claims and the
+# probe or harness.yaml supports. opencode has none; company-os wraps it, so
+# `company engine status` asks sandboxrun.describe() instead.
 NETWORK_CONFINED = {
     "claude": {"macos": True, "linux": True, "wsl2": True},
-    "opencode": {"macos": True, "linux": False, "wsl2": False},
     "codex": {"macos": True, "linux": True, "wsl2": True},
     "agy": {"macos": False, "linux": False, "wsl2": False},
 }

@@ -24,6 +24,16 @@ BINARY = "opencode"
 AGENT = "company-pm"
 # How a provider reaches opencode (opencode_config's {env:...} placeholders).
 PROVIDER_ENV = {"key": "COMPANY_PROVIDER_KEY", "base_url": "COMPANY_PROVIDER_BASE_URL"}
+# The PM runs unsandboxed in the repo, and project config loads over
+# OPENCODE_CONFIG: a repo's opencode.json or .opencode plugin would run code or
+# redirect the key. So it is off, and the inherited names that would turn it
+# back on (CONFIG_PROJECT_DISABLE outranks it) or layer over pm.json are dropped.
+PM_ENV = {"OPENCODE_DISABLE_PROJECT_CONFIG": "1"}
+PM_STRIP_ENV = ("OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_CONFIG_CONTENT",
+                "OPENCODE_CONFIG_DIR")
+# Denied, not asked: consent is a person's own, never a model's. Command
+# patterns, so a second layer; the verb's own TTY check is the boundary.
+PM_DENIED = ("*company consent*", "*company -*consent*", "*cli.py*consent*")
 
 
 def detect() -> dict:
@@ -55,7 +65,8 @@ def machine_provider(plugin_root, machine_home) -> dict:
 
 def render_pm(plugin_root, spec: dict) -> dict:
     """The pm.json content. permission.bash is the authority table's ask tier
-    as opencode's wildcard patterns, asked (a human is at this session)."""
+    as opencode's wildcard patterns, asked (a human is at this session), and
+    `company consent` denied. Last match wins, so the denials come last."""
     table = authority.load(Path(plugin_root))  # the plugin table: pm.json is machine-wide, so no repo additions
     asked = opencode_config.opencode_permissions(table, "pm")
     config = opencode_config.render({}, "", provider_spec=spec, authority_table=table,
@@ -68,7 +79,8 @@ def render_pm(plugin_root, spec: dict) -> dict:
             "description": "Company OS PM",
             "mode": "primary",
             "prompt": harness.load_persona(Path(plugin_root), AGENT),
-            "permission": {"bash": {"*": "allow", **asked}},
+            "permission": {"bash": {"*": "allow", **asked,
+                                    **{glob: "deny" for glob in PM_DENIED}}},
         }},
     }
 

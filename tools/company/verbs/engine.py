@@ -25,6 +25,7 @@ import machine
 import providers
 import sandboxrun
 import services
+import worker
 
 PM_ROLE = "company-pm"
 
@@ -80,6 +81,18 @@ def _gateway(cfg_machine: dict) -> dict | None:
             "models": len(health["models"])}
 
 
+def _network_confined(name: str, harness_spec: dict, spec: dict, platform) -> bool | None:
+    """Whether a worker's sandbox keeps it off the network: what company-os's
+    own wrapper really enforces for this provider where it wraps the engine
+    (`outer_sandbox`), else the engine's own sandbox as ENGINES.md states it."""
+    if harness_spec.get("outer_sandbox"):
+        network, ports = worker._provider_network(spec.get("base_url"))
+        policy = sandboxrun.Policy(writable=(), deny_write=(), deny_read=(), network=network,
+                                   loopback_ports=ports)
+        return sandboxrun.describe(policy)["network_confined"]
+    return engines.NETWORK_CONFINED[name].get(platform) if platform else None
+
+
 def gather(args) -> dict:
     try:
         with contextlib.redirect_stderr(io.StringIO()):
@@ -111,8 +124,9 @@ def gather(args) -> dict:
         "reasons": row.get("reasons") or ["not in harness.yaml"],
         "guards": row.get("guards"),
         "sandbox": {"mode": sandboxrun.mode(), "platform": platform,
-                    "network_confined": (engines.NETWORK_CONFINED[name].get(platform)
-                                         if platform else None)},
+                    "network_confined": _network_confined(
+                        name, (config.get("harnesses") or {}).get(name) or {}, spec,
+                        platform)},
         "provider": {"name": spec["_name"], "trust": spec.get("trust") or "first_party",
                      "key_set": prov.get("key_set")},
         "terms_ack": {"date": ack.get("date"), "license_name": ack.get("license_name")},
