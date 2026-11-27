@@ -4,7 +4,8 @@
                         text_sha256}, written by the installer),
                         freellmapi ({url})
 <home>/credentials.env  KEY=VALUE lines, mode 0600, the fallback for a
-                        provider key that isn't exported in the launching shell
+                        provider key that isn't exported in the launching shell,
+                        for the providers <home>/config/providers.yaml declares
 <home>/config/          providers.yaml here sits between a repo's own and the
                         plugin's (providers.load_config)
 

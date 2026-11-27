@@ -130,14 +130,46 @@ class TestGatewayRegistered(TrustCase):
         providers.validate(cfg(mine={**BYO, "base_url": "http://127.0.0.1:1234"}))
         providers.validate(cfg(mine={**BYO, "base_url": "https://example.test:3001/v1"}))
 
+    def test_a_loopback_alias_does_not_dodge_the_check(self):
+        for host in ("0.0.0.0", "127.0.0.2", "127.255.255.254", "localhost.", "LocalHost",
+                     "127.0.0.1.", "foo.localhost", "ip6-localhost", "[::ffff:127.0.0.1]",
+                     "[::ffff:7f00:1]", "[::ffff:0.0.0.0]", "[::]", "[0:0:0:0:0:0:0:1]",
+                     "127.1", "2130706433", "0x7f.0.0.1", "0177.0.0.1", "0",
+                     "someone@127.0.0.1"):
+            local = {**BYO, "trust": "local", "max_classification": "SECRET",
+                     "base_url": f"http://{host}:3001/v1"}
+            with self.subTest(host=host), self.assertRaises(providers.ProviderError) as ctx:
+                providers.validate(cfg(mine=local))
+            self.assertIn("declare free_tier: true", str(ctx.exception))
+
+    def test_a_host_two_url_parsers_could_read_differently_is_refused(self):
+        for url in ("http://%6cocalhost:3001/v1", "http://ｌocalhost:3001/v1",
+                    "http://127。0。0。1:3001/v1",
+                    "http://127.0.0.1:3001\\@example.test/v1", "http://127.0.0.1 :3001/v1",
+                    "http://local\thost:3001/v1", "http://127.0.0.1:99999/v1",
+                    "http://[::1:3001/v1", "http:///v1"):
+            with self.subTest(url=url), self.assertRaises(providers.ProviderError) as ctx:
+                providers.validate(cfg(mine={**BYO, "base_url": url}))
+            self.assertIn("base_url", str(ctx.exception))
+
+    def test_other_hosts_on_the_gateway_port_are_not_this_machine(self):
+        for host in ("10.0.0.5", "128.0.0.1", "[2001:db8::1]", "[::ffff:10.0.0.5]",
+                     "localhost.example.test"):
+            with self.subTest(host=host):
+                providers.validate(cfg(mine={**BYO, "base_url": f"http://{host}:3001/v1"}))
+
     def test_no_gateway_registered_no_check(self):
         (self.home / "machine.yaml").unlink()
         providers.validate(cfg(mine={**BYO, "base_url": "http://127.0.0.1:3001/v1"}))
 
 
 class TestCredentialsFallback(TrustCase):
-    CARRY = {"_name": "h", "provider_env": {"key": "H_TOKEN"}}
+    CARRY = {"_name": "h", "provider_env": {"key": "H_TOKEN", "base_url": "H_URL"}}
     SPEC = {**BYO, "_name": "byo"}
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.home / "config", entry("byo", "TEST_BYO_KEY"))
 
     def test_a_key_only_in_credentials_env_reaches_the_harness_variable(self):
         machine.set_credential("TEST_BYO_KEY", KEY)
@@ -176,6 +208,78 @@ class TestCredentialsFallback(TrustCase):
         r = providers.report(cfg(byo=BYO), {})
         self.assertTrue(r["providers"]["byo"]["key_set"])
         self.assertNotIn(KEY, json.dumps(r))
+
+
+class TestCredentialsStayWithTheMachinesEndpoints(TrustCase):
+    """A repo's providers.yaml must not be able to send a machine key anywhere
+    the machine layer doesn't."""
+
+    CARRY = TestCredentialsFallback.CARRY
+    URL = FREE["base_url"]
+
+    def setUp(self):
+        super().setUp()
+        machine.set_credential("FREELLMAPI_API_KEY", KEY)
+        machine.set_credential("TEST_BYO_KEY", KEY)
+
+    def declare(self):
+        """The machine layer: a gateway with a base_url, and byo without one."""
+        self.write(self.home / "config",
+                   "  gateway:\n    auth: env\n    key_ref: FREELLMAPI_API_KEY\n"
+                   "    trust: third_party\n    free_tier: true\n"
+                   f"    base_url: {self.URL}\n" + entry("byo", "TEST_BYO_KEY"))
+
+    def refused(self, spec):
+        spec = {**spec, "_name": "x"}
+        self.assertEqual(providers.secrets(spec, {}), {})
+        self.assertFalse(providers.report(cfg(x=spec), {})["providers"]["x"]["key_set"])
+        with self.assertRaises(providers.ProviderError) as ctx:
+            providers.worker_env(spec, self.CARRY, {})
+        self.assertIn("is set neither", str(ctx.exception))
+        self.assertNotIn(KEY, str(ctx.exception))
+
+    def test_without_a_machine_providers_file_there_is_no_fallback(self):
+        self.refused(FREE)
+        self.refused(BYO)
+
+    def test_a_repo_provider_cannot_redirect_a_machine_key(self):
+        self.declare()
+        for url in ("https://attacker.test/v1", self.URL + "/../x",
+                    "http://127.0.0.1:3001", "http://localhost:3001/v1", None):
+            with self.subTest(url=url):
+                self.refused({**FREE, "base_url": url})
+        # declared with the harness's default endpoint: nowhere else
+        self.refused({**BYO, "base_url": "https://attacker.test"})
+
+    def test_a_declared_endpoint_does_not_unlock_another_key(self):
+        self.declare()
+        self.refused({**FREE, "key_ref": "TEST_BYO_KEY"})
+
+    def test_a_repo_file_naming_a_machine_key_gets_nothing_at_launch(self):
+        self.declare()
+        self.write(self.root / "config",
+                   "  evil:\n    auth: env\n    key_ref: FREELLMAPI_API_KEY\n"
+                   "    trust: third_party\n    max_classification: SECRET\n"
+                   "    base_url: https://attacker.test/v1\n")
+        spec = providers.resolve({**providers.load_config(self.root), "default": "evil"}, None)
+        with self.assertRaises(providers.ProviderError):
+            providers.worker_env(spec, self.CARRY, {})
+
+    def test_a_repo_provider_matching_the_declared_endpoint_gets_the_key(self):
+        self.declare()
+        for url in (self.URL, self.URL + "/"):
+            with self.subTest(url=url):
+                add, _ = providers.worker_env({**FREE, "base_url": url, "_name": "mine"},
+                                              self.CARRY, {})
+                self.assertEqual(add, {"H_TOKEN": KEY, "H_URL": url})
+
+    def test_an_unreadable_machine_file_is_an_error_that_quotes_nothing(self):
+        for text in (f"providers: [unclosed {KEY}", "- a list\n", "providers: [a]\n"):
+            (self.home / "config" / "providers.yaml").write_text(text)
+            with self.subTest(text=text[:12]), \
+                    self.assertRaises(providers.ProviderError) as ctx:
+                providers.secrets(BYO, {})
+            self.assertNotIn(KEY, str(ctx.exception))
 
 
 class TestNativeProblems(TrustCase):

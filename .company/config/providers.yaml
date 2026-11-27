@@ -23,9 +23,15 @@
 # Which file is read: the repo's .company/config/providers.yaml, else the
 # machine's ($COMPANY_HOME or ~/.company)/config/providers.yaml, else this one.
 # A key may also live in the machine's credentials.env (KEY=VALUE, mode 0600)
-# when it isn't exported in the launching shell; the machine's machine.yaml
-# can register a local FreeLLMAPI gateway (`freellmapi: {url: ...}`), after
-# which any provider pointing at that loopback port must declare free_tier.
+# when it isn't exported in the launching shell. It is read only for a provider
+# the machine's providers.yaml declares with the same key_ref and base_url (as
+# written), never on a repo file's say-so.
+#
+# The machine's machine.yaml can register a local FreeLLMAPI gateway
+# (`freellmapi: {url: ...}`), after which any provider pointing at that port on
+# this machine (any loopback or 0.0.0.0 spelling) must declare free_tier.
+#
+# `company consent free-tier` is typed at a terminal: piped input is refused.
 #
 # The harness must declare how a provider reaches its worker (`provider_env`
 # in harness.yaml). Today only `claude` does.
