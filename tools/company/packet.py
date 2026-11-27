@@ -132,7 +132,12 @@ GROUP_TOKEN_BUDGET_BASE = 1200
 # everything as one group" instruction impossible for tasks carrying real
 # diffs. Scales with task count as before; this bounds the packet, it does not
 # uncap it.
-GROUP_TOKEN_PER_TASK = 1100
+# 1100 -> 1900 (27 Nov, terminal-app Phase A): eight tasks with 7-11 real
+# acceptance criteria each render ~1700 tokens per task (13886 for the group
+# against a 10000 cap), so one end gate - Riyan's instruction - was refused
+# outright and halving the group did not fit either. Same decision as above:
+# the bound moves with what real criteria cost; it is not removed.
+GROUP_TOKEN_PER_TASK = 1900
 
 
 def group_token_budget(n_tasks: int) -> int:

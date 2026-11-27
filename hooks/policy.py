@@ -506,6 +506,58 @@ DB_RULES: list[tuple] = [
      "destructive database operation (docker compose down -v deletes database volumes)"),
 ]
 RULES += DB_RULES
+
+
+class _OutsideQuotedArg:
+    """A RULES pattern that does not fire on text quoted as an argument to a
+    command that won't execute it: a commit message naming a forbidden
+    command, or a `company run --why "..."` describing what a probe tried
+    (27 Nov: three launches and three worker commands blocked this way). A
+    match inside quotes still counts where the segment's command runs its
+    arguments as code (sh -c, eval, python -c, ssh, ...)."""
+
+    _EXECUTES = re.compile(
+        r"^(?:sudo|env|nohup|time|xargs|eval|exec|ssh|watch|timeout|"
+        r"(?:ba|z|da|k)?sh|python[\d.]*|node|perl|ruby|deno|bun|npx|pnpm|yarn)$")
+    _ASSIGN = re.compile(r"^\w+=")
+
+    def __init__(self, pattern: re.Pattern[str]):
+        self.pattern = pattern
+
+    def _command_word(self, seg: str) -> str:
+        for word in seg.replace("(", " ").replace("{", " ").split():
+            if self._ASSIGN.match(word) or word in ("!", "then", "do", "else", "if"):
+                continue
+            return word.rsplit("/", 1)[-1]
+        return ""
+
+    # Quoted text piped into an interpreter runs: `echo "..." | sh`.
+    _PIPED_INTO = re.compile(
+        r"\|\s*(?:\S*/)?(?:(?:ba|z|da|k)?sh|eval|xargs|python[\d.]*|node|perl|ruby)\b")
+
+    def _inert_spans(self, seg: str) -> list[tuple[int, int]]:
+        """Quoted spans the shell passes on as plain text: single quotes, and
+        double quotes with no command substitution inside."""
+        return [m.span() for m in _QUOTED.finditer(seg)
+                if m.group(0)[0] == "'" or not ("$(" in m.group(0) or "`" in m.group(0))]
+
+    def search(self, command: str):
+        for seg in _segments(command):
+            executes = bool(self._EXECUTES.match(self._command_word(seg))) or \
+                bool(self._PIPED_INTO.search(_QUOTED.sub(" ", seg)))
+            spans = [] if executes else self._inert_spans(seg)
+            for m in self.pattern.finditer(seg):
+                if not any(a <= m.start() and m.end() <= b for a, b in spans):
+                    return m
+        return None
+
+
+# Rules whose command is a plain git/read-tool invocation: judged outside
+# quoted arguments. The rest keep matching the raw command line.
+RULES[:] = [
+    (_OutsideQuotedArg(p) if isinstance(p, re.Pattern) and (
+        "push" in lbl or lbl.startswith("reading a secret")) else p, lbl)
+    for p, lbl in RULES]
 RULES.append((_GitCommitSecret(), "committing a secret or environment file"))
 RULES.append((_HookSkip(), "skipping the repo's git hooks (--no-verify / core.hooksPath): "
                "the pre-commit hook is the suite; if it fails, report blocked"))
