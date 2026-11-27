@@ -23,7 +23,11 @@ unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OB
 # ("dropdb finos", actor "unknown") to the LIVE log: 61 of them by 23 Nov.
 # In the integration worktree the same writes created a .company/events/ that
 # made test_goals treat it as a real log and fail. Point them at a throwaway.
-SCRATCH=$(mktemp -d)
+# Not mktemp -d: on macOS it creates under the per-user /var/folders dir even
+# when $TMPDIR says otherwise, and a worker's sandbox denies writes there
+# (EPERM; TA-02 then committed with --no-verify). Python honours $TMPDIR and
+# falls back to the first writable temp dir.
+SCRATCH=$(python3 -c "import tempfile; print(tempfile.mkdtemp(prefix=\"company-test.\"))")
 trap 'rm -rf "$SCRATCH"' EXIT
 mkdir -p "$SCRATCH/.company/events"
 export COMPANY_ROOT="$SCRATCH/.company"

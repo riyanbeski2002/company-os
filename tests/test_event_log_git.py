@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CLI = HERE.parent / "tools" / "company" / "cli.py"
 LOG = ".company/events/events.jsonl"
-INIT_LINES = ".company/worktrees/\n.company/state/\n"
+INIT_LINES = ".company/worktrees/\n.company/state/\n.company/outbox/\n"
 
 
 def git(repo, *args):
@@ -85,8 +85,8 @@ class TestInit(EventLogGitCase):
         before = self._commit_with_gitignore(".company/\n")
         out, note = self._init()
         self.assertEqual(out["event_log_git"],
-                         {"state": "ignored", "pattern": ".gitignore:3:.company/"})
-        self.assertIn("matched by: .gitignore:3:.company/", note)
+                         {"state": "ignored", "pattern": ".gitignore:4:.company/"})
+        self.assertIn("matched by: .gitignore:4:.company/", note)
         self.assertIn(f"!{LOG}", note)
         self.assertIn("parent directory", note)
         self.assertIn("Nothing was changed", note)
@@ -97,7 +97,7 @@ class TestInit(EventLogGitCase):
         before = self._commit_with_gitignore(f"{LOG}\n")
         out, note = self._init()
         self.assertEqual(out["event_log_git"]["state"], "ignored")
-        self.assertIn(f".gitignore:3:{LOG}", note)
+        self.assertIn(f".gitignore:4:{LOG}", note)
         self.assertEqual((self.repo / ".gitignore").read_bytes(), before)
         # Idempotent re-run: still advisory, still no edit.
         self._init()
@@ -156,7 +156,7 @@ class TestDoctor(EventLogGitCase):
         self._init()
         detail = self._doctor_detail()
         self.assertTrue(detail.startswith("not tracked (ignored"), detail)
-        self.assertIn(".gitignore:3:.company/", detail)
+        self.assertIn(".gitignore:4:.company/", detail)
         self.assertEqual((self.repo / ".gitignore").read_bytes(), before)
 
     def test_reports_never_added(self):
