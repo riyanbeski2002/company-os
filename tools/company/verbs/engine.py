@@ -2,8 +2,11 @@
 launch, what guards it, and where its prompts go. No model call, no login, and
 no credential is ever echoed (a key is reported as set yes/no).
 
-The engine is --engine, else the machine's (machine.yaml), else harness.yaml's
-default. The protection facts are the ones docs/terminal-app/ENGINES.md states.
+The engine is --engine, else the machine's (machine.yaml), else the plugin
+harness.yaml's default. It reports the PM's view, so like `company pm` it reads
+the plugin's harness.yaml and the machine's providers.yaml, never the repo's:
+no binary a repo names is run. Only eligibility is about the repo. The
+protection facts are the ones docs/terminal-app/ENGINES.md states.
 """
 
 from __future__ import annotations
@@ -18,23 +21,39 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "install"))
 from cliutil import company_root, die, emit
 from eventlog import EventLog
 import engines
+from engines import opencode as opencode_engine
 import gatesig
-import harness
 import harnesses
 import machine
 import providers
 import sandboxrun
 import services
+import staffing
 import worker
 
+PLUGIN_ROOT = staffing.PLUGIN_CONFIG.parent
 PM_ROLE = "company-pm"
 
 
-def pick_engine(explicit, root) -> str:
-    """--engine, else the machine's engine, else harness.yaml's default."""
+def plugin_harnesses() -> dict:
+    """The plugin's own harness.yaml: a repo's copy is not read."""
+    return staffing.load_config(PLUGIN_ROOT, "harness.yaml")
+
+
+def plugin_harness(name: str) -> dict:
+    return {**(plugin_harnesses().get("harnesses") or {}).get(name, {}), "_name": name}
+
+
+def pm_provider() -> dict:
+    """The provider the PM talks to: routed by the machine's providers.yaml,
+    else the plugin's, so a repo can't route or redirect it."""
+    return opencode_engine.machine_provider(PLUGIN_ROOT, machine.home())
+
+
+def pick_engine(explicit) -> str:
+    """--engine, else the machine's engine, else the plugin harness.yaml's default."""
     try:
-        name = (explicit or machine.load().get("engine")
-                or harness.load_config(root).get("default"))
+        name = explicit or machine.load().get("engine") or plugin_harnesses().get("default")
     except machine.MachineError as exc:
         die(str(exc), 2)
     if name not in engines.ENGINES:
@@ -60,7 +79,10 @@ def _eligibility(spec: dict, root: Path | None) -> str:
         except providers.ProviderIneligible:
             return "free-tier consent for this repo: not given: run `company consent free-tier`"
         return f"free-tier consent for this repo: given {_consent_date(root, spec['_name'])}"
-    classification = providers.project_classification(root)
+    try:
+        classification = providers.project_classification(root)
+    except providers.ProviderError as exc:
+        return f"{exc}: the PM will refuse to launch"
     ceiling = spec["max_classification"]
     verdict = ("ok" if providers.LEVELS.index(classification) <= providers.LEVELS.index(ceiling)
                else "ABOVE the ceiling: the PM will refuse to launch")
@@ -99,17 +121,13 @@ def gather(args) -> dict:
             root = company_root(args)
     except SystemExit:
         root = None  # not in a repo: the machine-level facts still hold
-    # No repo: the machine layer stands in for the company root (it has no
-    # config/harness.yaml of its own, so the plugin's default is read).
-    name = pick_engine(getattr(args, "engine", None), root or machine.home())
+    name = pick_engine(getattr(args, "engine", None))
     try:
-        config = harness.load_config(root or machine.home())
-        row = harnesses.report(config)["harnesses"].get(name) or {}
+        row = harnesses.report(plugin_harnesses())["harnesses"].get(name) or {}
         mach = machine.load()
-        pcfg = providers.load_config(root or machine.home())
-        spec = providers.resolve(pcfg, PM_ROLE)
-        prov = providers.report(pcfg)["providers"].get(spec["_name"]) or {}
-    except (machine.MachineError, providers.ProviderError, harness.HarnessError) as exc:
+        spec = pm_provider()
+        key_set = bool(providers.secrets(spec)) if spec.get("auth") == "env" else None
+    except (machine.MachineError, providers.ProviderError) as exc:
         die(str(exc), 2)
     try:
         platform = engines.platform_name()
@@ -125,10 +143,9 @@ def gather(args) -> dict:
         "guards": row.get("guards"),
         "sandbox": {"mode": sandboxrun.mode(), "platform": platform,
                     "network_confined": _network_confined(
-                        name, (config.get("harnesses") or {}).get(name) or {}, spec,
-                        platform)},
+                        name, plugin_harness(name), spec, platform)},
         "provider": {"name": spec["_name"], "trust": spec.get("trust") or "first_party",
-                     "key_set": prov.get("key_set")},
+                     "key_set": key_set},
         "terms_ack": {"date": ack.get("date"), "license_name": ack.get("license_name")},
         "freellmapi": _gateway(mach),
         "eligibility": _eligibility(spec, root),
@@ -182,7 +199,7 @@ def register(subparsers):
             ("check", cmd_engine_check, "the same report; exit 1 if the engine cannot launch a worker")):
         p = sub.add_parser(name, help=extra)
         p.add_argument("--engine", choices=engines.ENGINES,
-                       help="default: the machine's engine, else harness.yaml's default")
+                       help="default: the machine's engine, else the plugin's default")
         if name == "status":
             p.add_argument("--json", action="store_true")
         p.set_defaults(fn=fn)

@@ -90,7 +90,8 @@ def _settings(settings_path: Path, root: str, dry_run: bool) -> list[str]:
         added += 1
     if added:
         lines.append(f"settings: {added} hooks registered in {settings_path.name} "
-                     f"(guards are inert unless $COMPANY_TASK is set)")
+                     f"(the branch and secret guards act in every session; the ownership "
+                     f"guard and exit record only in a worker)")
     if lines and not dry_run:
         settings_path.parent.mkdir(parents=True, exist_ok=True)
         if text is not None:

@@ -243,6 +243,20 @@ class TestOpencode(Base):
         self.assertFalse(providers._looks_like_key(text))
         self.assertNotIn("FREELLMAPI_API_KEY", text)
 
+    def test_pm_json_asks_for_the_providers_configured_models(self):
+        spec = {**GATEWAY["freellmapi"], "_name": "freellmapi",
+                "models": {"sonnet": "vendor/mid", "opus": "vendor/big"},
+                "output_limits": {"vendor/mid": 16384}}
+        data = opencode.render_pm(self.plugin, spec)
+        models = data["provider"]["company"]["models"]
+        # a tier the provider leaves out takes sonnet's id, never `auto`
+        self.assertEqual({tier: m["id"] for tier, m in models.items()},
+                         {"sonnet": "vendor/mid", "opus": "vendor/big", "haiku": "vendor/mid"})
+        self.assertEqual(models["sonnet"]["limit"], {"output": 16384})
+        only_opus = opencode.render_pm(self.plugin, {**spec, "models": {"opus": "vendor/big"}})
+        self.assertEqual({m["id"] for m in only_opus["provider"]["company"]["models"].values()},
+                         {"vendor/big"})
+
     def test_the_pm_shell_denies_company_consent(self):
         self.register_gateway()
         self.wire("opencode")
@@ -325,7 +339,8 @@ class TestEnginesDoc(unittest.TestCase):
                 self.assertEqual(sum(ln.startswith(f"| {engine} | {os_name} |") for ln in rows), 1,
                                  (engine, os_name))
         for sentence in ("agy workers stay parked", "rendered subset",
-                         "network is not confined",
+                         "own network namespace", "every localhost port",
+                         "Remote provider: open",
                          "codex's PM session is guarded only by the shim's command rules"):
             self.assertIn(sentence, text.replace("**", ""))
 

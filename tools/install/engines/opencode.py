@@ -22,17 +22,15 @@ import providers
 
 BINARY = "opencode"
 AGENT = "company-pm"
-# How a provider reaches opencode (opencode_config's {env:...} placeholders).
-PROVIDER_ENV = {"key": "COMPANY_PROVIDER_KEY", "base_url": "COMPANY_PROVIDER_BASE_URL"}
 # The PM runs unsandboxed in the repo, and project config loads over
 # OPENCODE_CONFIG: a repo's opencode.json or .opencode plugin would run code or
-# redirect the key. So it is off, and the inherited names that would turn it
-# back on (CONFIG_PROJECT_DISABLE outranks it) or layer over pm.json are dropped.
-PM_ENV = {"OPENCODE_DISABLE_PROJECT_CONFIG": "1"}
-PM_STRIP_ENV = ("OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_CONFIG_CONTENT",
-                "OPENCODE_CONFIG_DIR")
-# Denied, not asked: consent is a person's own, never a model's. Command
-# patterns, so a second layer; the verb's own TTY check is the boundary.
+# redirect the key. So it is off, under both names (CONFIG_PROJECT_DISABLE is
+# read first, as worker._OPENCODE_ENV notes). The inherited OPENCODE_* names
+# that would layer over pm.json go with the harness's strip_env.
+PM_ENV = {"OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG_PROJECT_DISABLE": "1"}
+# Denied, not asked: consent is a person's own, never a model's. These match
+# command text, and the verb's own check is only that stdin is a terminal:
+# neither stops a same-user shell that sets out to forge consent.
 PM_DENIED = ("*company consent*", "*company -*consent*", "*cli.py*consent*")
 
 
@@ -64,13 +62,19 @@ def machine_provider(plugin_root, machine_home) -> dict:
 
 
 def render_pm(plugin_root, spec: dict) -> dict:
-    """The pm.json content. permission.bash is the authority table's ask tier
+    """The pm.json content. The models are the provider's configured ids (`auto`
+    only when it names none; a tier it leaves out takes its sonnet, else its
+    first, id). permission.bash is the authority table's ask tier
     as opencode's wildcard patterns, asked (a human is at this session), and
     `company consent` denied. Last match wins, so the denials come last."""
     table = authority.load(Path(plugin_root))  # the plugin table: pm.json is machine-wide, so no repo additions
     asked = opencode_config.opencode_permissions(table, "pm")
+    models = spec.get("models") or {}
+    if models:
+        fallback = models.get("sonnet") or next(iter(models.values()))
+        models = {tier: models.get(tier) or fallback for tier in opencode_config.TIERS}
     config = opencode_config.render({}, "", provider_spec=spec, authority_table=table,
-                                    secret_globs=(), models={})
+                                    secret_globs=(), models=models)
     return {
         "$schema": config["$schema"],
         "model": config["model"],
