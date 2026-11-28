@@ -1,0 +1,128 @@
+"""`company tui` — the terminal app over this CLI (tui/). textual is looked for
+here, then in the machine home's tui-venv, and is never installed for you."""
+
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import machine
+from cliutil import emit
+from tui import screens
+from tui.backend import CompanyCLI
+
+CLI = Path(__file__).resolve().parents[1] / "cli.py"
+REQUIREMENTS = CLI.parent / "tui" / "requirements.txt"
+# Run by the venv's python: the version of each import the CLI needs there.
+_PROBE = """import importlib, json
+def version(name):
+    try:
+        return importlib.import_module(name).__version__
+    except ImportError:
+        return None
+print(json.dumps({name: version(name) for name in ("textual", "yaml")}))
+"""
+
+
+def textual_version() -> str | None:
+    """The installed textual's version, or None if it cannot be imported."""
+    try:
+        return importlib.import_module("textual").__version__
+    except ImportError:
+        return None
+
+
+def pinned_version() -> str:
+    for line in REQUIREMENTS.read_text(encoding="utf-8").splitlines():
+        if line.startswith("textual=="):
+            return line.split("==", 1)[1].strip()
+    raise ValueError(f"{REQUIREMENTS} pins no textual version")
+
+
+def venv_dir() -> Path:
+    return machine.home() / "tui-venv"
+
+
+def _venv_python() -> Path:
+    return venv_dir() / "bin" / "python"  # unresolved: the symlink is what makes it the venv
+
+
+def venv_report() -> dict:
+    """{path, textual, yaml, ready} for the venv. Ready means the pinned textual,
+    plus PyYAML, because the whole CLI then runs under that python."""
+    found = {"textual": None, "yaml": None}
+    if _venv_python().exists():
+        try:
+            # -P: the current directory is a repo, and its yaml.py or textual/
+            # must not be imported.
+            probe = subprocess.run([str(_venv_python()), "-P", "-c", _PROBE], check=True,
+                                   capture_output=True, text=True, timeout=30)
+            found = json.loads(probe.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass  # a broken venv reports as an empty one
+    ready = found["textual"] == pinned_version() and found["yaml"] is not None
+    return {"path": str(venv_dir()), **found, "ready": ready}
+
+
+def setup_commands() -> str:
+    return "\n".join(map(shlex.join, (
+        [sys.executable, "-m", "venv", str(venv_dir())],
+        [str(_venv_python()), "-m", "pip", "install",
+         f"textual=={pinned_version()}", "PyYAML"])))
+
+
+def _reexec(args):
+    """Replace this process with the same `company tui` under the venv's python."""
+    argv = [str(_venv_python()), str(CLI),
+            *(["--root", args.root] if args.root else []),
+            "tui", "--refresh-s", str(args.refresh_s),
+            *(["--check"] if args.check else [])]
+    os.execv(argv[0], argv)
+
+
+def _screen_keys() -> list[str]:
+    try:
+        return [s["key"] for s in screens.discover()]
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").split(".")[0] != "textual":
+            raise
+        return []  # screens need textual: --check already reports it as null
+
+
+def _stop(message: str):
+    print(message)
+    raise SystemExit(2)
+
+
+def cmd_tui(args):
+    version = textual_version()
+    venv = venv_report() if version is None or args.check else None
+    # The prefix test stops a loop if textual fails to import inside the venv.
+    if version is None and venv["ready"] and Path(sys.prefix).resolve() != venv_dir().resolve():
+        _reexec(args)
+    if args.check:
+        emit({"textual": version, "screens": _screen_keys(), "venv": venv})
+    if version is None:
+        _stop(setup_commands())
+    try:
+        app = importlib.import_module("tui.app")
+    except ImportError as exc:
+        if exc.name != "tui.app":  # the app is there but broken: say why
+            print(f"error: {exc}", file=sys.stderr)
+        _stop("TUI app not built yet")
+    if args.root:  # the backend's child processes must see the same .company/
+        os.environ["COMPANY_ROOT"] = str(Path(args.root).resolve())
+    app.main(CompanyCLI(Path.cwd()), args.refresh_s)
+
+
+def register(subparsers):
+    p = subparsers.add_parser("tui", help="interactive terminal app over these verbs")
+    p.add_argument("--refresh-s", type=float, default=5, help="seconds between refreshes")
+    p.add_argument("--check", action="store_true",
+                   help="print the textual version, the screens and the venv, then exit")
+    p.set_defaults(fn=cmd_tui)
