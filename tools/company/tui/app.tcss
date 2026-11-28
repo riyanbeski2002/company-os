@@ -1,0 +1,189 @@
+/* The app runs on textual's ANSI theme: text and background are the terminal's
+   own, so it reads on a light or a dark one. Selection, focus and emphasis use
+   reverse, bold and underline; every state also has a word or a mark. */
+
+#header {
+    height: auto;
+    max-height: 4;
+    padding: 0 1;
+    text-style: bold;
+}
+
+#banner {
+    height: auto;
+    padding: 0 1;
+    text-style: bold reverse;
+}
+
+#main {
+    height: 1fr;
+}
+
+#sidebar {
+    width: 16;
+    height: 100%;
+    padding: 0;
+    border: none;
+    border-right: solid ansi_default;
+    background: ansi_default;
+    color: ansi_default;
+}
+
+#sidebar:focus {
+    border: none;
+    border-right: heavy ansi_default;
+}
+
+#sidebar > .option-list--option-highlighted {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: bold;
+}
+
+#sidebar:focus > .option-list--option-highlighted {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: bold reverse;
+}
+
+ContentSwitcher {
+    width: 1fr;
+    height: 100%;
+}
+
+DataView {
+    height: 100%;
+}
+
+.summary, .hint, .state, .error, .outcome {
+    height: auto;
+    padding: 0 1;
+}
+
+.hint {
+    text-style: italic;
+}
+
+.error {
+    max-height: 4;
+    color: ansi_red;
+    text-style: bold;
+}
+
+.state, .outcome {
+    text-style: bold;
+}
+
+DataView DataTable {
+    height: 1fr;
+    background: ansi_default;
+    color: ansi_default;
+}
+
+DataTable > .datatable--header,
+DataTable:focus > .datatable--header {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: bold underline;
+}
+
+DataTable > .datatable--odd-row,
+DataTable > .datatable--even-row {
+    background: ansi_default;
+}
+
+DataTable > .datatable--cursor {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: underline;
+}
+
+DataTable:focus > .datatable--cursor {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: reverse;
+}
+
+ModalScreen {
+    align: center middle;
+}
+
+.dialog {
+    width: 76;
+    max-width: 100%;
+    height: auto;
+    max-height: 100%;
+    padding: 0 1;
+    border: heavy ansi_default;
+    background: ansi_default;
+    color: ansi_default;
+}
+
+.dialog.tall {
+    height: 90%;
+}
+
+.dialog .title {
+    text-style: bold underline;
+}
+
+.dialog .body {
+    height: auto;
+    max-height: 14;
+}
+
+.dialog .body.short {
+    max-height: 10;
+}
+
+.dialog.tall .body {
+    height: 1fr;
+    max-height: 100%;
+}
+
+.buttons {
+    height: auto;
+    margin-top: 1;
+}
+
+.buttons Button {
+    margin-right: 2;
+    min-width: 16;
+    background: ansi_default;
+    color: ansi_default;
+}
+
+.buttons Button:hover {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: underline;
+}
+
+.buttons Button:focus {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: bold reverse;
+}
+
+/* The theme paints hover and the text cursor on black or white, which hides the
+   terminal's own text colour on one kind of terminal. */
+DataTable > .datatable--hover,
+#sidebar > .option-list--option-hover {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: underline;
+}
+
+FooterKey:hover,
+FooterKey:hover .footer-key--key,
+FooterKey:hover .footer-key--description {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: underline;
+}
+
+Input > .input--cursor {
+    background: ansi_default;
+    color: ansi_default;
+    text-style: reverse;
+}

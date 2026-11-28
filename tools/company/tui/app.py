@@ -1,0 +1,161 @@
+"""The terminal app shell: header, free-tier banner, sidebar and the screens
+that tui.screens.discover() finds.
+
+A screen's SCREEN['factory'](backend) returns a widget. It loads itself when
+mounted; if it has refresh_data(), the app calls that whenever the widget is
+shown and every refresh_s seconds while it is.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+from textual import on
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal
+from textual.widgets import ContentSwitcher, Footer, OptionList, Static
+
+from tui import screens
+from tui.screens.status import clean
+
+BANNER = "FREE TIER: prompts may be logged or used for training"
+# How `engine status` words the eligibility of a free_tier provider (and only
+# of one). A test holds this to verbs/engine.py.
+FREE_TIER_ELIGIBILITY = "free-tier consent for this repo"
+HOME_SCREEN = "status"
+
+
+def is_free_tier(engine: dict) -> bool:
+    return bool((engine.get("provider") or {}).get("free_tier")) or \
+        str(engine.get("eligibility") or "").startswith(FREE_TIER_ELIGIBILITY)
+
+
+class CompanyApp(App):
+    CSS_PATH = "app.tcss"
+    TITLE = "Company OS"
+    ENABLE_COMMAND_PALETTE = False
+    BINDINGS = [Binding("q", "quit", "Quit"),
+                *(Binding(str(n), f"show({n - 1})", show=False) for n in range(1, 10))]
+
+    def __init__(self, backend, refresh_s: float = 5):
+        super().__init__()
+        self.backend = backend
+        self.refresh_s = max(0.1, refresh_s)
+        # Status is the home screen and key 1; the rest keep discovery order.
+        self.found = sorted(screens.discover(), key=lambda s: s["key"] != HOME_SCREEN)
+        self.views = [s["factory"](backend) for s in self.found]
+        for screen, view in zip(self.found, self.views):
+            view.id = f"screen-{screen['key']}"
+        self.engine: dict | None = None
+        self.engine_error: str | None = None
+        self._reading_engine = False
+
+    def compose(self) -> ComposeResult:
+        yield Static(id="header", markup=False)
+        yield Static(BANNER, id="banner", markup=False)
+        with Horizontal(id="main"):
+            yield OptionList(*self._menu(0), id="sidebar", markup=False)
+            with ContentSwitcher(initial=self.views[0].id if self.views else None):
+                yield from self.views
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.theme = "ansi-dark"  # the terminal's own colours: light or dark
+        self.query_one("#banner").display = False
+        self._draw_header()
+        if self.views:
+            self.action_show(0)
+        self._read_engine()
+        self.set_interval(self.refresh_s, self.refresh_all)
+
+    # --- screens ------------------------------------------------------------
+
+    def _menu(self, current: int) -> list[str]:
+        return [f"{'▶' if i == current else ' '} {i + 1} {s['title']}"
+                for i, s in enumerate(self.found)]
+
+    def action_show(self, index: int) -> None:
+        if not 0 <= index < len(self.views):
+            return
+        view = self.views[index]
+        self.query_one(ContentSwitcher).current = view.id
+        sidebar = self.query_one("#sidebar", OptionList)
+        for i, prompt in enumerate(self._menu(index)):
+            sidebar.replace_option_prompt_at_index(i, prompt)
+        sidebar.highlighted = index
+        # After the switch has made the view visible, or it cannot take focus.
+        self.call_after_refresh(self._focus_into, view)
+        self._refresh_view(view)
+
+    def _focus_into(self, view) -> None:
+        if len(self.screen_stack) > 1 or not view.display:
+            return
+        target = next((w for w in [view, *view.query("DataTable"), *view.query("*")]
+                       if w.focusable), None)
+        if target is not None:
+            target.focus()
+
+    @on(OptionList.OptionSelected, "#sidebar")
+    def _picked(self, event: OptionList.OptionSelected) -> None:
+        self.action_show(event.option_index)
+
+    # --- refresh ------------------------------------------------------------
+
+    @staticmethod
+    def _refresh_view(view) -> None:
+        refresh = getattr(view, "refresh_data", None)
+        if view.is_mounted and callable(refresh):
+            refresh()
+
+    def refresh_all(self) -> None:
+        """The header and the screen on show."""
+        self._read_engine()
+        for view in self.views:
+            if view.display:
+                self._refresh_view(view)
+
+    def _read_engine(self) -> None:
+        if not self._reading_engine:
+            self._reading_engine = True
+            self.run_worker(self._load_engine(), group="engine")
+
+    async def _load_engine(self) -> None:
+        try:
+            self.engine = await asyncio.to_thread(self.backend.engine)
+            self.engine_error = None
+            # Only a successful read changes the banner: a failed one keeps it.
+            self.query_one_main("#banner").display = is_free_tier(self.engine)
+        except Exception as exc:  # CLIError, or anything else: never fatal
+            self.engine_error = str(exc) or type(exc).__name__
+        finally:
+            self._reading_engine = False
+        self._draw_header()
+
+    def query_one_main(self, selector: str):
+        """A widget of the main screen, even while a dialog is over it."""
+        return self.screen_stack[0].query_one(selector)
+
+    def _draw_header(self) -> None:
+        engine = self.engine or {}
+        if self.engine is None:
+            facts = "engine: " + ("unavailable" if self.engine_error else "loading…")
+        else:
+            facts = (f"engine: {engine.get('engine') or 'unknown'} · sandbox: "
+                     f"{(engine.get('sandbox') or {}).get('mode') or 'unknown'}")
+        path = clean(self.backend.cwd)
+        room = max(20, self.size.width - len("Company OS · repo: ") - 2)
+        if len(path) > room:  # keep the end: it names the repo
+            path = "…" + path[1 - room:]
+        text = f"Company OS · repo: {path}\n{facts}"
+        if self.engine_error:
+            text += clean(f"\nERROR: {self.engine_error}")
+        self.query_one_main("#header").update(text)
+
+    def on_resize(self) -> None:
+        if self.is_mounted and self.screen_stack[0].query("#header"):
+            self._draw_header()
+
+
+def main(backend, refresh_s: float = 5) -> None:
+    CompanyApp(backend, refresh_s).run()
