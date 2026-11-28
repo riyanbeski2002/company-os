@@ -1,0 +1,2 @@
+{"type":"step_start","timestamp":1795763900000,"sessionID":"ses_synthetic0001","part":{"type":"step-start"}}
+{"type":"error","timestamp":1795763900100,"sessionID":"ses_synthetic0001","error":{"name":"ProviderError","data":{"message":"provider.no-route: no route for model company/auto"}}}
