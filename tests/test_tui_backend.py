@@ -405,7 +405,9 @@ class Verb(unittest.TestCase):
                 self.assertEqual(json.loads(out), {"textual": version, "screens": ["k"],
                                                    "venv": absent})
         self.fake_venv()
-        _, out, _ = self.company(["tui", "--check"], {"textual": self.textual()})
+        # Stub textual: real screens (TC-02/TC-03) would fail to import against it.
+        with mock.patch.object(screens, "discover", return_value=found):
+            _, out, _ = self.company(["tui", "--check"], {"textual": self.textual()})
         self.assertEqual(json.loads(out)["venv"],
                          {**absent, "textual": tui_verb.pinned_version(), "yaml": "6.0",
                           "ready": True})
