@@ -1,0 +1,9 @@
+TERMS OF USE
+
+  * Company OS is licensed for non-commercial use under {license_name}
+    (commercial licence on request, see LICENSE).
+    Commercial licence contact: {contact}
+  * It comes with no warranty.
+  * The authors accept no liability for anything the AI agents it runs do or get
+    wrong, including changes to your code, data loss or costs.
+  * If you use free-tier model providers, their own terms apply to you.

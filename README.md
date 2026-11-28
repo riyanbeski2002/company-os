@@ -25,11 +25,160 @@ certifies its own work.
 
 ## Install
 
+You need a terminal on **macOS**, **Linux** or **Windows with WSL2**. Run:
+
 ```bash
-./install.sh          # PATH + plugin registration + a self-check
+curl -fsSL https://raw.githubusercontent.com/riyanbeski2002/company-os/main/get.sh | bash
 ```
 
-Idempotent, backs up `settings.json`, and refuses to finish if the tests fail.
+It downloads Company OS to `~/.company-os` (set `COMPANY_OS_DIR` to choose
+another place) and starts setup. Already have a checkout? Run `./install.sh`
+in it. To see every change first, without making any, run
+`./install.sh --dry-run`.
+
+Setup asks one question at a time. It checks your machine first and changes
+nothing until the checks pass and you have typed `yes` to the terms. Running it
+again is safe.
+
+### The five choices
+
+| # | Choice | `--engine` | What you need |
+|---|---|---|---|
+| 1 | Free models: OpenCode + FreeLLMAPI (default) | `free` | Free provider keys of your own, added in FreeLLMAPI's web page |
+| 2 | Your own API key, in OpenCode | `byok` | A key from OpenAI, Anthropic, OpenRouter or another OpenAI-compatible API |
+| 3 | Claude Code | `claude` | A Claude login |
+| 4 | Codex | `codex` | A ChatGPT login |
+| 5 | Gemini (agy) | `agy` | Detection only: setup wires nothing, and `company pm` refuses it |
+
+Which of these can run *workers* today, and what guards each one, is in
+[docs/terminal-app/ENGINES.md](docs/terminal-app/ENGINES.md). After setup,
+`company engine status` says it for your machine.
+
+Choice 2 also asks which models to use. OpenAI, Anthropic and OpenRouter have
+defaults you accept with Enter; for any other API you type the model id. A typed
+id (or `--model`) serves every kind of work. Setup warns if the provider's own
+model list does not include it.
+
+If the engine's command-line tool is missing, setup shows the vendor's install
+command and its source page, and runs it only if you answer `y`.
+
+### Before you start
+
+Setup checks all of this and prints the exact fix for anything missing.
+
+| | macOS | Ubuntu / Debian / WSL2 | Fedora |
+|---|---|---|---|
+| Python 3.11+ | `brew install python@3.12` | `sudo apt install python3` | `sudo dnf install python3` |
+| PyYAML | `python3 -m pip install --user PyYAML` (Homebrew Python: `brew install pyyaml`) | `sudo apt install python3-yaml` | `sudo dnf install python3-pyyaml` |
+| git | `xcode-select --install` | `sudo apt install git` | `sudo dnf install git` |
+| Choice 1: Node >=20.18 and <25, npm 10+ | `brew install node@22 && brew link --overwrite node@22` | Node 22 LTS via nvm or NodeSource | same as Ubuntu |
+| Choices 1, 2, 3: sandbox | built in | `sudo apt install bubblewrap` (choice 3: `bubblewrap socat`) | `sudo dnf install bubblewrap` (choice 3: `bubblewrap socat`) |
+
+Ubuntu 24.04 may block bubblewrap even when it is installed; setup prints the
+AppArmor commands that allow it.
+
+### Windows (WSL2)
+
+Install WSL2 (`wsl --install`, in PowerShell), open the Ubuntu terminal, and
+run the command above **inside it**. Keep Company OS and your repos under your
+Linux home (`~`), not under `/mnt/c/`: Windows drives are slow from WSL2 and do
+not enforce file permissions. Without systemd, setup prints the command that
+runs FreeLLMAPI, and you keep it running in a second terminal. Native Windows
+without WSL2 is not supported.
+
+### Free models (choice 1)
+
+Setup builds FreeLLMAPI on your machine, reachable from this machine only. It
+shows the background service it would create and starts it only if you answer
+`y`. Then open `http://127.0.0.1:3001`, add your provider keys on the Keys page
+(free providers: <https://freellmapi.co/models>), and paste the unified key it
+shows into setup. What you type is not displayed.
+
+Free tiers differ, and change. Groq's cannot run OpenCode (a request is about
+20k tokens, over its limit of 7-8k a minute). Gemini's allows about 20 requests
+a day per model. Setup reads the gateway's live model list and reports how many
+it offers.
+
+Setup prints this notice:
+
+```text
+FREE-TIER MODELS AND YOUR CODE
+
+A free-tier provider is a free model endpoint (for example one served through
+FreeLLMAPI). Free services are paid for with your data:
+
+  * They may log your prompts and use them to train models.
+  * For this repo, the prompts are its source code and its task text.
+  * FreeLLMAPI's own README says it is for personal experimentation only, not
+    production. Do not use it for code you would not post publicly.
+  * Each underlying provider's own terms apply, and some of them forbid this
+    use. Read FreeLLMAPI's terms-of-service review of them before you agree:
+    https://github.com/tashfeenahmed/freellmapi
+
+Consent is per repo: agreeing here covers this repo and this provider only. It
+lasts until you withdraw it, or until this notice changes (you will be asked
+again). To withdraw it, run:
+
+  company consent free-tier --revoke
+```
+
+Agreeing is **per repo**. Before free models may receive a repo's code, run this
+inside it and type `yes`:
+
+```bash
+company consent free-tier
+```
+
+### The terms you accept
+
+```text
+TERMS OF USE
+
+  * Company OS is licensed for non-commercial use under PolyForm Noncommercial License 1.0.0
+    (commercial licence on request, see LICENSE).
+    Commercial licence contact: COMMERCIAL_CONTACT_PLACEHOLDER
+  * It comes with no warranty.
+  * The authors accept no liability for anything the AI agents it runs do or get
+    wrong, including changes to your code, data loss or costs.
+  * If you use free-tier model providers, their own terms apply to you.
+```
+
+### Without prompts
+
+```bash
+./install.sh --non-interactive --accept-terms --engine claude --yes
+OPENAI_KEY=... ./install.sh --non-interactive --accept-terms \
+  --engine byok --provider openai --key-env OPENAI_KEY
+```
+
+With `--provider other`, add `--base-url` and `--model`. A key is never taken on
+the command line: `--key-env` names the environment variable that holds it. `./install.sh --help` lists every flag. `--yes` runs
+the engine install and service commands without asking, and
+`--skip-self-test` skips the test suite at the end.
+
+### What setup creates or edits (to uninstall, remove these)
+
+`~/.company` is `$COMPANY_HOME` if you set it.
+
+| Path | When | What it is |
+|---|---|---|
+| `~/.company-os/` | `get.sh` | The Company OS checkout |
+| `~/.zshrc` or `~/.bashrc` | always | One `PATH` line ending `# company-os` |
+| `~/.company/machine.yaml` | always | Engine, terms acceptance, gateway URL |
+| `~/.company/credentials.env` | choices 1, 2 | Your keys, mode 0600 |
+| `~/.company/config/providers.yaml` | choices 1, 2 (3 to 5 only reset its default) | Which model provider is used |
+| `~/.company/opencode/pm.json` | choices 1, 2 | OpenCode's config for the PM (`~/.config/opencode` is not touched) |
+| `~/.company/freellmapi/` | choice 1 | FreeLLMAPI and its `.env` |
+| `~/.company/logs/` | choice 1 | Gateway logs (macOS) |
+| `~/Library/LaunchAgents/com.company-os.freellmapi.plist` | choice 1, macOS | Gateway service: `launchctl bootout gui/$(id -u) <that file>`, then delete it |
+| `~/.config/systemd/user/company-os-freellmapi.service` | choice 1, Linux | Gateway service: `systemctl --user disable --now company-os-freellmapi.service`, then delete it |
+| `~/.claude/agents/`, `~/.claude/skills/` | choice 3 | Symlinks into the checkout |
+| `~/.claude/settings.json` | choice 3 | Four hooks (previous file kept as `settings.json.bak-company-os`) |
+| `~/.claude/CLAUDE.md` | choice 3 | A block between `company-os:start` and `company-os:end` |
+| `~/.codex/AGENTS.md` | choice 4 | The same kind of block |
+
+`~/.claude` and `~/.codex` are `$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` if set.
+An engine CLI you approved is installed wherever its vendor's installer puts it.
 
 ## Onboarding a real repo
 
@@ -43,6 +192,19 @@ company detect --write  # find the stack and the strongest verify command
 company baseline        # record how the repo behaves BEFORE any work
 company doctor          # preflight; fix whatever it flags
 ```
+
+**Keep the engine you chose at setup.** `company init` (and `company onboard`,
+which runs all four) copies the default `providers.yaml` and `harness.yaml` into
+`.company/config/`, where they override this computer's engine and provider. Run
+this inside the repo in place of `company onboard`; it onboards, then removes
+those two copies if you have not edited them:
+
+```bash
+~/.company-os/install.sh --onboard
+```
+
+Run it again after any later `company init` or `company onboard`. To give one
+repo its own engine or provider on purpose, edit the copy: an edited file is kept.
 
 **`company baseline` is the one people skip and regret.** V1 required a green
 test run to close a task. On a repo that is already red — which most real repos
@@ -473,8 +635,9 @@ pre-commit hook once per clone:
 git config core.hooksPath tools/git-hooks
 ```
 
-## License
+## Licence
 
-All Rights Reserved — see [LICENSE](LICENSE). This repo is public for
-reference and evaluation only; it is not open source. No permission is
-granted to copy, modify, or redistribute it without prior written consent.
+Company OS may be used for non-commercial purposes under the PolyForm
+Noncommercial License 1.0.0. A commercial licence is available on request. It
+comes with no warranty, and no liability is accepted for anything it or the AI
+agents it runs do. The full text and the contact are in [LICENSE](LICENSE).
