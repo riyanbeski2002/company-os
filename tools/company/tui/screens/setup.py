@@ -98,7 +98,7 @@ def _eligibility_fix(said: str) -> str:
             "project in project.yaml only if its classification is wrong")
 
 
-def report(engine: dict, key_ref: str | None = None) -> str:
+def report(engine: dict) -> str:
     """The engine status as text. Every state is spelled out, never colour. A
     value the payload lacks shows as 'unknown' and is never marked ok."""
     sandbox = mapping(engine.get("sandbox"))
@@ -161,11 +161,10 @@ def report(engine: dict, key_ref: str | None = None) -> str:
     item(None if UNKNOWN in (who, trust) else True,
          f"provider: {who}, trust: {trust}, ceiling: {ceiling(engine)}", manual)
     key_set = yes_no(provider, "key_set")
-    variable = (line(key_ref) if key_ref else
-                "the key variable named by key_ref in providers.yaml")
     item({"yes": True, "n/a": True, "no": False}.get(key_set), f"key set: {key_set}",
          manual if key_set == UNKNOWN else
-         f"export {variable} in the shell that starts `company tui`, or {reinstall}")
+         "export the key variable named by key_ref in providers.yaml in the shell that "
+         f"starts `company tui`, or {reinstall}")
 
     gateway = engine.get("freellmapi", UNKNOWN)
     if gateway:  # null: this machine has no FreeLLMAPI configured
@@ -319,24 +318,12 @@ class SetupView(Reloading, VerticalScroll, can_focus=True):
     async def _load(self):
         try:
             engine = mapping(await asyncio.to_thread(self.backend.engine))
-            text = report(engine, await self._key_ref(engine))
+            text = report(engine)
         except Exception as exc:  # CLIError, or anything else: never fatal
             text = clean(f"[FAIL] engine status: {problem(exc)}\n"
                          "       fix: run `company engine status` in a terminal\n\n"
                          "o: onboard this repo    ctrl+r: refresh")
         self.query_one("#setup-report", Static).update(text)
-
-    async def _key_ref(self, engine: dict) -> str | None:
-        """The variable a missing key goes in, if providers.yaml can say."""
-        provider = mapping(engine.get("provider"))
-        if provider.get("key_set") is not False:
-            return None
-        try:  # only to name the variable; fails outside a company repo
-            routing = await asyncio.to_thread(self.backend.harnesses)
-            rows = mapping(mapping(routing.get("providers")).get("providers"))
-            return mapping(rows.get(provider.get("name"))).get("key_ref")
-        except Exception:
-            return None
 
     def action_onboard(self):
         if self._busy:

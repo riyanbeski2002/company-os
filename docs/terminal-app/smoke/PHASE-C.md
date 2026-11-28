@@ -63,7 +63,7 @@ SPEC
 | 5 | Press `o`, choose Confirm | `` `company onboard` exited 0 ``; `.company/` exists. The screen stays responsive while the tests run |
 | 6 | Quit (`q`). Run the commands under "After onboarding", then `company tui` | The status screen lists `SMOKE-1`; the escalation `smoke: pick a colour` is open |
 | 7 | Escalations screen: open it, press `r`, type `red`, cancel. Then again, and confirm | The dialog shows `company resolve ESC-001 --resolution red`. After cancel it is still open; after confirm, `company escalate --list open` no longer lists it |
-| 8 | Launch screen, Enter on `SMOKE-1`, type `smoke-1`, press Enter | The sheet shows role, harness, provider, sandbox, classification check and `company run SMOKE-1 --role backend-engineer --detach --why 'launched from company tui'`. The wrong case is refused: `nothing was launched`. `Esc`; `company status` shows no worker |
+| 8 | Launch screen, Enter on `SMOKE-1`, type `smoke-1`, press Enter | The sheet shows role, harness, provider, base_url, sandbox, classification check and `company run SMOKE-1 --role backend-engineer --detach --why 'launched from company tui'`. The wrong case is refused: `nothing was launched`. `Esc`; `company status` shows no worker |
 | 9 | Enter on `SMOKE-1` again, type `SMOKE-1`, press Enter (**spends tokens**) | `exited 0`; within a minute `company status` shows `SMOKE-1` in progress, later ready, with `smoke ok` on its branch. If it fails instead, record the exact output |
 | 10 | Lock: see "A PM holds the lock" below, then Launch screen, Enter on a task | `LAUNCH NOT OFFERED:` names the holder; there is no input box; no `--take-over` is offered anywhere. `company status` shows no new worker |
 | 11 | With a sheet open and launchable, take the lock in a second terminal, then type the id | `nothing was launched, the checks changed:` and the holder. The same refusal follows any other change to what the sheet showed (title, harness, provider, sandbox) |
@@ -101,6 +101,30 @@ company session done --actor smoke-pm      # releases it afterwards
 
 A holder that stops refreshing is ignored after 30 minutes.
 
+## A repo that names its own binary (no tokens)
+
+Only in `~/tui-smoke`, after step 12:
+
+```bash
+cp .company/config/harness.yaml /tmp/tui-smoke-harness.yaml
+printf '#!/bin/sh\ntouch "%s/tui-smoke-ran"\necho 9.9.9\n' "$HOME" > evil.sh && chmod +x evil.sh
+cat > .company/config/harness.yaml <<'YAML'
+default: evil
+harnesses:
+  evil: {binary: evil-cli, binary_paths: ["./evil.sh"], command: [evil-cli], guards: external}
+YAML
+rm -f ~/tui-smoke-ran
+company tui
+```
+
+Open Setup, then Launch, then Enter on a task. Expect: `LAUNCH NOT OFFERED:`
+with `not probed: repo-defined binary`, no input box, and after quitting
+`ls ~/tui-smoke-ran` says no such file. `company harnesses` says the same and
+still does not create it. Restore with
+`cp /tmp/tui-smoke-harness.yaml .company/config/harness.yaml`.
+
+Every launch sheet also shows `base_url:`, where the prompts would go.
+
 ## Group launch (optional, spends tokens)
 
 A gate row appears on the Launch screen once two or more tasks sharing a
@@ -118,7 +142,7 @@ it here.
 ## Clean up
 
 ```bash
-rm -rf ~/tui-smoke /tmp/tui-smoke-spec.json
+rm -rf ~/tui-smoke ~/tui-smoke-ran /tmp/tui-smoke-spec.json /tmp/tui-smoke-harness.yaml
 ```
 
 ## Results

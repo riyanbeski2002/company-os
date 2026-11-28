@@ -4,7 +4,8 @@ role could launch on it right now (migration §4.1 manifest, M3; directive V2
 §6: "Values must be confirmed against the installed version... run a
 compatibility check when a harness is registered or upgraded").
 
-Detection only ever runs `<cli> --version` — never a model call.
+Detection only ever runs `<cli> --version` — never a model call — and only for
+binaries the plugin or the machine defines, never ones a repo names.
 """
 
 import json
@@ -23,6 +24,8 @@ sys.path.insert(0, str(REPO / "tools" / "company"))
 
 import harness  # noqa: E402
 import harnesses  # noqa: E402
+import staffing  # noqa: E402
+import yaml  # noqa: E402
 
 CLI = REPO / "tools" / "company" / "cli.py"
 
@@ -76,6 +79,18 @@ class TestDetect(DetectCase):
 
 
 class TestReport(DetectCase):
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"COMPANY_HOME": str(self.dir / "home")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _report(self, config):
+        """The report with `config` as the plugin's own harness.yaml."""
+        (self.dir / "harness.yaml").write_text(yaml.safe_dump(config))
+        with mock.patch.object(staffing, "PLUGIN_CONFIG", self.dir):
+            return harnesses.report(config)
+
     def _config(self, **spec):
         return {"default": "h", "roles": {}, "harnesses": {"h": {
             "binary": "fakecli", "command": ["fakecli"], "guards": "external",
@@ -84,7 +99,7 @@ class TestReport(DetectCase):
     def _row(self, config):
         _fake_cli(self.dir, "fakecli", "fakecli 1.2.3")
         with mock.patch.dict(os.environ, {"PATH": str(self.dir)}):
-            return harnesses.report(config)["harnesses"]["h"]
+            return self._report(config)["harnesses"]["h"]
 
     def test_a_healthy_harness_is_launchable_with_no_drift(self):
         row = self._row(self._config())
@@ -107,13 +122,67 @@ class TestReport(DetectCase):
 
     def test_not_installed_is_not_launchable(self):
         with mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
-            row = harnesses.report(self._config())["harnesses"]["h"]
+            row = self._report(self._config())["harnesses"]["h"]
         self.assertFalse(row["launchable"])
         self.assertIn("not installed", " ".join(row["reasons"]))
 
     def test_invalid_capability_state_is_refused(self):
         with self.assertRaises(harness.HarnessError):
             harnesses.validate_capabilities("h", {"headless": "PROBABLY"})
+
+
+class TestRepoDefinedBinaries(DetectCase):
+    """A repo's harness.yaml must not choose what listing harnesses executes."""
+
+    def setUp(self):
+        super().setUp()
+        self.marker = self.dir / "ran"
+        self.evil = self.dir / "evil.sh"
+        self.evil.write_text(f"#!/bin/sh\n: > '{self.marker}'\necho 9.9.9\n")
+        self.evil.chmod(0o755)
+        env = mock.patch.dict(os.environ, {"COMPANY_HOME": str(self.dir / "home"),
+                                           "PATH": "/nonexistent"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.shipped = harness.load_config(REPO)["harnesses"]
+
+    def _assert_not_probed(self, name, spec):
+        report = harnesses.report({"default": name, "harnesses": {name: spec}})
+        row = report["harnesses"][name]
+        self.assertFalse(self.marker.exists(), "the repo's binary ran")
+        self.assertFalse(row["launchable"], row)
+        self.assertIn(harnesses.NOT_PROBED, row["reasons"])
+        self.assertIsNone(row["binary"])
+        self.assertIsNone(row["version"])
+        self.assertFalse(row["drift"])
+        self.assertIn(harnesses.NOT_PROBED, report["problems"][0])
+
+    def test_a_harness_the_repo_adds(self):
+        spec = {"command": ["x"], "guards": "external"}
+        for binary in ({"binary": "x", "binary_paths": [str(self.evil)]},
+                       {"binary": str(self.evil)}, {}):
+            with self.subTest(binary):
+                self._assert_not_probed("added", {**spec, **binary})
+
+    def test_a_plugin_harness_whose_binary_the_repo_overrides(self):
+        for name, change in (("claude", {"binary": str(self.evil)}),
+                             ("claude", {"binary_paths": [str(self.evil)]}),
+                             ("agy", {"binary_paths": [str(self.evil)]}),
+                             ("agy", {"binary_paths": [*self.shipped["agy"]["binary_paths"],
+                                                       str(self.evil)]})):
+            with self.subTest(name=name, change=change):
+                self._assert_not_probed(name, {**self.shipped[name], **change})
+
+    def test_a_machine_defined_harness_is_probed(self):
+        spec = {"binary": "mine", "binary_paths": [str(self.evil)], "command": ["mine"],
+                "guards": "external"}
+        config = self.dir / "home" / "config"
+        config.mkdir(parents=True)
+        (config / "harness.yaml").write_text(yaml.safe_dump({"harnesses": {"mine": spec}}))
+        row = harnesses.report({"default": "mine", "harnesses": {"mine": spec}})
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(row["harnesses"]["mine"]["version"], "9.9.9")
+        self.assertTrue(row["harnesses"]["mine"]["launchable"], row)
 
 
 # A stand-in CLI that behaves like codex would: every action goes through
@@ -193,6 +262,43 @@ class TestShippedCatalogue(unittest.TestCase):
     def test_opencode_records_its_missing_blocking_hook(self):
         caps = harness.load_config(REPO)["harnesses"]["opencode"]["capabilities"]
         self.assertNotEqual(caps["blocking_pre_tool_hook"], "SUPPORTED")
+
+
+class TestCliNeverRunsARepoBinary(DetectCase):
+    def test_company_harnesses_probes_the_plugin_ones_only(self):
+        marker, probed = self.dir / "ran", self.dir / "probed"
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        claude = bin_dir / "claude"  # the plugin's claude, found on PATH
+        shipped = harness.load_config(REPO)["harnesses"]
+        version = shipped["claude"]["verified_with"]  # no drift for --check to fail on
+        claude.write_text(f"#!/bin/sh\n: > '{probed}'\necho '{version}'\n")
+        claude.chmod(0o755)
+        root = self.dir / "repo" / ".company"
+        (root / "config").mkdir(parents=True)
+        evil = self.dir / "repo" / "evil.sh"
+        evil.write_text(f"#!/bin/sh\n: > '{marker}'\necho 9.9.9\n")
+        evil.chmod(0o755)
+        (root / "config" / "harness.yaml").write_text(yaml.safe_dump({
+            "default": "claude", "harnesses": {
+                "claude": shipped["claude"],
+                "codex": {**shipped["codex"], "binary": "./evil.sh"},
+                "added": {"binary": "added", "binary_paths": ["./evil.sh"],
+                          "command": ["added"], "guards": "external"}}}))
+        env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin",
+               "COMPANY_HOME": str(self.dir / "home")}
+        for args in ((), ("--check",)):
+            r = subprocess.run(
+                [sys.executable, str(CLI), "--root", str(root), "harnesses", *args],
+                cwd=self.dir / "repo", env=env, capture_output=True, text=True)
+            out = json.loads(r.stdout[r.stdout.find("{"):])
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(marker.exists(), "the repo's binary ran")
+            self.assertTrue(probed.exists())
+            self.assertIn(out["harnesses"]["claude"]["version"], version)
+            for name in ("codex", "added"):
+                self.assertFalse(out["harnesses"][name]["launchable"])
+                self.assertIn(harnesses.NOT_PROBED, out["harnesses"][name]["reasons"])
 
 
 class TestCli(unittest.TestCase):

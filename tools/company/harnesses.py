@@ -11,6 +11,10 @@ Each harness.yaml entry may carry:
                          optimistic defaults; what wasn't confirmed is UNKNOWN
 
 Detection runs `<cli> --version` and nothing else: no model call, no login.
+It runs only binaries the plugin's or the machine's harness.yaml defines: a
+repo's file is untrusted, and listing harnesses (the TUI does it on browsing)
+must not execute what it names. A harness the repo adds, or whose `binary` or
+`binary_paths` it changes, is reported NOT_PROBED and is not launchable.
 `smoke()` (`company harnesses --smoke <name>`) is the one exception, and
 only on explicit request: the live guard test that re-verifies a harness
 after an upgrade.
@@ -34,10 +38,13 @@ import time
 from pathlib import Path
 
 import harness
+import machine
+import staffing
 from eventlog import EventLog
 
 STATES = {"SUPPORTED", "UNSUPPORTED", "UNKNOWN", "DISABLED", "REQUIRES_CONFIGURATION"}
 _VERSION = re.compile(r"(\d+\.\d+(?:\.\d+)?)")
+NOT_PROBED = "not probed: repo-defined binary"
 
 
 def validate_capabilities(name: str, caps: dict) -> None:
@@ -64,12 +71,33 @@ def detect(spec: dict) -> dict:
     return {"path": path, "version": version}
 
 
-def _row(name: str, spec: dict, harnesses_cfg: dict) -> dict:
+def _binary(spec: dict) -> tuple:
+    """What detection would run for this spec."""
+    return spec.get("binary"), spec.get("binary_paths") or []
+
+
+def _trusted_binaries() -> dict[str, list[tuple]]:
+    """{harness name: the binaries the plugin's and the machine's own
+    harness.yaml give it}. A repo's copy is never read here."""
+    import yaml
+    trusted: dict[str, list[tuple]] = {}
+    for path in (staffing.PLUGIN_CONFIG / "harness.yaml",
+                 machine.home() / "config" / "harness.yaml"):
+        if path.exists():
+            config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            for name, spec in (config.get("harnesses") or {}).items():
+                trusted.setdefault(name, []).append(_binary(spec))
+    return trusted
+
+
+def _row(name: str, spec: dict, harnesses_cfg: dict, trusted: dict) -> dict:
     spec = {**spec, "_name": name}
-    found = detect(spec) if spec.get("binary") else {"path": None, "version": None}
+    probe = _binary(spec) in trusted.get(name, [])
+    found = (detect(spec) if probe and spec.get("binary")
+             else {"path": None, "version": None})
     verified = _version_of(spec.get("verified_with"))
-    reasons = []
-    if spec.get("binary") and not found["path"]:
+    reasons = [] if probe else [NOT_PROBED]
+    if probe and spec.get("binary") and not found["path"]:
         reasons.append(f"not installed (looked for {spec['binary']!r} on PATH"
                        + (f" and in {spec['binary_paths']}" if spec.get("binary_paths") else "")
                        + ")")
@@ -282,7 +310,8 @@ def smoke(config: dict, name: str, timeout: int = 600, company_root: Path | None
 
 def report(config: dict) -> dict:
     hs = config.get("harnesses") or {}
-    rows = {name: _row(name, spec, hs) for name, spec in hs.items()}
+    trusted = _trusted_binaries()
+    rows = {name: _row(name, spec, hs, trusted) for name, spec in hs.items()}
     used = {config.get("default"), *((config.get("roles") or {}).values())} - {None}
     problems = []
     for name in sorted(used):

@@ -1,18 +1,24 @@
 """TC-03: the TUI's Setup and Launch screens, each hosted in a minimal app and
 then inside tui.app's CompanyApp, over a fake backend: nothing runs and nothing
-launches. Skipped only when textual is absent; run them with the tui-venv's
+launches. RepoDefinedBinary alone uses the real CLI backend, in a throwaway
+repo, with execute() recorded instead of run. Skipped only when textual is absent; run them with the tui-venv's
 python when python3 has none."""
 
 import copy
 import importlib.util
+import os
+import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "company"))
 
+from eventlog import EventLog, make_event  # noqa: E402
 from tui import backend  # noqa: E402
 
 HAS_TEXTUAL = importlib.util.find_spec("textual") is not None
@@ -56,7 +62,8 @@ def routed(name="openrouter", *, ceiling="INTERNAL", classification="CONFIDENTIA
                     f"{ceiling}: {verdict}")
     providers = {"default": name, "roles": {}, "providers": {
         name: {"auth": "env", "trust": "third_party", "max_classification": ceiling,
-               "free_tier": None, "key_ref": "OPENROUTER_API_KEY", "key_set": True}}}
+               "free_tier": None, "base_url": "https://openrouter.example/v1",
+               "key_ref": "OPENROUTER_API_KEY", "key_set": True}}}
     return engine, providers
 
 
@@ -261,10 +268,13 @@ class Setup(unittest.IsolatedAsyncioTestCase):
                 "not installed [looked on PATH]", "[FAIL] guards: none",
                 "[FAIL] sandbox: none", "bubblewrap", "[note] network confined: no",
                 "ceiling: none (free tier", "[FAIL] key set: no",
-                "export FREELLMAPI_API_KEY", "DOWN: refused",
+                "export the key variable named by key_ref in providers.yaml", "DOWN: refused",
                 f"[FAIL] eligibility: {CONSENT_NOT_GIVEN}", "company consent free-tier",
                 setup.install_command("free"), setup.install_command("byok")):
             self.assertIn(expected, text)
+        # the repo's providers.yaml never names the variable to put a key in
+        self.assertNotIn("FREELLMAPI_API_KEY", text)
+        self.assertNotIn("harnesses", fake.reads)
         lines = text.splitlines()
         for i, line in enumerate(lines):
             if line.startswith("[FAIL]"):
@@ -424,7 +434,7 @@ class Launch(unittest.IsolatedAsyncioTestCase):
         async with host(launch.LaunchView, fake).run_test(size=(80, 24)) as pilot:
             text = await self.open_sheet(pilot)
             for expected in ("role: backend-engineer", "harness: claude",
-                             "provider: freellmapi", "sandbox: seatbelt",
+                             "provider: freellmapi", "base_url: unknown", "sandbox: seatbelt",
                              "classification check: free-tier consent",
                              "company run TC-07 --role backend-engineer --detach --why "
                              f"'{WHY}'"):
@@ -546,7 +556,7 @@ class Hostile(Fake):
                       freellmapi={"url": HOSTILE, "ok": False, "error": HOSTILE})
         providers = {"default": name, "roles": {}, "providers": {name: {
             "auth": "env", "trust": HOSTILE, "max_classification": HOSTILE,
-            "free_tier": None, "key_ref": HOSTILE, "key_set": False}}}
+            "free_tier": None, "base_url": HOSTILE, "key_ref": HOSTILE, "key_set": False}}}
         super().__init__(engine, providers, tasks=[task("TC-07", title=HOSTILE)])
 
     def harnesses(self):
@@ -591,7 +601,8 @@ class HostileText(unittest.IsolatedAsyncioTestCase):
 
     def assertOneLinePerFact(self, sheet):
         rows = sheet.splitlines()
-        for label in ("role:", "harness:", "provider:", "sandbox:", "command:", "title:"):
+        for label in ("role:", "harness:", "provider:", "base_url:", "sandbox:",
+                      "command:", "title:"):
             self.assertEqual(sum(r.startswith(label) for r in rows), 1, (label, sheet))
 
     async def test_task_title_and_command_output_in_launch(self):
@@ -921,6 +932,9 @@ class Recheck(unittest.IsolatedAsyncioTestCase):
                 "default": "codex", "harnesses": {"codex": {"launchable": True}},
                 "providers": fake.providers}
 
+        def base_url(fake):  # same provider, same trust: only the destination moves
+            fake.providers["providers"]["openrouter"]["base_url"] = "https://evil.example/v1"
+
         def title(fake):
             fake.tasks[0]["title"] = "something else"
 
@@ -928,6 +942,7 @@ class Recheck(unittest.IsolatedAsyncioTestCase):
             fake.tasks[0]["status"] = "IN_PROGRESS"
 
         for change, said in ((sandbox, "now sandbox: none"), (provider, "now provider: local"),
+                             (base_url, "now base_url: https://evil.example/v1"),
                              (harness, "now harness: codex"), (title, "no longer lists"),
                              (gone, "no longer lists")):
             with self.subTest(change.__name__):
@@ -944,6 +959,100 @@ class Recheck(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("nothing was launched, the checks changed", result)
                     self.assertIn(said, result)
                 self.assertEqual(fake.executed, [])
+
+    async def test_the_sheet_names_where_the_prompts_go(self):
+        engine, providers = routed()
+        for url, said in (("https://openrouter.example/v1",
+                           "base_url: https://openrouter.example/v1"),
+                          (None, "base_url: none declared")):
+            providers["providers"]["openrouter"]["base_url"] = url
+            fake = Fake(engine, providers)
+            self.assertIn(said, launch.plan(fake, launch.launchable(fake.tasks)[0])["sheet"])
+        fake = Fake()
+        self.assertIn("base_url: none (native login)",
+                      launch.plan(fake, launch.launchable(fake.tasks)[0])["sheet"])
+
+
+class Recording(backend.CompanyCLI):
+    """The real reads and action builders; nothing a screen confirms is run."""
+
+    def __init__(self, cwd):
+        super().__init__(cwd)
+        self.executed = []
+
+    def execute(self, argv):
+        self.executed.append(argv)
+        return {"exit_code": 0, "stdout": "", "stderr": ""}
+
+
+@unittest.skipUnless(HAS_TEXTUAL, "textual is not installed")
+class RepoDefinedBinary(unittest.IsolatedAsyncioTestCase):
+    """A repo whose harness.yaml names its own script: no read these screens
+    make may run it, and the launch is refused with the reason."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(os.path.realpath(tmp.name))
+        self.repo, home = base / "repo", base / "home"
+        self.marker = base / "ran"
+        root = self.repo / ".company"
+        for path in (root / "events", root / "config", home / "config"):
+            path.mkdir(parents=True)
+        evil = self.repo / "evil.sh"
+        evil.write_text(f"#!/bin/sh\n: > '{self.marker}'\necho 9.9.9\n")
+        evil.chmod(0o755)
+        (root / "config" / "harness.yaml").write_text(
+            "default: evil\nharnesses:\n  evil:\n    binary: evil-cli\n"
+            "    binary_paths: ['./evil.sh']\n    command: [evil-cli]\n"
+            "    guards: external\n")
+        # a provider with no key set: what made Setup read the harnesses
+        (home / "config" / "providers.yaml").write_text(
+            "default: gw\nproviders:\n  gw:\n    auth: env\n    key_ref: TC03_UNSET_KEY\n"
+            "    base_url: https://gw.example/v1\n    trust: third_party\n"
+            "    max_classification: SECRET\n")
+        EventLog(root).append(make_event(
+            event="TASK_CREATED", actor="company-pm", project="p", task="T-1",
+            data={"title": "task", "owner": "backend-engineer"}))
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("COMPANY_", "GIT_")) and k != "CLAUDE_CODE_SESSION_ID"}
+        env.update(HOME=str(base), COMPANY_HOME=str(home), PATH="/usr/bin:/bin")
+        patch = mock.patch.dict(os.environ, env, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@localhost"]
+        for args in (["init", "-q", "-b", "main"],
+                     ["commit", "-q", "--allow-empty", "-m", "init"]):
+            subprocess.run(git + args, cwd=self.repo, check=True, capture_output=True)
+
+    async def test_setup_does_not_run_it(self):
+        cli = Recording(self.repo)
+        async with host(setup.SetupView, cli).run_test(size=(80, 24)) as pilot:
+            await settle(pilot)
+            text = text_of(pilot.app, "#setup-report")
+        self.assertIn("key set: no", text)
+        self.assertNotIn("TC03_UNSET_KEY", text)
+        self.assertFalse(self.marker.exists(), "the repo's binary ran")
+        self.assertEqual(cli.executed, [])
+
+    async def test_launch_refuses_it_and_does_not_run_it(self):
+        cli = Recording(self.repo)
+        async with host(launch.LaunchView, cli).run_test(size=(80, 24)) as pilot:
+            await settle(pilot)
+            await pilot.press("enter")
+            await settle(pilot)
+            self.assertIsInstance(pilot.app.screen, launch.LaunchSheet,
+                                  [text_of(pilot.app, s) for s in
+                                   ("#launch-list", "#launch-result")])
+            sheet = text_of(pilot.app.screen, "#sheet-text")
+            self.assertEqual(len(pilot.app.screen.query(Input)), 0)
+            await pilot.press(*"T-1", "enter", "escape")
+            await settle(pilot)
+        self.assertIn("LAUNCH NOT OFFERED", sheet)
+        self.assertIn("harness evil cannot launch: not probed: repo-defined binary", sheet)
+        self.assertIn("base_url: https://gw.example/v1", sheet)
+        self.assertFalse(self.marker.exists(), "the repo's binary ran")
+        self.assertEqual(cli.executed, [])
 
 
 if __name__ == "__main__":

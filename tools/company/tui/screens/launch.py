@@ -133,6 +133,7 @@ def plan(backend, item: dict) -> dict:
                        + "; ".join(map(str, row.get("reasons") or ["not in harness.yaml"])))
 
     providers = routing.get("providers")
+    base_url = UNKNOWN  # where the prompts would go
     if not isinstance(providers, dict):
         provider, allowed = UNKNOWN, False
         check = ("; ".join(map(str, routing.get("problems") or []))
@@ -147,7 +148,11 @@ def plan(backend, item: dict) -> dict:
             spec = spec if isinstance(spec, dict) else None
             allowed, check = classification_check(name, spec, engine)
             provider = str(name)
+            if name == "native":
+                base_url = "none (native login)"
             if spec:
+                if "base_url" in spec:
+                    base_url = spec["base_url"] or "none declared"
                 key = yes_no(spec, "key_set")
                 top = spec.get("max_classification") or (
                     "none: free tier" if spec.get("free_tier") else UNKNOWN)
@@ -178,6 +183,7 @@ def plan(backend, item: dict) -> dict:
              f"role: {line(role)}",
              f"harness: {line(harness or UNKNOWN)}",
              f"provider: {line(provider)}",
+             f"base_url: {line(base_url)}",
              f"sandbox: {field(sandbox, 'mode')}, network confined: {line(confined)}",
              f"classification check: {line(check)}",
              "command: " + (command_line(argv) if argv else "none built"),
