@@ -19,10 +19,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install bubblewrap
+        run: sudo apt-get install -y bubblewrap
       - name: Run the test suite
-        env:
-          # integrate/baseline refuse to run a suite without a Seatbelt
-          # sandbox (macOS only); ubuntu has none, and this checkout is a
-          # throwaway runner with no secrets to protect.
-          COMPANY_ALLOW_UNSANDBOXED_TESTS: "1"
+        # integrate/baseline refuse to run a suite without an OS sandbox
+        # (bubblewrap here). Only when the runner cannot create the namespaces
+        # (Ubuntu 24.04 restricts unprivileged user namespaces) is the
+        # opt-out set: this checkout is a throwaway runner with no secrets.
+        run: |
+          if ! bwrap --ro-bind / / true; then
+            echo "bwrap cannot create namespaces on this runner; running the suite unsandboxed"
+            export COMPANY_ALLOW_UNSANDBOXED_TESTS=1
+          fi
+          python3 -m unittest discover -q tests
+
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run the test suite
         run: python3 -m unittest discover -q tests
