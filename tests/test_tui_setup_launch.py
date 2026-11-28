@@ -17,6 +17,7 @@ from tui import backend  # noqa: E402
 
 HAS_TEXTUAL = importlib.util.find_spec("textual") is not None
 if HAS_TEXTUAL:
+    from textual import events
     from textual.app import App
     from textual.widgets import Button, ContentSwitcher, DataTable, Input, Static
 
@@ -138,6 +139,14 @@ def host(view_class, fake):
     return Host()
 
 
+def queue(app, *keys):
+    """Key events that are all waiting before the first is handled, as key repeat
+    or a batching terminal delivers them."""
+    characters = {"enter": "\r", "escape": "\x1b"}
+    for key in keys:
+        app.post_message(events.Key(key, characters[key]))
+
+
 async def settle(pilot):
     """Until every key press is handled and every worker has finished."""
     for _ in range(3):
@@ -164,7 +173,7 @@ class Registration(unittest.TestCase):
 
 @unittest.skipUnless(HAS_TEXTUAL, "textual is not installed")
 class AppProtocol(unittest.IsolatedAsyncioTestCase):
-    async def test_hidden_in_a_content_switcher_each_loads_on_mount(self):
+    async def test_hidden_in_a_content_switcher_each_loads_on_first_show(self):
         fake = Fake()
 
         class Host(App):
@@ -176,10 +185,21 @@ class AppProtocol(unittest.IsolatedAsyncioTestCase):
 
         async with Host().run_test() as pilot:
             await settle(pilot)
-            self.assertEqual(sorted(fake.reads), ["engine", "status"])
-            pilot.app.query_one(ContentSwitcher).current = "launch"
+            self.assertEqual(fake.reads, [])
+            switcher = pilot.app.query_one(ContentSwitcher)
+            switcher.current = "launch"
             await settle(pilot)
+            self.assertEqual(fake.reads, ["status"])
             self.assertIsInstance(pilot.app.focused, DataTable)
+            self.assertEqual(pilot.app.query_one(DataTable).row_count, 1)
+            switcher.current = "setup"
+            await settle(pilot)
+            self.assertEqual(fake.reads, ["status", "engine"])
+            # only the first show loads by itself; later ones are the host's to ask for
+            for current in ("other", "launch", "setup"):
+                switcher.current = current
+                await settle(pilot)
+            self.assertEqual(fake.reads, ["status", "engine"])
             pilot.app.query_one(launch.LaunchView).refresh_data()
             await settle(pilot)
             self.assertEqual(fake.reads.count("status"), 2)
@@ -694,6 +714,79 @@ class InTheRealApp(unittest.IsolatedAsyncioTestCase):
         await settle(pilot)
         return pilot.app.query_one(f"#screen-{key}")
 
+    async def test_boot_reads_for_the_screen_on_show_only(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        class Slow(Fake):
+            def status(self):
+                release.wait(10)  # as a subprocess does, it outlasts the boot
+                return super().status()
+
+        fake = Slow()
+        async with self.app(fake).run_test(size=(80, 24)) as pilot:
+            self.assertLessEqual({"status", "setup", "launch"},
+                                 {s["key"] for s in pilot.app.found})
+            await pilot.pause()
+            release.set()
+            await settle(pilot)
+            # the header's engine read and the Status screen's status read
+            self.assertEqual(sorted(fake.reads), ["engine", "status"])
+            view = await self.show(pilot, "launch")
+            self.assertEqual(sorted(fake.reads), ["engine", "status", "status"])
+            self.assertEqual(view.query_one(DataTable).row_count, 1)
+            self.assertIs(pilot.app.focused, view.query_one(DataTable))
+            fake.reads.clear()
+            await self.show(pilot, "setup")
+            self.assertEqual(fake.reads, ["engine"])
+            self.assertIn("engine: claude", text_of(pilot.app, "#setup-report"))
+            await self.show(pilot, "launch")  # shown again: refreshed, once
+            self.assertEqual(fake.reads, ["engine", "status"])
+
+    async def test_a_second_key_queued_behind_the_launch_answer_is_harmless(self):
+        # Esc overtakes the Input's submit, which arrives as a later message: no.
+        for keys, expected in ((("enter", "enter"), [RUN_ARGV]),
+                               (("enter", "escape"), []),
+                               (("escape", "enter"), []),
+                               (("escape", "escape"), [])):
+            with self.subTest(keys=keys):
+                fake = Fake()
+                async with self.app(fake).run_test(size=(80, 24)) as pilot:
+                    await settle(pilot)
+                    await self.show(pilot, "launch")
+                    await pilot.press("enter")
+                    await settle(pilot)
+                    pilot.app.screen.query_one(Input).value = "TC-07"
+                    queue(pilot.app, *keys)
+                    await settle(pilot)
+                    self.assertTrue(pilot.app.is_running)
+                    # an Enter behind Esc reaches the table: a new, empty sheet
+                    if isinstance(pilot.app.screen, launch.LaunchSheet):
+                        self.assertEqual(keys, ("escape", "enter"))
+                        self.assertEqual(pilot.app.screen.query_one(Input).value, "")
+                self.assertEqual(fake.executed, expected)
+
+    async def test_a_second_key_queued_behind_the_onboard_answer_is_harmless(self):
+        # Esc overtakes a button press, which arrives as a later message: no.
+        for keys, expected in ((("enter", "enter"), [["onboard"]]),
+                               (("enter", "escape"), []),
+                               (("escape", "enter"), []),
+                               (("escape", "escape"), [])):
+            with self.subTest(keys=keys):
+                fake = Fake()
+                async with self.app(fake).run_test(size=(80, 24)) as pilot:
+                    await settle(pilot)
+                    await self.show(pilot, "setup")
+                    await pilot.press("o")
+                    await pilot.pause()
+                    pilot.app.screen.query_one("#confirm", Button).focus()
+                    await pilot.pause()
+                    queue(pilot.app, *keys)
+                    await settle(pilot)
+                    self.assertTrue(pilot.app.is_running)
+                    self.assertNotIsInstance(pilot.app.screen, setup.ConfirmScreen)
+                self.assertEqual(fake.executed, expected)
+
     async def test_every_backend_call_raising_leaves_the_app_up(self):
         async with self.app(Raising()).run_test(size=(80, 24)) as pilot:
             await settle(pilot)
@@ -792,6 +885,29 @@ class InTheRealApp(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(HAS_TEXTUAL, "textual is not installed")
 class Recheck(unittest.IsolatedAsyncioTestCase):
+    async def test_a_refused_launch_refreshes_the_list(self):
+        def gone(fake):
+            fake.tasks[0]["status"] = "IN_PROGRESS"
+
+        def fail_read(fake):
+            fake.errors["status"] = "log unreadable"
+
+        for change, listed in ((gone, "Nothing can be launched"),
+                               (fail_read, "log unreadable")):
+            with self.subTest(change.__name__):
+                fake = Fake()
+                async with host(launch.LaunchView, fake).run_test() as pilot:
+                    await settle(pilot)
+                    await pilot.press("enter")
+                    await settle(pilot)
+                    change(fake)
+                    await pilot.press(*"TC-07", "enter")
+                    await settle(pilot)
+                    self.assertIn("not", text_of(pilot.app, "#launch-result"))
+                    self.assertIn(listed, text_of(pilot.app, "#launch-list"))
+                    self.assertEqual(pilot.app.query_one(DataTable).row_count, 0)
+                self.assertEqual(fake.executed, [])
+
     async def test_any_change_to_the_shown_sheet_stops_the_launch(self):
         def sandbox(fake):
             fake.engine_data["sandbox"] = {"mode": "none", "network_confined": False}

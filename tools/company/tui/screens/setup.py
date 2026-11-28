@@ -218,11 +218,27 @@ async def run_confirmed(backend, argv: list[str]) -> str:
                      "Check `company status` before trying again.")
 
 
-class ConfirmScreen(ModalScreen[bool]):
+class Dialog(ModalScreen[bool]):
+    """A yes/no screen that answers once; Esc answers no. Keys already queued
+    behind the answer (key repeat, a batching terminal) still reach the screen,
+    and dismissing it a second time would take the app down."""
+
+    BINDINGS = [("escape", "cancel", "Cancel")]
+    _answered = False
+
+    def answer(self, confirmed: bool):
+        if not self._answered:
+            self._answered = True
+            self.dismiss(confirmed)
+
+    def action_cancel(self):
+        self.answer(False)
+
+
+class ConfirmScreen(Dialog):
     """Shows the exact command; only the Confirm button answers yes. Cancel has
     the focus, so a stray Enter runs nothing."""
 
-    BINDINGS = [("escape", "cancel", "Cancel")]
     DEFAULT_CSS = """
     ConfirmScreen { align: center middle; }
     ConfirmScreen > Vertical { width: 90%; max-width: 90; height: auto; max-height: 100%;
@@ -247,30 +263,35 @@ class ConfirmScreen(ModalScreen[bool]):
         self.query_one("#cancel", Button).focus()
 
     def on_button_pressed(self, event: Button.Pressed):
-        self.dismiss(event.button.id == "confirm")
-
-    def action_cancel(self):
-        self.dismiss(False)
+        self.answer(event.button.id == "confirm")
 
 
 class Reloading:
-    """The app's screen protocol: load on mount, then refresh_data() whenever the
-    app asks. A call during a load is dropped, not restarted: the app's interval
-    can be shorter than one read, which would then never finish."""
+    """The app's screen protocol: refresh_data() whenever the app asks, and one
+    load on first show for a host that never asks. Nothing is read on mount: the
+    app mounts every screen, and only the one on show may read. A call during a
+    load is dropped, not restarted: the app's interval can be shorter than one
+    read, which would then never finish.
+
+    Textual runs the on_mount and on_show here as well as a subclass's own."""
 
     _ready = False  # mounted, so the children a load writes to exist
     _reading = False
+    _started = False  # a first load has been started
 
     def on_mount(self):
         self._ready = True
-        self.refresh_data()
+
+    def on_show(self):
+        if not self._started:  # the app may have asked already
+            self.refresh_data()
 
     def action_reload(self):
         self.refresh_data()
 
     def refresh_data(self):
         if self._ready and not self._reading:
-            self._reading = True
+            self._reading = self._started = True
             self.run_worker(self._load_once(), group="load")
 
     async def _load_once(self):

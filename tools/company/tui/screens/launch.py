@@ -19,14 +19,13 @@ import re
 
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
-from textual.screen import ModalScreen
 from textual.widgets import DataTable, Input, Static
 
 # After textual: without it, `company tui --check` must name textual as missing.
 from rich.text import Text
 
-from tui.screens.setup import (CONSENT_COMMAND, UNKNOWN, Reloading, command_line, eligible,
-                               field, mapping, problem, run_confirmed, yes_no)
+from tui.screens.setup import (CONSENT_COMMAND, UNKNOWN, Dialog, Reloading, command_line,
+                               eligible, field, mapping, problem, run_confirmed, yes_no)
 from tui.screens.status import clean, line
 
 WHY = "launched from company tui"
@@ -207,7 +206,7 @@ def recheck(backend, shown: dict) -> list[str]:
     return changes
 
 
-class LaunchSheet(ModalScreen[bool]):
+class LaunchSheet(Dialog):
     """One launch. With no reason against it, an input that answers yes only to
     the exact id; otherwise there is nothing to confirm with."""
 
@@ -245,14 +244,11 @@ class LaunchSheet(ModalScreen[bool]):
     def on_input_submitted(self, event: Input.Submitted):
         target = self.plan["item"]["id"]
         if not self.plan["reasons"] and event.value == target:
-            self.dismiss(True)
+            self.answer(True)
         else:
             self.query_one("#sheet-hint", Static).update(
                 f"That is not {line(target)}: nothing was launched. Type it exactly, "
                 "or Esc.")
-
-    def action_cancel(self):
-        self.dismiss(False)
 
 
 class LaunchView(Reloading, Vertical):
@@ -276,7 +272,6 @@ class LaunchView(Reloading, Vertical):
 
     def on_mount(self):
         self.query_one(DataTable).add_columns("id", "role", "state", "title")
-        # Textual also runs Reloading.on_mount, which starts the first load.
 
     def on_show(self):
         self.query_one(DataTable).focus()
@@ -351,16 +346,16 @@ class LaunchView(Reloading, Vertical):
                 changes = await asyncio.to_thread(recheck, self.backend, shown)
             except Exception as exc:
                 self._failed(item, exc)
-                return
-            if changes:
-                self._say("\n".join([f"{target}: nothing was launched, the checks "
-                                     "changed:", *changes]))
-                return
-            self._say(f"Launching {target}...")
-            self._say(await run_confirmed(self.backend, shown["argv"]))
+            else:
+                if changes:
+                    self._say("\n".join([f"{target}: nothing was launched, the checks "
+                                         "changed:", *changes]))
+                else:
+                    self._say(f"Launching {target}...")
+                    self._say(await run_confirmed(self.backend, shown["argv"]))
         finally:
             self._busy = False
-        self.refresh_data()
+        self.refresh_data()  # launched or refused, the list may be out of date
 
 
 SCREEN = {"key": "launch", "title": "Launch", "factory": LaunchView}
