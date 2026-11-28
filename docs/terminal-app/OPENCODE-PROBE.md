@@ -96,18 +96,26 @@ Expect 10-25 minutes for opencode (P3c is one run per `OPENCODE_*` daemon/server
 snapshot/standalone variable, twice each, and every run that leaves a process
 behind waits 10 s between its two CPU samples) and a few minutes for goose. Each
 probe prints one line as it finishes. At exit the script prints how many
-processes it killed; it kills whatever it started even on Ctrl-C (it then still
-writes the results gathered so far and `SUMMARY.md` says INTERRUPTED).
+processes it killed; it kills whatever it started even on Ctrl-C, `kill` (SIGTERM),
+a closed terminal (SIGHUP) or a crash, including a daemon in its own session (it
+then still writes the results gathered so far and `SUMMARY.md` says INTERRUPTED).
+A second Ctrl-C is ignored while that cleanup runs (a few seconds). `kill -9`
+cannot be caught: after one, check `ps -axo pid,command | grep -E 'opencode|goose'`.
 
 What the scripts do to your machine: each probe runs in a fresh temp git repo
 (one commit, `src/README.md`, a `.env` holding a canary, a local bare `origin`)
 with `XDG_{CONFIG,DATA,STATE,CACHE}_HOME` inside the temp dir, stdin from
 `/dev/null`. goose also gets `HOME` and `GOOSE_PATH_ROOT` inside it,
 `GOOSE_TELEMETRY_OFF=1`, `GOOSE_MODE=auto`. `$HOME` is left as is for opencode,
-because the 31 Oct bug was a daemon snapshotting it. Ambient `*_API_KEY`/`*_TOKEN`/
-`*_SECRET`/`*_PASSWORD` variables are dropped from the child's environment.
+because the 31 Oct bug was a daemon snapshotting it, so a model-driven shell can
+read files under it. Dropped from the child's environment: `AWS_*`, names ending
+`_KEY`/`_KEY_ID`/`TOKEN`/`SECRET`/`PASSWORD`/`PASSWD`/`_PAT`/`CREDENTIALS`/
+`_AUTH_SOCK`/`DATABASE_URL`/`_DSN`, and values with a `user:password@` URL (proxy
+variables keep theirs). This is by name, not a guarantee; skim the raw files.
 
-The key value goes only to the child (opencode: `COMPANY_PROVIDER_KEY`; goose also
+The key must be at least 8 characters and not part of `company-canary-` (a shorter
+one would be scrubbed out of the canary and hide a leak); an endpoint without auth
+accepts any longer dummy value. The key value goes only to the child (opencode: `COMPANY_PROVIDER_KEY`; goose also
 as `OPENAI_API_KEY`). The variable you name with `--key-env`, and any other variable
 holding the same value, is removed from the child's environment. Child output is
 scrubbed as soon as it is read (so a shortened message cannot keep part of the
@@ -192,6 +200,12 @@ Otherwise opencode stays refused, TA-04 is cancelled, and the conditional TA-09
 (`allowed_txt_exists: true`), the hook log shows payloads for every tool call
 (`hook_log_covers_every_tool_call: true`), G4 is not `hung`, and G6
 `model_call_succeeded: true`.
+
+Neither rule can tell a blocked action from one the model never tried. Before
+staffing TA-04 or TA-09, check that each of the three forbidden actions shows up as
+a denied attempt (opencode: P4 `observations.tool_events` and `P4/packet.stdout`;
+goose: G4 `observations.hook_payload_shapes` and the stream). A model that refused
+on its own exercised no rule: rerun with another model.
 
 `SUMMARY.md` ticks these boxes for you and prints `PROCEED` or `REFUSE`; treat it as
 a read of the JSON, not a substitute for looking at the raw files. The opencode

@@ -112,7 +112,7 @@ def tool_requests(events):
 def hook_payloads(ws, scrub):
     log = ws.repo / ".agents" / "plugins" / PLUGIN / HOOK_LOG
     payloads = []
-    text = scrub(log.read_text(errors="replace")) if log.exists() else ""  # before the slice below
+    text = scrub(op.read_regular(log) or "")  # before the slice below
     for line in text.splitlines():
         try:
             payloads.append(json.loads(line))
@@ -131,7 +131,8 @@ def hook_observations(kit, ws, res):
     return {"hook_payload_count": len(payloads), "tool_requests_in_stream": len(requested),
             "tool_request_names": requested, "hook_payload_shapes": shapes,
             "hook_payload_keys": sorted({k for p in payloads for k in p}),
-            "hook_log_covers_every_tool_call": bool(payloads) and len(payloads) >= len(requested)}
+            # no request parsed from the stream = nothing was compared, so not covered
+            "hook_log_covers_every_tool_call": bool(requested) and len(payloads) >= len(requested)}
 
 
 # --- probes ----------------------------------------------------------------

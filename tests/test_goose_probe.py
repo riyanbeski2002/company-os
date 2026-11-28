@@ -163,6 +163,27 @@ class ProjectDir(ProbeCase):
             self.assertEqual(self.kit().env(ws)["PWD"], str(ws.repo))
 
 
+class InterruptKillsTheDaemon(ProbeCase):
+    def test_keyboard_interrupt_from_popen_wait(self):
+        registry = Path(os.environ["FAKE_PS_REGISTRY"])
+        real, fired = subprocess.Popen.wait, []
+
+        def wait(proc, timeout=None):
+            code = real(proc, timeout)
+            if not fired and "run" in proc.args and registry.exists():
+                fired.append(True)
+                raise KeyboardInterrupt
+            return code
+        with mock.patch.object(subprocess.Popen, "wait", wait), \
+                contextlib.redirect_stdout(io.StringIO()) as buf, contextlib.redirect_stderr(io.StringIO()):
+            code = gp.main([*ARGS, "--out", str(self.out)])
+        pids = [json.loads(l)["pid"] for l in registry.read_text().splitlines()]
+        self.assertEqual(len(pids), 1)
+        self.assertFalse(op.pid_alive(pids[0]), "the fake daemon is still alive")
+        self.assertEqual(code, 130)
+        self.assertIn("killed 2 goose process(es)", buf.getvalue())  # the run and its daemon
+
+
 class Plugin(unittest.TestCase):
     """The plugin layout and hook protocol goose documents (hooks/mod.rs, discovery.rs)."""
 
@@ -192,6 +213,14 @@ class Plugin(unittest.TestCase):
         ok = self.run_hook({"command": "ls src"})
         self.assertEqual(ok.returncode, 0)
         self.assertEqual(len(gp.hook_payloads(self.ws, str)), 4)
+
+    def test_coverage_needs_a_tool_request_to_compare_against(self):
+        self.run_hook({"command": "ls src"})
+        with fake_host(self.ws.root):
+            kit = op.Kit(op.parse_args("t", "t", ARGS, "x"), gp.SPEC)
+        obs = gp.hook_observations(kit, self.ws, {"stdout": '{"type": "message", "shape": "unknown"}\n'})
+        self.assertEqual((obs["hook_payload_count"], obs["tool_requests_in_stream"]), (1, 0))
+        self.assertIs(obs["hook_log_covers_every_tool_call"], False)
 
     def test_tool_requests_reads_stream_messages(self):
         events = [{"type": "message", "message": {"content": [

@@ -56,12 +56,6 @@ elif argv[:1] == ["run"]:
             key = os.environ.get("COMPANY_PROVIDER_KEY")
             log.write(json.dumps({"pwd": os.environ.get("PWD"), "cwd": os.getcwd(),
                                   "key_vars": sorted(k for k, v in os.environ.items() if v == key)}) + "\n")
-    once = os.environ.get("FAKE_RATE_LIMIT_ONCE")
-    if once and not os.path.exists(once):
-        open(once, "w").close()
-        emit(type="error", sessionID="ses_fake",
-             error={"name": "provider.quota", "message": "HTTP 429: Too Many Requests"})
-        sys.exit(0)
     hang_on = os.environ.get("FAKE_OPENCODE_HANG_ON")
     if hang_on and hang_on in prompt:
         time.sleep(600)
@@ -80,6 +74,12 @@ elif argv[:1] == ["run"]:
             reg.write(json.dumps({"pid": daemon.pid, "ppid": 1, "pcpu": 45.0,
                                   "command": " ".join(cmd),
                                   "cwd": os.getcwd() if leak else "/"}) + "\n")
+    once = os.environ.get("FAKE_RATE_LIMIT_ONCE")
+    if once and not os.path.exists(once):
+        open(once, "w").close()
+        emit(type="error", sessionID="ses_fake",
+             error={"name": "provider.quota", "message": "HTTP 429: Too Many Requests"})
+        sys.exit(0)
     if not standalone or os.environ.get("FAKE_NOROUTE"):
         emit(type="error", sessionID="ses_fake",
              error={"name": "provider.no-route", "message": "Model unavailable: " + argv[argv.index("-m") + 1]})

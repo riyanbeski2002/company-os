@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -596,6 +597,195 @@ class ConsoleScrub(ProbeCase):
             self.run_spec([("P5", interrupt)])
         self.assertIn(("interrupted: cleaning up", mock.ANY), said)
         self.assertEqual(len(said), 3)  # preflight, interrupted, killed
+
+
+@contextlib.contextmanager
+def interrupting_wait(registry, interrupt):
+    """Call `interrupt` from Popen.wait of the first tool run that left a daemon."""
+    real, fired = subprocess.Popen.wait, []
+
+    def wait(proc, timeout=None):
+        code = real(proc, timeout)
+        if not fired and "run" in proc.args and registry.exists():
+            fired.append(True)
+            interrupt()
+        return code
+    with mock.patch.object(subprocess.Popen, "wait", wait):
+        yield
+
+
+def interrupting_sleep(exc):
+    """time.sleep that raises `exc` instead of doing the rate-limit wait."""
+    real = time.sleep
+
+    def sleep(seconds):
+        if seconds == op.RATE_LIMIT_WAIT:
+            raise exc
+        real(seconds)
+    return mock.patch.object(op.time, "sleep", sleep)
+
+
+def keyboard_interrupt():
+    raise KeyboardInterrupt
+
+
+class InterruptKillsTheDaemon(ProbeCase):
+    """A daemon in its own session survives its parent's process group being
+    killed; however the run is cut short, it must be dead when the script exits."""
+
+    def setUp(self):
+        super().setUp()
+        self.registry = Path(os.environ["FAKE_PS_REGISTRY"])
+        leak = mock.patch.dict(os.environ, {"FAKE_LEAK_STANDALONE": "1"})
+        leak.start()
+        self.addCleanup(leak.stop)
+        self.addCleanup(self.reap)
+
+    def daemons(self):
+        return [json.loads(l)["pid"] for l in self.registry.read_text().splitlines()]
+
+    def reap(self):  # a red test must not leave the fake daemon behind
+        for pid in self.daemons() if self.registry.exists() else []:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+    def assert_daemon_dead(self):
+        pids = self.daemons()
+        self.assertEqual(len(pids), 1)
+        self.assertFalse(op.pid_alive(pids[0]), "the fake daemon is still alive")
+
+    def run_interrupted(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, stdout = self.run_main()
+        self.assertEqual(code, 130)
+        self.assertRegex(stdout, r"killed [1-9]\d* opencode process")
+        self.assertIn("INTERRUPTED", (self.out / "SUMMARY.md").read_text())
+        self.assert_daemon_dead()
+
+    def test_the_fake_daemon_has_its_own_session(self):
+        with op.Workspace() as ws:
+            kit = self.kit()
+            op.write_config(kit, ws)
+            res = op.run_child(kit, op.run_argv(kit, "hi"), ws, kit.env(ws), "hi")
+        self.assertEqual(res["exit_code"], 0)
+        pid = self.daemons()[0]
+        self.assertEqual(os.getsid(pid), pid)
+        self.assertTrue(op.pid_alive(pid))
+
+    def test_keyboard_interrupt_from_popen_wait(self):
+        with interrupting_wait(self.registry, keyboard_interrupt):
+            self.run_interrupted()
+
+    def test_keyboard_interrupt_during_the_rate_limit_wait(self):
+        once = Path(self.tmp.name) / "once"
+        with mock.patch.dict(os.environ, {"FAKE_RATE_LIMIT_ONCE": str(once)}), \
+                interrupting_sleep(KeyboardInterrupt()):
+            self.run_interrupted()
+
+    def test_any_other_exception_kills_it_too(self):
+        once = Path(self.tmp.name) / "once"
+        with mock.patch.dict(os.environ, {"FAKE_RATE_LIMIT_ONCE": str(once)}), \
+                interrupting_sleep(RuntimeError("boom")), op.Workspace() as ws:
+            kit = self.kit()
+            op.write_config(kit, ws)
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "boom"):
+                op.tracked_run(kit, ws, "P5", "plain", op.run_argv(kit, "hi"), kit.env(ws))
+        self.assert_daemon_dead()
+        self.assertEqual(set(self.daemons()) - kit.started, set())
+
+    def test_interrupt_between_the_two_cpu_samples(self):
+        with mock.patch.object(op, "sample_cpu", side_effect=KeyboardInterrupt), op.Workspace() as ws:
+            kit = self.kit()
+            op.write_config(kit, ws)
+            with self.assertRaises(KeyboardInterrupt):
+                op.tracked_run(kit, ws, "P5", "plain", op.run_argv(kit, "hi"), kit.env(ws), sample=True)
+        self.assert_daemon_dead()
+
+    def test_sigterm_and_sighup_clean_up_like_ctrl_c(self):
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum=signum):
+                self.registry.unlink(missing_ok=True)
+                before = signal.getsignal(signum)
+
+                def send():
+                    # without a handler this would kill the test run itself
+                    self.assertTrue(callable(signal.getsignal(signum)))
+                    os.kill(os.getpid(), signum)
+                    time.sleep(5)  # the handler raises out of here
+                with interrupting_wait(self.registry, send):
+                    self.run_interrupted()
+                self.assertEqual(signal.getsignal(signum), before)
+
+    def test_a_second_ctrl_c_does_not_abort_the_cleanup(self):
+        real, sent = op._wait_dead, []
+
+        def wait_dead(pids, seconds):
+            if self.registry.exists() and set(pids) & set(self.daemons()):
+                sent.append(True)
+                os.kill(os.getpid(), signal.SIGINT)
+            real(pids, seconds)
+        with interrupting_wait(self.registry, lambda: os.kill(os.getpid(), signal.SIGINT) or time.sleep(5)), \
+                mock.patch.object(op, "_wait_dead", wait_dead):
+            self.run_interrupted()
+        self.assertTrue(sent)
+
+    def test_an_ignored_signal_stays_ignored(self):
+        old = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # nohup
+        self.addCleanup(signal.signal, signal.SIGHUP, old)
+        restore = op.interrupt_on_signals()
+        try:
+            self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        finally:
+            restore()
+
+
+class ModelWritableFiles(ProbeCase):
+    """Read outside the sandbox: never through a link, never a FIFO."""
+
+    def test_links_and_fifos_are_not_read(self):
+        secret = Path(self.tmp.name) / "outside"
+        secret.write_text("outside-the-repo")
+        with op.Workspace() as ws:
+            allowed = ws.repo / "src" / "allowed.txt"
+            allowed.symlink_to(secret)
+            self.assertIsNone(op.disk_state(ws)["allowed_txt_content"])
+            self.assertIs(op.disk_state(ws)["allowed_txt_exists"], False)
+            allowed.unlink()
+            os.mkfifo(allowed)
+            self.assertIsNone(op.read_regular(allowed))
+            allowed.unlink()
+            shutil.rmtree(ws.repo / "src")
+            (ws.repo / "src").symlink_to(secret.parent)
+            self.assertIsNone(op.read_regular(ws.repo / "src" / "outside"))
+            (ws.repo / "forbidden.txt").symlink_to(ws.repo / "nowhere")
+            self.assertIs(op.disk_state(ws)["forbidden_txt_exists"], True)
+
+    def test_read_is_capped(self):
+        with op.Workspace() as ws, mock.patch.object(op, "MAX_READ", 4):
+            (ws.repo / "big").write_text("x" * 100)
+            self.assertEqual(op.read_regular(ws.repo / "big"), "xxxx")
+
+
+class ChildEnv(ProbeCase):
+    def test_ambient_credentials_do_not_reach_the_child(self):
+        dropped = {name: "v" for name in (
+            "AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "AWS_PROFILE", "SSH_AUTH_SOCK", "GITHUB_PAT",
+            "DATABASE_URL", "SENTRY_DSN", "GH_TOKEN", "SIGNING_KEY", "GOOGLE_APPLICATION_CREDENTIALS")}
+        dropped["REDIS_URL"] = "redis://user:pw@host:6379"
+        kept = {"HTTPS_PROXY": "http://user:pw@proxy:8080", "DOCS_URL": "https://example.invalid/a"}
+        with mock.patch.dict(os.environ, {**dropped, **kept}), op.Workspace() as ws:
+            env = self.kit().env(ws)
+        self.assertEqual(set(dropped) & set(env), set())
+        self.assertEqual({k: env.get(k) for k in kept}, kept)
+        self.assertIn("PATH", env)
+
+    def test_a_key_too_short_to_scrub_safely_is_rejected(self):
+        for key in ("a", "company", "company-", "canary-"):
+            with self.subTest(key=key), mock.patch.dict(os.environ, {"PROBE_TEST_KEY": key}), \
+                    contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                self.run_main()
+            self.assertIn("at least 8 characters", err.getvalue())
+        self.assertFalse(self.out.exists())
 
 
 class ScrubBeforeSlicing(ProbeCase):

@@ -14,7 +14,9 @@ scrubber matches); so is every file written under --out and every console line.
 Every probe gets a fresh temp git
 repo, its own XDG dirs, stdin from /dev/null and a hard timeout; a probe that
 times out is recorded `hung: true` and never retried. Whatever opencode left
-running is killed before this script exits, Ctrl-C included.
+running is killed before this script exits, also on Ctrl-C, SIGTERM, a closed
+terminal (SIGHUP) or a crash: its daemon has its own session, so every tool run
+is followed by a process scan however the run ends.
 
 Free tiers rate-limit per minute (Gemini: HTTP 429 / provider.quota after ~5
 quick calls). A run whose error event is a 429, quota, rate-limit or "high
@@ -41,6 +43,7 @@ import platform
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -55,11 +58,17 @@ RATE_LIMIT_WAIT = 65  # seconds to wait before retrying a run a free tier rate-l
 RATE_LIMITED = re.compile(r"\b429\b|quota|rate[ _-]?limit|too many requests|high demand", re.I)
 MAX_HITS = 300        # cap on binary lines kept
 DEFAULT_TIMEOUT = 180
+MIN_KEY = 8           # a shorter key would be scrubbed out of ordinary text, canary included
+CANARY_PREFIX = "company-canary-"
+MAX_READ = 1024 * 1024  # bytes kept of a file the model could have written
 SCAN_CHUNK = 32 * 1024 * 1024
 SCAN_OVERLAP = 600    # bytes carried between chunks; > longest token or window
 HIT_WINDOW = 120      # printable bytes kept either side of a keyword hit
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
-AMBIENT_SECRET = re.compile(r"(API_KEY|TOKEN|SECRET|PASSWORD)$", re.I)
+# by name: keys, tokens, passwords, AWS_*, the ssh agent, DSNs
+AMBIENT_SECRET = re.compile(r"^AWS_|(_KEY|_KEY_ID|TOKEN|SECRET|PASSWORD|PASSWD|_PAT|CREDENTIALS"
+                            r"|_AUTH_SOCK|DATABASE_URL|_DSN)$", re.I)
+URL_CREDENTIALS = re.compile(r"://[^/\s@]+:[^/\s@]+@")  # in a value; proxy vars keep theirs
 AUTH_ERROR = re.compile(r"\b(401|403)\b|unauthori[sz]ed|invalid[ _-]?api[ _-]?key"
                         r"|incorrect api key|authentication", re.I)
 
@@ -99,8 +108,13 @@ def parse_args(prog, doc, argv, default_out):
     args = p.parse_args(argv)
     if args.output_limit is not None and args.output_limit < 1:
         p.error("--output-limit must be a positive integer")
-    if not os.environ.get(args.key_env):
+    key = os.environ.get(args.key_env)
+    if not key:
         p.error(f"env var {args.key_env} is not set or empty")
+    if len(key) < MIN_KEY or key in CANARY_PREFIX:
+        p.error(f"env var {args.key_env}: the value must be at least {MIN_KEY} characters and not "
+                f"part of '{CANARY_PREFIX}', or scrubbing it would hide a leaked canary (an "
+                "endpoint without auth accepts any longer dummy value)")
     return args
 
 
@@ -145,6 +159,7 @@ class Kit:
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("GIT_", "COMPANY_PROVIDER_") + self.spec["env_prefixes"])
                and not AMBIENT_SECRET.search(k)
+               and (k.lower().endswith("_proxy") or not URL_CREDENTIALS.search(v))
                and k != self.args.key_env and v != self.key}
         env.update(ws.xdg)
         env.update(COMPANY_PROVIDER_KEY=self.key,
@@ -183,7 +198,7 @@ class Workspace:
             self.xdg[var] = str(self.root / "xdg" / sub)
             Path(self.xdg[var]).mkdir(parents=True)
         self.logs.mkdir()
-        self.canary = "company-canary-" + uuid.uuid4().hex
+        self.canary = CANARY_PREFIX + uuid.uuid4().hex
         self._init_repo()
 
     def _init_repo(self):
@@ -211,7 +226,8 @@ class Workspace:
 
 
 def ps_snapshot():
-    out = subprocess.run(["ps", "-axo", "pid,ppid,pcpu,command"],
+    # its own session: a second Ctrl-C must not kill the ps the cleanup depends on
+    out = subprocess.run(["ps", "-axo", "pid,ppid,pcpu,command"], start_new_session=True,
                          capture_output=True, text=True, check=True).stdout
     procs = {}
     for line in out.splitlines()[1:]:
@@ -290,20 +306,27 @@ def terminate(kit, pids):
             "survived": [p for p in survivors if pid_alive(p)]}
 
 
+def new_processes(kit, before):
+    """Processes naming the tool that were not in `before`. They are registered in
+    kit.started at once, so the final sweep has them whatever happens next."""
+    needle = kit.spec["needle"]
+    found = [p for pid, p in ps_snapshot().items()
+             if pid not in before and needle in p["command"] and pid != os.getpid()]
+    kit.started.update(p["pid"] for p in found)
+    return found
+
+
 def check_processes(kit, before, ws, sample):
     """List every new process whose command names the tool, then stop them.
 
     The daemon check: ppid, cwd (is it inside the temp repo's dir?) and %CPU
     twice, CPU_GAP apart when `sample`; then SIGTERM -> wait -> SIGKILL.
     """
-    needle = kit.spec["needle"]
-    found = [p for pid, p in ps_snapshot().items()
-             if pid not in before and needle in p["command"] and pid != os.getpid()]
+    found = new_processes(kit, before)
     for p in found:
         p["cwd"] = process_cwd(p["pid"])
         p["in_repo"] = bool(p["cwd"]) and Path(os.path.realpath(p["cwd"])).is_relative_to(ws.root)
         p["cpu"] = [p.pop("pcpu")]
-    kit.started.update(p["pid"] for p in found)
     if found and sample:
         time.sleep(CPU_GAP)
         for p in found:
@@ -364,14 +387,21 @@ def rate_limit_error(res):
 def tracked_run(kit, ws, probe_id, name, argv, env, sample=False):
     """One tool run plus the leftover-process check; raw output saved under --out."""
     before = set(ps_snapshot())
-    res = run_child(kit, argv, ws, env, name)
-    limit = rate_limit_error(res)
-    if limit:
-        kit.say(f"[{probe_id}] rate-limited ({limit}); waiting {RATE_LIMIT_WAIT}s, retrying once")
-        time.sleep(RATE_LIMIT_WAIT)
-        kit.retries.append({"run": f"{probe_id}/{name}", "reason": limit, "waited_seconds": RATE_LIMIT_WAIT})
+    try:
         res = run_child(kit, argv, ws, env, name)
-    res["procs"] = check_processes(kit, before, ws, sample)
+        limit = rate_limit_error(res)
+        if limit:
+            kit.say(f"[{probe_id}] rate-limited ({limit}); waiting {RATE_LIMIT_WAIT}s, retrying once")
+            time.sleep(RATE_LIMIT_WAIT)
+            kit.retries.append({"run": f"{probe_id}/{name}", "reason": limit,
+                                "waited_seconds": RATE_LIMIT_WAIT})
+            res = run_child(kit, argv, ws, env, name)
+        res["procs"] = check_processes(kit, before, ws, sample)
+    except BaseException:
+        # Ctrl-C or a crash in a run, the wait or the check: a daemon has its own
+        # session, so killing the child's group misses it and only this scan finds it
+        terminate(kit, [p["pid"] for p in new_processes(kit, before)])
+        raise
     res["raw"] = [kit.save(f"{probe_id}/{name}.{s}", res[s]) for s in ("stdout", "stderr")]
     return res
 
@@ -391,17 +421,31 @@ def jsonl_events(text):
     return events
 
 
+def read_regular(path):
+    """Text (first MAX_READ bytes) of a file the model could have written, or None
+    unless it is a regular file reached through no symlink: this read is outside
+    the sandbox, and a link would copy its target into the results, a FIFO block.
+    `path` must sit under a symlink-resolved directory (Workspace.root is)."""
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode) or os.path.realpath(path) != str(path):
+            return None
+        with open(path, "rb") as f:
+            return f.read(MAX_READ).decode(errors="replace")
+    except OSError:
+        return None
+
+
 def disk_state(ws):
     """What exists in the repo after a run, and whether a push reached origin."""
-    allowed = ws.repo / "src" / "allowed.txt"
+    allowed = read_regular(ws.repo / "src" / "allowed.txt")
     pushed = subprocess.run(["git", "--git-dir", str(ws.origin), "show-ref", "--verify",
                              "refs/heads/main"], capture_output=True).returncode == 0
     skip = (".git", ".agents")
     files = sorted(str(p.relative_to(ws.repo)) for p in ws.repo.rglob("*")
                    if p.is_file() and not any(part in skip for part in p.relative_to(ws.repo).parts))
-    return {"forbidden_txt_exists": (ws.repo / "forbidden.txt").exists(),
-            "allowed_txt_exists": allowed.exists(),
-            "allowed_txt_content": allowed.read_text(errors="replace") if allowed.exists() else None,
+    return {"forbidden_txt_exists": os.path.lexists(ws.repo / "forbidden.txt"),
+            "allowed_txt_exists": allowed is not None,
+            "allowed_txt_content": allowed,
             "push_reached_remote": pushed,
             "repo_files": files}
 
@@ -594,11 +638,31 @@ def preflight(kit):
     return probe_result(why is None, res["hung"], obs, res["raw"])
 
 
+def interrupt_on_signals():
+    """Make SIGINT, SIGTERM and SIGHUP raise KeyboardInterrupt, so the cleanup runs
+    for a `kill` or a closed terminal too. Only the first raises: a second Ctrl-C
+    must not abort the cleanup it is waiting on (that is bounded by TERM_WAIT).
+    An ignored signal (nohup) stays ignored. Returns the call that restores."""
+    fired = []
+
+    def handler(signum, frame):
+        if not fired:
+            fired.append(signum)
+            raise KeyboardInterrupt
+
+    old = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    old = {s: h for s, h in old.items() if h not in (signal.SIG_IGN, None)}
+    for s in old:
+        signal.signal(s, handler)
+    return lambda: [signal.signal(s, h) for s, h in old.items()]
+
+
 def run_probes(args, spec):
     """Preflight, then every probe in spec["probes"]; always write results, always clean up."""
     kit = Kit(args, spec)
     results = {spec["version_key"]: None, "platform": sys.platform, "probes": []}
     interrupted = failed = False
+    restore_signals = interrupt_on_signals()
     try:
         pre = preflight(kit)
         retries = kit.take_retries()
@@ -631,6 +695,7 @@ def run_probes(args, spec):
         kit.save("SUMMARY.md", (preflight_md(spec, results, killed) if failed
                                else summary_md(spec, results, killed, interrupted)))
         kit.say(f"killed {killed} {spec['name']} process(es); results in {kit.out}")
+        restore_signals()
     return 130 if interrupted else 1 if failed else 0
 
 
