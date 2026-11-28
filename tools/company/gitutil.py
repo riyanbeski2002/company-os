@@ -66,6 +66,9 @@ def git_worktree_trusted(repo: Path, wt: Path, *args, env: dict | None = None,
         cwd=str(wt), env=full_env, **kw)
 
 
+STAT_MAX_FILES = 40
+
+
 def diff_patch_or_stat(repo: Path, base: str, ref: str,
                        cap: int = DIFF_PATCH_CHAR_CAP) -> str | None:
     """The real `git diff` patch if it fits under `cap`, else `--stat` plus a
@@ -89,9 +92,13 @@ def diff_patch_or_stat(repo: Path, base: str, ref: str,
         if patch.returncode == 0 and 0 < len(patch.stdout) <= cap:
             return f"{header}\n{patch.stdout.rstrip()}"
 
-        stat = git("diff", "--no-ext-diff", "--no-textconv", "--stat", f"{base}..{ref}")
+        stat = git("diff", "--no-ext-diff", "--no-textconv", "--stat=120",
+                   f"--stat-count={STAT_MAX_FILES}", f"{base}..{ref}")
         if stat.returncode != 0:
             return None
+        # --stat-count keeps the summary line and the first N files and adds a
+        # "..." line for the rest: a branch carrying merged dependencies listed
+        # every file and alone pushed a gate packet over budget (TA-08, 27 Nov).
         return (f"{header}\n{stat.stdout.rstrip()}\n"
                 f"(full patch too large to embed — run `git diff {base}..{ref}` "
                 "in the worktree for the rest)")
