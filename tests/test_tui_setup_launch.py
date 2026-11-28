@@ -425,9 +425,15 @@ class Launch(unittest.IsolatedAsyncioTestCase):
         async with host(launch.LaunchView, fake).run_test(size=(80, 24)) as pilot:
             await self.open_sheet(pilot)
             self.assertEqual(fake.executed, [])
-            await pilot.press(*"TC-07", "enter", "enter")  # a double Enter
+            await pilot.press(*"TC-07", "enter")
             await settle(pilot)
             self.assertIn("exited 0", text_of(pilot.app, "#launch-result"))
+            # opening the same row again starts empty: one typed id, one launch
+            await pilot.press("enter")
+            await settle(pilot)
+            self.assertEqual(pilot.app.screen.query_one(Input).value, "")
+            await pilot.press("enter", "escape")
+            await settle(pilot)
         self.assertEqual(fake.executed, [RUN_ARGV])
 
     async def test_a_gate_group_is_confirmed_by_its_group_id(self):
