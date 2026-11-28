@@ -1,11 +1,15 @@
 """TC-02: the TUI shell and its Status and Escalations screens, driven through
-textual's Pilot against a fake backend: nothing here runs the CLI.
+textual's Pilot against a fake backend: nothing here runs the CLI. The app is
+given its screen list, so other screens being added to tui/screens changes
+nothing here.
 
 Skipped only where textual is not importable. To really run them:
     <machine home>/tui-venv/bin/python -m unittest -v tests/test_tui_app.py
 """
 
+import ast
 import asyncio
+import collections
 import shlex
 import sys
 import threading
@@ -32,14 +36,32 @@ if textual:
 
 SKIP = "textual is not importable: run under <machine home>/tui-venv"
 SIZE = (80, 24)
-NATIVE = {"engine": "claude", "sandbox": {"mode": "outer"},
-          "provider": {"name": "native", "trust": "first_party", "key_set": None},
-          "eligibility": "native login: no provider eligibility check"}
+
+
+def engine_payload(name, provider, eligibility, gateway=None):
+    """`engine status --json`, every field verbs/engine.py gather() prints."""
+    return {
+        "engine": name, "binary": f"/usr/local/bin/{name}", "version": "1.2.3",
+        # What gather() prints for a launchable engine too.
+        "launchable": True, "reasons": ["not in harness.yaml"],
+        "guards": "claude-plugin",
+        "sandbox": {"mode": "outer", "platform": "darwin", "network_confined": False},
+        "provider": provider,
+        "terms_ack": {"date": "2026-01-01", "license_name": "PolyForm Noncommercial 1.0.0"},
+        "freellmapi": gateway,
+        "eligibility": eligibility,
+    }
+
+
+NATIVE = engine_payload(
+    "claude", {"name": "native", "trust": "first_party", "key_set": None},
+    "native login: no provider eligibility check")
 # What the real verb prints for a free_tier provider: no free_tier field.
-FREE = {"engine": "opencode", "sandbox": {"mode": "outer"},
-        "provider": {"name": "freellmapi", "trust": "third_party", "key_set": True},
-        "eligibility": "free-tier consent for this repo: not given: run "
-                       "`company consent free-tier`"}
+FREE = engine_payload(
+    "opencode", {"name": "freellmapi", "trust": "third_party", "key_set": True},
+    "free-tier consent for this repo: not given: run `company consent free-tier`",
+    {"url": "http://127.0.0.1:3001", "ok": True, "error": None, "models": 3})
+READS = ("status", "escalations", "engine")
 
 
 def task(ident, state, **more):
@@ -49,14 +71,18 @@ def task(ident, state, **more):
 
 
 def status_data():
+    """`status --json`, every field cli.py cmd_status prints."""
     return {
+        "project": None,
         "progress": "42%",
+        "progress_pct": 42,
         "tasks": [
             task("T-1", "IN_PROGRESS", acceptance_criteria=["it works"]),
             task("T-2", "REVIEW", gates_failed={"qa": {"actor": "qa-1", "findings": []}},
                  evidence={"review": "REVIEW_PASSED by r", "review_sig": {"mac": "SECRETMAC"},
                            "security_waiver": {"signed": True, "approved_by": "riyan"}}),
             task("T-3", "MERGED")],
+        "escalations": list(OPEN),
         "stalled": {"T-1": "worker is gone"},
         "early_warning": {"T-2": "no event in 30h"},
         "branch_moved_after_ready": {},
@@ -86,7 +112,8 @@ if textual:
             self.answers = {"status": status_data(), "engine": engine,
                             "open": {"escalations": list(OPEN)},
                             "all": {"escalations": [DONE, *OPEN]}}
-            self.reads = []
+            self.reads = []  # every read answered, whoever asked
+            self.screen_reads = collections.Counter()  # (screen key, read): started
             self.executed = []
             self.result = {"exit_code": 0, "stdout": "{}", "stderr": ""}
             self.gate: threading.Event | None = None  # holds status() until set
@@ -118,6 +145,40 @@ if textual:
             return self.result
 
 
+    class ScreenHandle:
+        """One screen's handle on the fake: its reads are counted under the
+        screen's key; everything else is the fake's own."""
+
+        def __init__(self, fake, key):
+            self.fake, self.key = fake, key
+
+        def __getattr__(self, name):
+            value = getattr(self.fake, name)
+            if name not in READS:
+                return value
+
+            def read(*args):
+                self.fake.screen_reads[self.key, name] += 1
+                return value(*args)
+
+            return read
+
+    # The screens under test, in discovery (module name) order.
+    SHELL_SCREENS = (escalations.SCREEN, status.SCREEN)
+    # A second screen reading status, as another screen on the app may.
+    PEER = {"key": "peer", "title": "Peer", "factory": status.StatusView}
+
+    def make_app(backend, refresh_s=3600, found=SHELL_SCREENS):
+        """CompanyApp hosting exactly `found`, whatever tui/screens holds."""
+        def counted(screen):
+            return {**screen, "factory": lambda fake: screen["factory"](
+                ScreenHandle(fake, screen["key"]))}
+
+        with mock.patch.object(tui_app.screens, "discover",
+                               return_value=[counted(s) for s in found]):
+            return tui_app.CompanyApp(backend, refresh_s)
+
+
 def text_of(widget) -> str:
     return str(widget.render())
 
@@ -131,9 +192,9 @@ class AppTest(unittest.IsolatedAsyncioTestCase):
             await pilot.app.workers.wait_for_complete()
         await pilot.pause()
 
-    async def start(self, backend=None, refresh_s=3600, size=SIZE):
+    async def start(self, backend=None, refresh_s=3600, size=SIZE, found=None):
         backend = backend or Fake()
-        app = tui_app.CompanyApp(backend, refresh_s)
+        app = make_app(backend, refresh_s, found or SHELL_SCREENS)
         context = app.run_test(size=size)
         pilot = await context.__aenter__()
         self.addAsyncCleanup(context.__aexit__, None, None, None)
@@ -214,7 +275,8 @@ class Shell(AppTest):
 
     async def test_banner_only_for_a_free_tier_provider(self):
         for engine, free in ((NATIVE, False), (FREE, True),
-                             ({**NATIVE, "provider": {"free_tier": True}}, True),
+                             ({**NATIVE, "provider": {**NATIVE["provider"],
+                                                      "free_tier": True}}, True),
                              ({**NATIVE, "eligibility": "classification INTERNAL versus "
                                "provider ceiling PUBLIC: ABOVE the ceiling"}, False)):
             with self.subTest(engine=engine):
@@ -241,6 +303,31 @@ class Shell(AppTest):
         source = (ROOT / "tools" / "company" / "verbs" / "engine.py").read_text("utf-8")
         self.assertIn(f'"{tui_app.FREE_TIER_ELIGIBILITY}: ', source)
 
+    async def test_fakes_have_the_shape_the_verbs_print(self):
+        def printed(source, function):
+            """The dict literals `function` returns or emits, as dicts of ast."""
+            tree = ast.parse((ROOT / "tools" / "company" / source).read_text("utf-8"))
+            body = next(n for n in ast.walk(tree)
+                        if isinstance(n, ast.FunctionDef) and n.name == function)
+            found = [n.value for n in ast.walk(body) if isinstance(n, ast.Return)]
+            found += [n.args[0] for n in ast.walk(body) if isinstance(n, ast.Call)
+                      and getattr(n.func, "id", None) == "emit"]
+            return [keyed(n) for n in found if isinstance(n, ast.Dict)]
+
+        def keyed(node):
+            return {k.value: v for k, v in zip(node.keys, node.values)}
+
+        [engine] = printed("verbs/engine.py", "gather")
+        for fake in (NATIVE, FREE):
+            self.assertEqual(set(fake), set(engine))
+            for name in ("sandbox", "provider", "terms_ack"):
+                self.assertEqual(set(fake[name]), set(keyed(engine[name])), name)
+        # The healthy answer: the longer of _gateway's two.
+        gateway = max(printed("verbs/engine.py", "_gateway"), key=len)
+        self.assertEqual(set(FREE["freellmapi"]), set(gateway))
+        [shown] = printed("cli.py", "cmd_status")
+        self.assertEqual(set(status_data()), set(shown))
+
     async def test_cli_error_renders_inline_and_recovers(self):
         backend = Fake()
         good = backend.answers["status"]
@@ -264,17 +351,32 @@ class Shell(AppTest):
 
     async def test_an_unexpected_exception_does_not_crash(self):
         backend = Fake()
-        backend.answers.update(status=RuntimeError("odd"), engine=RuntimeError("worse"))
-        _, app, _ = await self.start(backend)
+        good = dict(backend.answers)
+        backend.answers.update(status=RuntimeError("odd"), open=KeyError("binary"),
+                               engine=RuntimeError("worse"))
+        _, app, pilot = await self.start(backend)
         self.assertTrue(app.is_running)
         self.assertIn("ERROR: odd", self.part(app, "status", ".error"))
-        self.assertIn("engine: unavailable", self.painted(app))
+        shown = self.painted(app)
+        self.assertIn("engine: unavailable", shown)
+        self.assertIn("ERROR: worse", shown)
+        await self.press(pilot, "2")
+        self.assertIn("ERROR: 'binary'", self.part(app, "escalations", ".error"))
+        app.refresh_all()  # nor on a later read
+        await self.settle(pilot)
+        self.assertTrue(app.is_running)
+        backend.answers.update(good)
+        app.refresh_all()
+        await self.press(pilot, "1")
+        self.assertEqual(self.part(app, "status", ".error"), "")
+        self.assertEqual(len(self.rows(app, "status")), 3)
+        self.assertIn("engine: claude", self.painted(app))
 
     async def test_a_slow_read_neither_blocks_the_ui_nor_doubles(self):
         backend = Fake()
         backend.gate = threading.Event()
         self.addCleanup(backend.gate.set)
-        app = tui_app.CompanyApp(backend, 3600)
+        app = make_app(backend, found=(*SHELL_SCREENS, PEER))
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             self.assertIn("Loading…", self.part(app, "status", ".state"))
@@ -283,23 +385,27 @@ class Shell(AppTest):
             await pilot.press("2")
             await pilot.pause()
             self.assertEqual(app.query_one(ContentSwitcher).current, "screen-escalations")
-            self.assertNotIn("status", backend.reads)
+            self.assertNotIn("status", backend.reads)  # none has answered yet
             backend.gate.set()
             await self.settle(pilot)
-            self.assertEqual(backend.reads.count("status"), 1)
+            self.assertEqual(backend.screen_reads["status", "status"], 1)
+            self.assertEqual(backend.screen_reads["peer", "status"], 1)
             self.assertEqual(len(self.rows(app, "status")), 3)
 
     async def test_refreshes_on_the_interval_only_what_is_on_show(self):
-        backend, _, pilot = await self.start(refresh_s=0.1)
-        before = {name: backend.reads.count(name) for name in ("status", "engine", "open")}
+        backend, _, pilot = await self.start(refresh_s=0.1, found=(*SHELL_SCREENS, PEER))
+        before = backend.screen_reads.copy()
+        engine_reads = backend.reads.count("engine")
         for _ in range(100):
             await asyncio.sleep(0.05)
             await pilot.pause()
-            if backend.reads.count("status") >= before["status"] + 2:
+            if backend.screen_reads["status", "status"] >= before["status", "status"] + 2:
                 break
-        self.assertGreaterEqual(backend.reads.count("status"), before["status"] + 2)
-        self.assertGreater(backend.reads.count("engine"), before["engine"])
-        self.assertEqual(backend.reads.count("open"), before["open"])
+        self.assertGreaterEqual(backend.screen_reads["status", "status"],
+                                before["status", "status"] + 2)
+        self.assertGreater(backend.reads.count("engine"), engine_reads)
+        for hidden in (("escalations", "escalations"), ("peer", "status")):
+            self.assertEqual(backend.screen_reads[hidden], before[hidden], hidden)
 
 
 class Legibility(AppTest):
@@ -519,7 +625,7 @@ class Escalations(AppTest):
                                  "company resolve ESC-001 --resolution 'go with beta'")
                 self.assertIn(app.screen.command, self.painted(app))
                 self.assertEqual(backend.executed, [])
-                reads = backend.reads.count("open")
+                reads = backend.screen_reads["escalations", "escalations"]
                 if how == "y":
                     await self.press(pilot, "y")
                 else:
@@ -528,7 +634,7 @@ class Escalations(AppTest):
                 self.assertEqual(backend.executed, [argv])
                 self.assertEqual(len(app.screen_stack), 1)
                 self.assertEqual(self.part(app, "escalations", ".outcome"), "Resolved ESC-001.")
-                self.assertGreater(backend.reads.count("open"), reads)
+                self.assertGreater(backend.screen_reads["escalations", "escalations"], reads)
 
     async def test_every_way_of_cancelling_executes_nothing(self):
         # "enter": Cancel holds the focus, so a repeated Enter cancels.
