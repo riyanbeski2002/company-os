@@ -13,6 +13,26 @@
 # max_classification. Otherwise the launch is refused with an escalation; it
 # never falls back to another provider.
 #
+# A free-tier provider (`free_tier: true`: a free endpoint that may log and
+# train on what it sees) must be third_party and sets no max_classification.
+# It has no ceiling; each repo consents instead, by typing `yes` to
+# `company consent free-tier` (a PM-signed FREE_TIER_CONSENT that names the
+# notice it read; `--revoke` withdraws it). A changed notice needs fresh
+# consent. Without it the launch is refused.
+#
+# Which file is read: the repo's .company/config/providers.yaml, else the
+# machine's ($COMPANY_HOME or ~/.company)/config/providers.yaml, else this one.
+# A key may also live in the machine's credentials.env (KEY=VALUE, mode 0600)
+# when it isn't exported in the launching shell. It is read only for a provider
+# the machine's providers.yaml declares with the same key_ref and base_url (as
+# written), never on a repo file's say-so.
+#
+# The machine's machine.yaml can register a local FreeLLMAPI gateway
+# (`freellmapi: {url: ...}`), after which any provider pointing at that port on
+# this machine (any loopback or 0.0.0.0 spelling) must declare free_tier.
+#
+# `company consent free-tier` is typed at a terminal: piped input is refused.
+#
 # The harness must declare how a provider reaches its worker (`provider_env`
 # in harness.yaml). Today only `claude` does.
 
@@ -36,3 +56,10 @@ providers: {}
   #   trust: local
   #   max_classification: SECRET
   #   base_url: http://127.0.0.1:1234
+  #
+  # freellmapi:
+  #   auth: env
+  #   key_ref: FREELLMAPI_API_KEY
+  #   trust: third_party
+  #   free_tier: true
+  #   base_url: http://127.0.0.1:3001/v1

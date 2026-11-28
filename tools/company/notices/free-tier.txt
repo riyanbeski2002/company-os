@@ -1,0 +1,18 @@
+FREE-TIER MODELS AND YOUR CODE
+
+A free-tier provider is a free model endpoint (for example one served through
+FreeLLMAPI). Free services are paid for with your data:
+
+  * They may log your prompts and use them to train models.
+  * For this repo, the prompts are its source code and its task text.
+  * FreeLLMAPI's own README says it is for personal experimentation only, not
+    production. Do not use it for code you would not post publicly.
+  * Each underlying provider's own terms apply, and some of them forbid this
+    use. Read FreeLLMAPI's terms-of-service review of them before you agree:
+    https://github.com/tashfeenahmed/freellmapi
+
+Consent is per repo: agreeing here covers this repo and this provider only. It
+lasts until you withdraw it, or until this notice changes (you will be asked
+again). To withdraw it, run:
+
+  company consent free-tier --revoke

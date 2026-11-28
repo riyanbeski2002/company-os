@@ -119,6 +119,10 @@ EVENTS = {
     "TICK_RAN",
     # A worker-spooled event the launcher refused to append.
     "OUTBOX_REJECTED",
+    # A human's typed agreement that free-tier providers may receive this
+    # repo's code (data: provider, granted, notice_sha256). PM-signed, so only
+    # `company consent free-tier` can make one that counts.
+    "FREE_TIER_CONSENT",
 }
 
 # Events asserting a fact must carry machine-checkable evidence (D6). An event
