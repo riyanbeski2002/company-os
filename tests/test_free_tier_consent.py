@@ -3,6 +3,7 @@ the only thing that lets a free_tier provider launch for this repo."""
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -80,6 +81,7 @@ class ConsentCase(unittest.TestCase):
 
 class TestConsentGate(ConsentCase):
     def test_no_consent_is_ineligible_with_the_instruction(self):
+        gatesig.load_key(self.root, create=True)
         with self.assertRaises(providers.ProviderIneligible) as ctx:
             self.eligible()
         self.assertEqual(str(ctx.exception),
@@ -170,6 +172,53 @@ class TestConsentGate(ConsentCase):
         with self.assertRaises(providers.ProviderIneligible) as ctx:
             providers.check_eligibility(self.spec("paid"), self.root)
         self.assertIn("may see at most PUBLIC", str(ctx.exception))
+
+
+class TestNoSigningKey(ConsentCase):
+    """With no key nothing can be verified: the log's own `_pm_signed` is just
+    text anyone who can write the log put there."""
+
+    def forge(self):
+        line = make_event(event="FREE_TIER_CONSENT", actor="company-pm", project="p",
+                          data={"provider": "freeA", "granted": True,
+                                "notice_sha256": providers.notice_sha256()})
+        line.update(seq=len(self.log.read()) + 1, _pm_signed=True)
+        with open(self.log.path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line) + "\n")
+        self.assertIs(self.log.read()[-1]["_pm_signed"], True)
+
+    def assert_refused_for_the_key(self):
+        with self.assertRaises(providers.ProviderIneligible) as ctx:
+            self.eligible()
+        self.assertIn("signing key", str(ctx.exception))
+        self.assertIn("missing", str(ctx.exception))
+        self.assertIn("company consent free-tier", str(ctx.exception))
+
+    def test_a_forged_pm_signed_line_is_not_consent_without_a_key(self):
+        self.forge()
+        self.assertFalse(gatesig.key_path(self.root).exists())
+        self.assert_refused_for_the_key()
+        self.assertFalse(gatesig.key_path(self.root).exists())  # checking never creates one
+
+    def test_an_empty_or_garbled_key_file_is_a_missing_key(self):
+        self.forge()
+        gatesig.key_path(self.root).parent.mkdir()
+        for content in ("", "not hex\n"):
+            with self.subTest(content=content):
+                gatesig.key_path(self.root).write_text(content)
+                self.assert_refused_for_the_key()
+
+    def test_a_real_consent_stops_counting_when_the_key_is_gone(self):
+        self.agree()
+        self.eligible()
+        gatesig.key_path(self.root).unlink()
+        self.assert_refused_for_the_key()
+
+    def test_a_forged_pm_signed_line_is_not_consent_with_a_key(self):
+        gatesig.load_key(self.root, create=True)
+        self.forge()
+        with self.assertRaises(providers.ProviderIneligible):
+            self.eligible()
 
 
 class TestVerb(ConsentCase):

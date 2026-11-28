@@ -163,6 +163,36 @@ class TestGatewayRegistered(TrustCase):
         providers.validate(cfg(mine={**BYO, "base_url": "http://127.0.0.1:3001/v1"}))
 
 
+class TestBrokenMachineYaml(TrustCase):
+    """A caller that catches ProviderError never sees a raw traceback."""
+
+    def check(self, content: bytes, expected: str):
+        (self.home / "machine.yaml").write_bytes(content)
+        with self.assertRaises(providers.ProviderError) as ctx:
+            providers.validate(cfg(mine={**BYO, "base_url": "http://127.0.0.1:3001/v1"}))
+        self.assertIn(str(self.home / "machine.yaml"), str(ctx.exception))
+        self.assertIn(expected, str(ctx.exception))
+
+    def test_an_unreadable_machine_yaml_is_a_provider_error(self):
+        for content, expected in ((b"a: [unclosed\n", "cannot read"),
+                                  (b"\xff\xfe\x00bad", "cannot read"),
+                                  (b"d: 2026-13-45\n", "cannot read"),
+                                  (b"- a\n", "must hold a mapping")):
+            with self.subTest(content=content):
+                self.check(content, expected)
+
+    def test_a_non_mapping_freellmapi_is_a_provider_error(self):
+        for value in (b"http://127.0.0.1:3001/v1", b"[a]", b"3001", b"''", b"false"):
+            with self.subTest(value=value):
+                self.check(b"freellmapi: " + value + b"\n", "freellmapi must be a mapping")
+
+    def test_an_empty_freellmapi_registers_no_gateway(self):
+        for content in ("freellmapi:\n", "freellmapi: {}\n"):
+            with self.subTest(content=content):
+                (self.home / "machine.yaml").write_text(content)
+                providers.validate(cfg(mine={**BYO, "base_url": "http://127.0.0.1:3001/v1"}))
+
+
 class TestCredentialsFallback(TrustCase):
     CARRY = {"_name": "h", "provider_env": {"key": "H_TOKEN", "base_url": "H_URL"}}
     SPEC = {**BYO, "_name": "byo"}
