@@ -40,6 +40,8 @@ Owner: **PM** = company-pm does it; **Riyan** = only Riyan can; **Sonnet/Opus** 
 | W-72 | Gate packets embedded an uncapped `git diff --stat` when the patch was too big; a branch carrying merged dependencies pushed TA-08's re-gate packet past 3500 tokens | Bug | **DONE 27 Nov** (61e90bc): stat capped at 40 files plus the summary | — | PM |
 | W-73 | A gate that runs unittest directly (not tools/test.sh) spools the guard tests' fake BRANCH_GUARD_BLOCKED events through its outbox, and ingest accepts them (TA-05 security re-gate: 31 fake events, seq 2361-2391) | Bug | Open | Tests never log guard events when COMPANY_OUTBOX is set; gates told to use tools/test.sh | PM |
 | W-74 | `company integrate` does not bring the integration branch up to main first: after main moved on, a task branch that merged main was refused for main's own files (Phase A, 28 Nov) | Bug | Open | Fast-forward integration to main when it is an ancestor, before the ownership check + test | PM |
+| W-75 | Phase C: tests.test_tui_app Shell.test_refreshes_on_the_interval_only_what_is_on_show raised once under load (worker queried '#header' after teardown, NoMatches); 3/3 alone and 2/2 full TUI runs green after | Bug (flaky test) | Open | Guard the refresh worker against a torn-down app (exit early when the app is closing) + test | PM |
+| W-76 | tools/test.sh (pre-commit, verify, integrate) runs on system python3, which has no textual (PEP 668), so ~100 TUI tests are skipped: a green suite says nothing about the TUI, including at integration (Phase C gate finding) | Bug | Open | test.sh also runs tests.test_tui_* under <machine home>/tui-venv when it exists and is ready, and fails on their failures | PM |
 
 ### Terminal app (ESC-028/029/031; plan `docs/terminal-app/BUILD-PLAN.md`, spec `docs/terminal-app/spec.json`)
 
@@ -66,10 +68,10 @@ licence PolyForm Noncommercial 1.0.0 + commercial on request + "no responsibilit
 | W-24 | TB-03 PowerShell installer | Build | Not started | — | Sonnet |
 | W-25 | TB-04 Windows CI job + test portability markers | Build | Not started | **needs Windows machine + OK to push a CI branch (ESC-031 Q9)** | Sonnet → Riyan |
 | W-26 | Phase B end gate | Gate | Not started | — | Sonnet |
-| W-27 | TC-01 TUI backend over the CLI + `company tui` | Build | Not started | after Phase B | Sonnet |
-| W-28 | TC-02 TUI shell: Status + Escalations screens (Textual) | Build | Not started | — | Sonnet |
-| W-29 | TC-03 TUI Setup + Launch screens | Build | Not started | — | Sonnet |
-| W-30 | Phase C end gate | Gate | Not started | — | Sonnet |
+| W-27 | TC-01 TUI backend over the CLI + `company tui` | Build | **DONE 28 Nov**: integrated fc94e38; security, code review and QA passed | — | Sonnet |
+| W-28 | TC-02 TUI shell: Status + Escalations screens (Textual) | Build | **DONE 28 Nov**: integrated 9bdf847; security, code review and QA passed | — | Sonnet |
+| W-29 | TC-03 TUI Setup + Launch screens | Build | **DONE 28 Nov**: integrated 889a351; security, code review and QA passed | — | Sonnet |
+| W-30 | Phase C end gate | Gate | **DONE 28 Nov**: all 3 gates passed on TC-01..03 (TC-03 re-gated at f9656f1); main 889a351, baseline green under seatbelt | — | Sonnet |
 | W-31 | README install section for the new setup (old T-117) | Docs | **DONE 28 Nov**: on main 94227f0 (Phase A integrated; all three gates passed, failed gates re-viewed by Opus) | with TA-08 | Sonnet |
 | W-32 | Legal review of the licence and terms before the first public release (ESC-029) | Legal | Not started | before any public release | Riyan |
 
@@ -77,7 +79,7 @@ licence PolyForm Noncommercial 1.0.0 + commercial on request + "no responsibilit
 
 | ID | Item | Kind | State | Next step | Owner |
 |---|---|---|---|---|---|
-| W-40 | Push `main` to GitHub (79 commits ahead) | Approval | Script ready (PM push was denied): `bash ~/archive/company-os/push-main.sh`; unpushed commits checked clean | Say "push": PM switches to riyanbeski2002, pushes, switches back to riyan-hv | Riyan |
+| W-40 | Push `main` to GitHub (79 commits ahead) | Approval | **DONE 28 Nov**: Riyan pushed main to riyanbeski2002 (4161a5e..7f1c992, 143 commits); active account back to riyan-hv | Say "push": PM switches to riyanbeski2002, pushes, switches back to riyan-hv | Riyan |
 | W-41 | ESC-031: commercial-licence contact; Gemini PM role file location; Windows machine + CI push OK; OpenCode vs goose default (recommend goose) | Decision | Open | `company resolve ESC-031 --resolution "..."` | Riyan |
 | W-42 | ESC-019 is implemented by RF-06 (integrate/baseline run sandboxed) | Approval | **DONE 27 Nov**: resolved by the PM on Riyan's 'complete all pending' | `company resolve ESC-019 --resolution "fixed by RF-06 (662d519)"` | Riyan |
 | W-43 | ESC-005 (HyperVerge pen_test campaign) | Risk | Open; **standing instruction: leave alone** | — | Riyan |
