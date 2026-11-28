@@ -289,12 +289,13 @@ class TestCodex(Base):
     def test_replaces_a_stale_block_in_place(self):
         self.codex_dir.mkdir()
         agents_md = self.codex_dir / "AGENTS.md"
-        agents_md.write_text("head\n<!-- company-os:start -->\nold\n<!-- company-os:end -->\ntail\n")
+        stale = "STALE-BLOCK-7f3a"  # not "old": that is inside /var/folders/ temp paths
+        agents_md.write_text(f"head\n<!-- company-os:start -->\n{stale}\n<!-- company-os:end -->\ntail\n")
         self.assertIn("pointer updated", self.wire("codex")[0])
         text = agents_md.read_text()
         self.assertTrue(text.startswith("head\n<!-- company-os:start -->\n# Company OS"))
         self.assertTrue(text.endswith("<!-- company-os:end -->\ntail\n"))
-        self.assertNotIn("old", text)
+        self.assertNotIn(stale, text)
 
     def test_default_dir_is_dot_codex_under_home(self):
         del os.environ["CODEX_HOME"]

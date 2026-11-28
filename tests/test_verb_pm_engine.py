@@ -315,7 +315,9 @@ class TestEngineStatus(Base):
 
     def test_network_confinement_is_what_the_wrapper_enforces(self):
         self.route_gateway()
-        for backend, confined in (("seatbelt", True), ("bwrap", False), ("none", False)):
+        # bwrap always runs the worker in its own network namespace (TA-05,
+        # e13e626): only an `inherit` policy leaves it unconfined.
+        for backend, confined in (("seatbelt", True), ("bwrap", True), ("none", False)):
             with mock.patch.object(sandboxrun, "mode", return_value=backend):
                 data, _ = self.status("opencode")
             self.assertEqual(data["sandbox"]["network_confined"], confined, backend)
