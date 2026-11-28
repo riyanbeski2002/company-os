@@ -1,2 +1,2 @@
 # For `company tui` only; the rest of Company OS does not need it.
-textual==8.0.0
+textual==8.2.8
