@@ -270,15 +270,18 @@ harnesses:
   # reached the model through COMPANY_PROVIDER_KEY (P7). It is still not
   # launchable: `guards: rendered` needs `guards_verified`, which Riyan records
   # only after `company harnesses --smoke opencode` passes
-  # (docs/terminal-app/smoke/TA-05.md).
+  # (docs/terminal-app/smoke/TA-05.md). The line recorded on 2026-11-27 was
+  # removed with the sandbox it smoked: the gates changed the guard layer.
   #
   # Guards: opencode has no blocking pre-tool hook (none found on 2.2.2), so
   # `rendered` — worker.py writes the policy into a per-launch opencode.json
   # (opencode_config.py) and wraps the whole CLI in company-os's OS sandbox
   # (`outer_sandbox`). The sandbox is not optional: the first probe run leaked
-  # its canary through the shell tool past a denied read tool, so secrets are
-  # denied at the OS read layer too. Neither layer is hooks/policy.py: see
-  # docs/HARNESS-AGNOSTIC-MIGRATION.md §4.6 for what `rendered` does not give.
+  # its canary through the shell tool past a denied read tool, so the secret
+  # files in both checkouts (pathrules.SECRET_GLOBS, as they are at launch) and
+  # the user's credential stores are denied at the OS layer too. Neither layer
+  # is hooks/policy.py: see docs/HARNESS-AGNOSTIC-MIGRATION.md §4.6 for what
+  # `rendered` does not give.
   opencode:
     binary: opencode
     verified_with: "opencode 2.2.2"
@@ -286,8 +289,11 @@ harnesses:
     # No `--agent` persona loader is wired: the persona travels in the packet.
     native_agent_loading: false
     guards: rendered
-    guards_verified: "2026-11-27 opencode 2.2.2"
     outer_sandbox: true
+    # A project's own opencode config loads after the rendered one and would
+    # override it. The launcher disables project config (worker._OPENCODE_ENV);
+    # this refuses a tree that ships one anyway.
+    refuse_project_paths: [opencode.json, opencode.jsonc, .opencode]
     # OpenCode has no first-party login: every role it serves names a provider
     # (providers.py native_problems refuses `native`).
     native_trust: none
@@ -366,6 +372,22 @@ harnesses:
       - GH_TOKEN
       - GITHUB_TOKEN
       - GIT_ASKPASS
+      # Addresses of control sockets, which run commands outside the sandbox.
+      # The sandbox is what blocks them; this stops advertising them.
+      - TMUX
+      - TMUX_PANE
+      - TMUX_TMPDIR
+      - STY
+      - DBUS_SESSION_BUS_ADDRESS
+      - DBUS_SYSTEM_BUS_ADDRESS
+      - WSL_INTEROP
+      - WSL_DISTRO_NAME
+      - WSLENV
+      - DOCKER_HOST
+      - XDG_RUNTIME_DIR
+      - WAYLAND_DISPLAY
+      - PULSE_SERVER
+      - PIPEWIRE_REMOTE
     # Capability states from the probe, not from memory; UNKNOWN where it did
     # not exercise the feature.
     capabilities:
