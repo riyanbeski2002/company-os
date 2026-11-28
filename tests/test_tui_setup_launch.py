@@ -1,6 +1,7 @@
-"""TC-03: the TUI's Setup and Launch screens, each hosted in a minimal app over
-a fake backend: nothing runs and nothing launches. Skipped only when textual is
-absent; run them with the tui-venv's python when python3 has none."""
+"""TC-03: the TUI's Setup and Launch screens, each hosted in a minimal app and
+then inside tui.app's CompanyApp, over a fake backend: nothing runs and nothing
+launches. Skipped only when textual is absent; run them with the tui-venv's
+python when python3 has none."""
 
 import copy
 import importlib.util
@@ -20,6 +21,7 @@ if HAS_TEXTUAL:
     from textual.widgets import Button, ContentSwitcher, DataTable, Input, Static
 
     from tui import screens
+    from tui.app import CompanyApp
     from tui.screens import launch, setup
 
 WHY = "launched from company tui"
@@ -502,6 +504,330 @@ class Launch(unittest.IsolatedAsyncioTestCase):
             await pilot.press("escape")
             await settle(pilot)
         self.assertEqual(fake.executed, [])
+
+
+# What a worker, a repo or a command can put in a string: an OSC 52 clipboard
+# write, a screen clear, newlines posing as sheet lines and a bidi override.
+HOSTILE = "x\x1b]52;c;aGk=\x07\x1b[2J\nrole: qa\ncommand: company status‮\r\x9b"
+RAW = ("\x1b", "\x07", "\r", "\x9b", "‮")
+
+
+class Hostile(Fake):
+    """Every string that is not an argv value carries HOSTILE."""
+
+    def __init__(self):
+        engine, providers = routed()
+        name = "evil" + HOSTILE
+        engine.update(engine="claude" + HOSTILE, version=HOSTILE, binary=HOSTILE,
+                      guards=HOSTILE, launchable=False, reasons=[HOSTILE],
+                      eligibility=HOSTILE,
+                      sandbox={"mode": HOSTILE, "network_confined": True},
+                      provider={"name": name, "trust": HOSTILE, "key_set": False},
+                      freellmapi={"url": HOSTILE, "ok": False, "error": HOSTILE})
+        providers = {"default": name, "roles": {}, "providers": {name: {
+            "auth": "env", "trust": HOSTILE, "max_classification": HOSTILE,
+            "free_tier": None, "key_ref": HOSTILE, "key_set": False}}}
+        super().__init__(engine, providers, tasks=[task("TC-07", title=HOSTILE)])
+
+    def harnesses(self):
+        return {**super().harnesses(), "default": HOSTILE, "harnesses": {
+            HOSTILE: {"launchable": False, "reasons": [HOSTILE]}}}
+
+    def execute(self, argv):
+        self.executed.append(argv)
+        return {"exit_code": 1, "stdout": f"out {HOSTILE}\n", "stderr": f"err {HOSTILE}"}
+
+    def onboard(self):
+        return {"argv": ["onboard"], "confirm_text": f"Onboard {HOSTILE}"}
+
+
+class Obedient(Hostile):
+    """Hostile title and output, with nothing against the launch."""
+
+    def __init__(self):
+        super().__init__()
+        self.engine_data = engine_status()
+        self.providers = {"default": "native", "roles": {}, "providers": {}}
+
+    def harnesses(self):
+        return Fake.harnesses(self)
+
+    def run_task(self, task_id, role, why):
+        return {**super().run_task(task_id, role, why), "confirm_text": HOSTILE}
+
+
+def painted(app) -> str:
+    """The terminal's text, as drawn."""
+    return "\n".join("".join(segment.text for segment in strip)
+                     for strip in app.screen._compositor.render_strips())
+
+
+@unittest.skipUnless(HAS_TEXTUAL, "textual is not installed")
+class HostileText(unittest.IsolatedAsyncioTestCase):
+    def assertInert(self, pilot, *texts):
+        for text in (*texts, painted(pilot.app).replace("\n", "")):
+            for char in RAW:
+                self.assertNotIn(char, text)
+
+    def assertOneLinePerFact(self, sheet):
+        rows = sheet.splitlines()
+        for label in ("role:", "harness:", "provider:", "sandbox:", "command:", "title:"):
+            self.assertEqual(sum(r.startswith(label) for r in rows), 1, (label, sheet))
+
+    async def test_task_title_and_command_output_in_launch(self):
+        fake = Obedient()
+        async with host(launch.LaunchView, fake).run_test(size=(80, 24)) as pilot:
+            await settle(pilot)
+            cells = [str(c) for c in pilot.app.query_one(DataTable).get_row_at(0)]
+            self.assertIn("\\x1b]52", cells[3])
+            self.assertNotIn("\n", cells[3])
+            self.assertInert(pilot, *cells)
+            await pilot.press("enter")
+            await settle(pilot)
+            sheet = text_of(pilot.app.screen, "#sheet-text")
+            self.assertInert(pilot, sheet)
+            facts = sheet.split(launch.clean(HOSTILE))[0]  # above the confirm text
+            self.assertOneLinePerFact(facts)
+            self.assertIn("role: backend-engineer", facts)
+            self.assertIn("\\u202e", facts)
+            await pilot.press(*"TC-07", "enter")
+            await settle(pilot)
+            result = text_of(pilot.app, "#launch-result")
+            self.assertIn("out x\\x1b]52", result)
+            self.assertIn("err x\\x1b]52", result)
+            self.assertInert(pilot, result)
+        self.assertEqual(fake.executed, [RUN_ARGV])  # what runs is unchanged
+
+    async def test_routing_names_and_reasons_in_a_refused_sheet(self):
+        fake = Hostile()
+        async with host(launch.LaunchView, fake).run_test(size=(80, 24)) as pilot:
+            await settle(pilot)
+            await pilot.press("enter")
+            await settle(pilot)
+            sheet = text_of(pilot.app.screen, "#sheet-text")
+            self.assertInert(pilot, sheet)
+            self.assertOneLinePerFact(sheet)
+            refusals = sheet.split("LAUNCH NOT OFFERED:\n")[1].splitlines()
+            self.assertTrue(all(r.startswith("- ") for r in refusals), refusals)
+
+    async def test_report_command_output_and_confirm_text_in_setup(self):
+        fake = Hostile()
+        async with host(setup.SetupView, fake).run_test(size=(80, 24)) as pilot:
+            await settle(pilot)
+            shown = text_of(pilot.app, "#setup-report")
+            self.assertIn("engine: claudex\\x1b]52", shown)
+            self.assertInert(pilot, shown)
+            self.assertFalse([r for r in shown.splitlines()
+                              if r.startswith(("role:", "command:"))])
+            await pilot.press("o")
+            await pilot.pause()
+            confirm = text_of(pilot.app.screen, "#confirm-text")
+            self.assertIn("\\x1b]52", confirm)
+            self.assertInert(pilot, confirm)
+            await pilot.click("#confirm")
+            await settle(pilot)
+            result = text_of(pilot.app, "#setup-result")
+            self.assertIn("out x\\x1b]52", result)
+            self.assertIn("err x\\x1b]52", result)
+            self.assertInert(pilot, result)
+        self.assertEqual(fake.executed, [["onboard"]])
+
+    async def test_errors_from_reads_and_execute(self):
+        class Broken(Fake):
+            def execute(self, argv):
+                raise RuntimeError(HOSTILE)
+
+        fake = Broken()
+        async with host(launch.LaunchView, fake).run_test() as pilot:
+            await settle(pilot)
+            await pilot.press("enter")
+            await settle(pilot)
+            await pilot.press(*"TC-07", "enter")
+            await settle(pilot)
+            result = text_of(pilot.app, "#launch-result")
+            self.assertIn("gave no result: RuntimeError: x\\x1b", result)
+            self.assertInert(pilot, result)
+            fake.errors["status"] = HOSTILE
+            await pilot.press("ctrl+r")
+            await settle(pilot)
+            self.assertInert(pilot, text_of(pilot.app, "#launch-list"))
+
+    async def test_an_argv_that_cannot_be_shown_exactly_is_not_offered(self):
+        for bad in ("TC\n07", "TC\x1b07", "TC  07", "TC-07 "):
+            with self.subTest(bad=bad):
+                shown = launch.plan(Fake(), {"kind": "task", "id": bad,
+                                             "role": "backend-engineer", "title": ""})
+                self.assertIsNone(shown["argv"])
+                self.assertIn("cannot be shown exactly", " ".join(shown["reasons"]))
+
+
+class Raising(Fake):
+    """Every backend call raises something that is not a CLIError."""
+
+    def _boom(self, *args):
+        raise RuntimeError("odd failure")
+
+    engine = status = harnesses = run_task = gate_group = onboard = execute = _boom
+
+
+PARTIAL_ENGINES = (
+    {}, {"engine": "claude"}, {"sandbox": None, "provider": None, "freellmapi": {}},
+    {"engine": "claude", "sandbox": {"mode": "outer"},
+     "provider": {"name": "native", "trust": "first_party", "key_set": None},
+     "eligibility": NATIVE},
+    {"provider": {"key_set": False}, "freellmapi": {"url": "http://127.0.0.1:3001"},
+     "launchable": False, "reasons": None, "sandbox": {"network_confined": "?"}},
+    [], None)
+
+
+@unittest.skipUnless(HAS_TEXTUAL, "textual is not installed")
+class InTheRealApp(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def app(fake):
+        fake.cwd = "/repo/demo"
+        fake.escalations = lambda which="open": {"escalations": []}
+        return CompanyApp(fake, refresh_s=3600)
+
+    async def show(self, pilot, key):
+        index = [s["key"] for s in pilot.app.found].index(key)
+        pilot.app.action_show(index)
+        await settle(pilot)
+        return pilot.app.query_one(f"#screen-{key}")
+
+    async def test_every_backend_call_raising_leaves_the_app_up(self):
+        async with self.app(Raising()).run_test(size=(80, 24)) as pilot:
+            await settle(pilot)
+            await self.show(pilot, "setup")
+            self.assertIn("[FAIL] engine status: RuntimeError: odd failure",
+                          text_of(pilot.app, "#setup-report"))
+            await pilot.press("o")
+            await settle(pilot)
+            self.assertIn("odd failure", text_of(pilot.app, "#setup-result"))
+            await self.show(pilot, "launch")
+            self.assertIn("[error] RuntimeError: odd failure",
+                          text_of(pilot.app, "#launch-list"))
+            pilot.app.refresh_all()
+            await settle(pilot)
+            self.assertTrue(pilot.app.is_running)
+
+    async def test_an_engine_that_raises_refuses_the_launch_inline(self):
+        class EngineDown(Fake):
+            def engine(self):
+                raise RuntimeError("odd failure")
+
+        fake = EngineDown()
+        async with self.app(fake).run_test(size=(80, 24)) as pilot:
+            await settle(pilot)
+            await self.show(pilot, "launch")
+            await pilot.press("enter")
+            await settle(pilot)
+            self.assertNotIsInstance(pilot.app.screen, launch.LaunchSheet)
+            self.assertIn("not launching TC-07: RuntimeError: odd failure",
+                          text_of(pilot.app, "#launch-result"))
+            await self.show(pilot, "setup")
+            self.assertIn("odd failure", text_of(pilot.app, "#setup-report"))
+            self.assertTrue(pilot.app.is_running)
+        self.assertEqual(fake.executed, [])
+
+    async def test_partial_engine_payloads_show_unknown_and_refuse(self):
+        for partial in PARTIAL_ENGINES:
+            with self.subTest(partial=partial):
+                fake = Fake()
+                fake.engine_data = partial
+                async with self.app(fake).run_test(size=(80, 24)) as pilot:
+                    await settle(pilot)
+                    await self.show(pilot, "setup")
+                    shown = text_of(pilot.app, "#setup-report")
+                    self.assertIn("unknown", shown)
+                    self.assertNotIn("engine status:", shown)  # a report, not an error
+                    self.assertIn("[note] version: unknown (binary unknown)", shown)
+                    await self.show(pilot, "launch")
+                    await pilot.press("enter")
+                    await settle(pilot)
+                    sheet = text_of(pilot.app.screen, "#sheet-text")
+                    self.assertIn("LAUNCH NOT OFFERED", sheet)
+                    self.assertIn("launchability unknown" if "launchable" not in
+                                  (partial or {}) else "cannot launch", sheet)
+                    await pilot.press("escape")
+                    await settle(pilot)
+                    self.assertTrue(pilot.app.is_running)
+                self.assertEqual(fake.executed, [])
+
+    async def test_partial_status_and_routing_payloads(self):
+        class NoTasks(Fake):
+            def status(self):
+                return {}
+
+        async with self.app(NoTasks()).run_test() as pilot:
+            await self.show(pilot, "launch")
+            self.assertIn("[error] KeyError: 'tasks'", text_of(pilot.app, "#launch-list"))
+        for routing in ({}, {"providers": {}}, {"providers": {"default": "x"}},
+                        {"harnesses": None, "providers": None}):
+            with self.subTest(routing=routing):
+                fake = Fake()
+                fake.harnesses = lambda routing=routing: routing
+                async with self.app(fake).run_test() as pilot:
+                    await self.show(pilot, "launch")
+                    await pilot.press("enter")
+                    await settle(pilot)
+                    sheet = text_of(pilot.app.screen, "#sheet-text")
+                    self.assertIn("LAUNCH NOT OFFERED", sheet)
+                    self.assertIn("repo not eligible", sheet)
+                    self.assertEqual(len(pilot.app.screen.query(Input)), 0)
+                self.assertEqual(fake.executed, [])
+
+    async def test_a_launch_confirmed_inside_the_app_runs_the_exact_argv(self):
+        fake = Fake()
+        async with self.app(fake).run_test(size=(80, 24)) as pilot:
+            await settle(pilot)
+            await self.show(pilot, "launch")
+            await pilot.press("enter")
+            await settle(pilot)
+            self.assertIn("command: company run TC-07", painted(pilot.app))
+            await pilot.press(*"TC-07", "enter")  # digits go to the input, not the app
+            await settle(pilot)
+            self.assertIn("exited 0", text_of(pilot.app, "#launch-result"))
+        self.assertEqual(fake.executed, [RUN_ARGV])
+
+
+@unittest.skipUnless(HAS_TEXTUAL, "textual is not installed")
+class Recheck(unittest.IsolatedAsyncioTestCase):
+    async def test_any_change_to_the_shown_sheet_stops_the_launch(self):
+        def sandbox(fake):
+            fake.engine_data["sandbox"] = {"mode": "none", "network_confined": False}
+
+        def provider(fake):
+            fake.providers = {"default": "local", "roles": {}, "providers": {"local": {
+                "auth": "none", "trust": "local", "max_classification": "SECRET"}}}
+
+        def harness(fake):
+            fake.harnesses = lambda: {
+                "default": "codex", "harnesses": {"codex": {"launchable": True}},
+                "providers": fake.providers}
+
+        def title(fake):
+            fake.tasks[0]["title"] = "something else"
+
+        def gone(fake):
+            fake.tasks[0]["status"] = "IN_PROGRESS"
+
+        for change, said in ((sandbox, "now sandbox: none"), (provider, "now provider: local"),
+                             (harness, "now harness: codex"), (title, "no longer lists"),
+                             (gone, "no longer lists")):
+            with self.subTest(change.__name__):
+                # routed so that eligibility still passes after each change
+                fake = Fake(*routed(ceiling="CONFIDENTIAL"))
+                async with host(launch.LaunchView, fake).run_test() as pilot:
+                    await settle(pilot)
+                    await pilot.press("enter")
+                    await settle(pilot)
+                    change(fake)
+                    await pilot.press(*"TC-07", "enter")
+                    await settle(pilot)
+                    result = text_of(pilot.app, "#launch-result")
+                    self.assertIn("nothing was launched, the checks changed", result)
+                    self.assertIn(said, result)
+                self.assertEqual(fake.executed, [])
 
 
 if __name__ == "__main__":

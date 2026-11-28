@@ -1,6 +1,7 @@
 # Phase C smoke runs: `company tui`
 
-Riyan runs these. The unit tests host each screen over a fake backend, so
+Riyan runs these. The unit tests drive the screens, alone and inside the app,
+over a fake backend, so
 **nothing below has been verified in a real terminal** until a row in Results is
 filled in. Step 9 launches a real worker and spends tokens or provider quota.
 
@@ -65,7 +66,7 @@ SPEC
 | 8 | Launch screen, Enter on `SMOKE-1`, type `smoke-1`, press Enter | The sheet shows role, harness, provider, sandbox, classification check and `company run SMOKE-1 --role backend-engineer --detach --why 'launched from company tui'`. The wrong case is refused: `nothing was launched`. `Esc`; `company status` shows no worker |
 | 9 | Enter on `SMOKE-1` again, type `SMOKE-1`, press Enter (**spends tokens**) | `exited 0`; within a minute `company status` shows `SMOKE-1` in progress, later ready, with `smoke ok` on its branch. If it fails instead, record the exact output |
 | 10 | Lock: see "A PM holds the lock" below, then Launch screen, Enter on a task | `LAUNCH NOT OFFERED:` names the holder; there is no input box; no `--take-over` is offered anywhere. `company status` shows no new worker |
-| 11 | With a sheet open and launchable, take the lock in a second terminal, then type the id | `nothing was launched, the checks changed:` and the holder |
+| 11 | With a sheet open and launchable, take the lock in a second terminal, then type the id | `nothing was launched, the checks changed:` and the holder. The same refusal follows any other change to what the sheet showed (title, harness, provider, sandbox) |
 | 12 | Free engine only (a repo with no consent yet): Setup, then a launch sheet | Both refuse on eligibility and show `company consent free-tier`; nothing in the app grants it. After typing consent in a terminal, `ctrl+r` clears it |
 
 ### After onboarding (step 6)
