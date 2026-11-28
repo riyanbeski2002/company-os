@@ -6,7 +6,7 @@
 > Done log with its commit. The event log `.company/events/events.jsonl` stays authoritative for task state; this
 > file summarises it. Sections 1–5 below the register are the 19 Nov history audit, kept for reference.
 
-**As of: 26 Nov 2026.** Live = `main` checked out in `/Users/User/dev/company-os` at eaa0922, **80 commits ahead of
+**As of: 28 Nov 2026.** Live = `main` checked out in `/Users/User/dev/company-os` at 94227f0 (terminal-app Phase A merged); previously eaa0922, **80 commits ahead of
 GitHub (unpushed)**. Full suite green (1529 tests at eaa0922).
 
 ## Work register (26 Nov 2026)
@@ -24,12 +24,22 @@ Owner: **PM** = company-pm does it; **Riyan** = only Riyan can; **Sonnet/Opus** 
 | W-05 | 61 fake actor-"unknown" BRANCH_GUARD_BLOCKED events in the live log (tests wrote to the real log before 7967714) | Data | **Won't fix (documented here)**: append-only log; they change no task state | — | PM |
 | W-06 | `tools/test.sh` used `mktemp -d`, which writes under /var/folders, denied inside a worker sandbox: the commit hook failed for every worker | Bug | **DONE 26 Nov**: scratch dir from Python's `tempfile` | — | PM |
 | W-07 | Workers can commit with `--no-verify` (TA-02 did, after W-06). Integrate still runs the full suite, so nothing unverified merges, but the hook should not be skippable by a worker | Guard | **DONE 26 Nov**: worker-only guard denies `commit --no-verify`/`-n`, `-c core.hooksPath`, `git config core.hooksPath`, and `--no-verify` on merge/rebase/am/cherry-pick/revert; engineer prompts say report blocked instead | Security-gate with Phase A (W-21) | PM |
-| W-08 | `.company/outbox/` (workers' spooled events, RF-09) was not gitignored: shows untracked, and `git add -A` would commit worker events | Bug | **DONE 26 Nov** for company-os and every new `init`. Already-onboarded repos (finos, resolve-os, …) need the line added | Add `.company/outbox/` to each onboarded repo's .gitignore (their call: writes into those repos) | PM → Riyan |
+| W-08 | `.company/outbox/` (workers' spooled events, RF-09) was not gitignored: shows untracked, and `git add -A` would commit worker events | Bug | **DONE 27 Nov**: company-os + init; `.company/outbox/` appended (uncommitted) to the .gitignore of 13 onboarded repos; resolve-os already had it; pm-1.1 links .company to ht-workspace | Each repo commits its own .gitignore | PM → Riyan |
 | W-60 | Guard false positives: the force-push and secret-read RULES match text inside quoted arguments (a `company run --why` describing the probe was blocked twice, 27 Nov). DB rules already judge per segment with quotes stripped | Guard | **DONE 27 Nov**: push and secret-read rules ignore matches wholly inside a quoted argument, unless the segment executes it (sh/bash -c, eval, python -c, ssh, sudo, piped into a shell, or $(...)/backticks inside double quotes) | Security-gate with Phase A (W-21) | PM |
 | W-61 | Free-tier findings (27 Nov, probe): Groq free TPM 7–8k vs ~20k tokens per opencode request (unusable); Gemini free = 20 requests/day per model and ~5/min, overloaded models return 503; model ids retire fast (llama-3.3-70b-versatile, gemini-2.5-flash gone for new users); opencode reports quota/overload as `provider.no-route` | Product | Open | Feed into TA-06/TA-07/TA-08: FreeLLMAPI rotation is the default, setup reads live `/models`, rate-limit errors are named and retried, setup warns free-only users about daily limits | PM |
 | W-62 | opencode resolves its project from `$PWD`, not the process cwd: every launcher must set PWD (lesson recorded) | Product | Open | TA-04/TA-05 acceptance criterion | PM |
 | W-63 | Secrets must be denied at the OS-sandbox read layer, whatever the harness: the first valid probe run leaked the .env canary through the shell tool | Security | Open | TA-02/TA-05: Seatbelt/bwrap deny-read of secret globs in worker worktrees | PM |
 | W-64 | Worktree-escape guard flags `python3 - <<EOF` edit scripts as 'shell write outside the worktree' (TA-05, 27 Nov: seq 1852, 1875) although they write relative paths inside the worktree; workers fall back to the Edit tool | Guard | Open | Reproduce from the logged commands, fix find_escape for heredoc bodies + tests | PM |
+| W-65 | `company tick --install-launchd --dry-run` still writes the plist | Bug | Open | Honour --dry-run + test | PM |
+| W-66 | `company tick` fails a whole repo on one event without `ts` (growfin: KeyError 'ts') | Bug | Open | Skip/report malformed events instead of crashing + test | PM |
+| W-67 | W-01's 'dependency worker still running' wait also blocks gate launches (TA-06 security re-run refused while TA-03 rebuilt, 27 Nov); gates review their own branch and should not wait | Bug | Open | Apply the live-worker wait to implementer roles only + test | PM |
+| W-68 | The commit-secret guard ignores `-m` messages but not a heredoc message (`git commit -F - <<EOF`): TA-01's message naming `Kit.env` was blocked as committing a secret (27 Nov) | Guard | Open | Strip heredoc bodies fed to `commit -F -` in _GitCommitSecret + tests | PM |
+| W-69 | W-07's hook-skip rule blocks reading the setting (`git config --get core.hooksPath`, TA-03 27 Nov); only setting it should be denied | Guard | Open | Allow --get/--get-all/--list reads + test | PM |
+| W-70 | (Opus TA-03 security re-review, low) A repo can re-declare a machine-declared free-tier endpoint (same key_ref + base_url) without `free_tier` and launch with no consent: check_eligibility reads only the repo's flag (providers.py:285, 326-353) | Security | Open | Inherit free_tier from the matching machine declaration + test | PM |
+| W-71 | Linux/WSL2 (bwrap) can't grant a single git ref: TA-05 grants the ref's parent dir `refs/heads/task/`, so an opencode worker could move another task's branch (never main). macOS is exact. Decided by PM 27 Nov: accept for Phase A | Security | Open | Per-task ref namespace (`refs/heads/task/<id>/...`) or launcher-side ref update after exit | PM |
+| W-72 | Gate packets embedded an uncapped `git diff --stat` when the patch was too big; a branch carrying merged dependencies pushed TA-08's re-gate packet past 3500 tokens | Bug | **DONE 27 Nov** (61e90bc): stat capped at 40 files plus the summary | — | PM |
+| W-73 | A gate that runs unittest directly (not tools/test.sh) spools the guard tests' fake BRANCH_GUARD_BLOCKED events through its outbox, and ingest accepts them (TA-05 security re-gate: 31 fake events, seq 2361-2391) | Bug | Open | Tests never log guard events when COMPANY_OUTBOX is set; gates told to use tools/test.sh | PM |
+| W-74 | `company integrate` does not bring the integration branch up to main first: after main moved on, a task branch that merged main was refused for main's own files (Phase A, 28 Nov) | Bug | Open | Fast-forward integration to main when it is an ancestor, before the ownership check + test | PM |
 
 ### Terminal app (ESC-028/029/031; plan `docs/terminal-app/BUILD-PLAN.md`, spec `docs/terminal-app/spec.json`)
 
@@ -42,15 +52,15 @@ licence PolyForm Noncommercial 1.0.0 + commercial on request + "no responsibilit
 | W-10 | Validate the 16-task spec against the new plan rules (`company plan --spec`: criteria required, no overwrite) | Plan | **DONE 26 Nov**: ok in a scratch root (16 tasks, 0 overlap, all have criteria, one gate group per phase). Staff Phase A only; B and C are planned when A lands, so their worktrees are cut from a current main | — | PM |
 | W-11 | Close INSTALL-1, PLATFORM-2, OPENCODE-GUARD-3 as superseded by this plan (approved by Riyan); stalled 150h+ | Cleanup | **DONE 26 Nov**: ABANDONED; INSTALL-1's staged work kept at `refs/company/checkpoints/INSTALL-1-20261126T173327Z-381000a627bb` | — | PM |
 | W-12 | TA-01 agent-CLI probe kit (opencode + goose: daemon, permission/hook, sandbox) | Build + run | **DONE 27 Nov**: probe PROCEED (opencode 2.2.2, --standalone, gemini-3.1-flash-lite; 4 probe-fix rounds: standalone, loopback+preflight, PWD+rate-limit retry, shell/OS env-read deny). Results in docs/terminal-app/opencode-probe-results.json. Run by the PM with Riyan's throwaway keys | — | Sonnet → Riyan |
-| W-13 | TA-02 OS sandbox for any argv (Seatbelt network modes, bubblewrap for Linux/WSL2) | Build | **Ready 26 Nov** (worker exited; awaits Phase A end gate) | — | Sonnet |
-| W-14 | TA-03 provider trust in code: per-repo FREE_TIER_CONSENT, machine config, 0600 credentials | Build | **Ready 26 Nov** (worker exited; awaits Phase A end gate) | — | Sonnet |
-| W-15 | TA-04 OpenCode output adapter + per-launch config renderer | Build | Staffed; **held for the probe result** (its stop rule needs `opencode-probe-results.json`) | after TA-01 | Sonnet |
-| W-16 | TA-05 OpenCode as a guarded worker harness | Build | Staffed 26 Nov, waiting on dependencies | after TA-02/03/04 | Sonnet |
-| W-17 | TA-06 FreeLLMAPI as a pinned localhost service; Linux/WSL2 tick schedulers | Build | **In progress 26 Nov** (launched after TA-03 exited) | after TA-03 | Sonnet |
-| W-18 | TA-07 engine wiring (Claude Code, OpenCode, Codex, agy), `company pm`, `company engine status`, honest protection table | Build | Staffed 26 Nov, waiting on dependencies | after TA-03/04/06 | Sonnet |
-| W-19 | TA-08 one setup command (macOS/Linux/WSL2): engine choice, prerequisites, terms, FreeLLMAPI, wiring, self-check, LICENSE | Build | Staffed 26 Nov, waiting on dependencies | after TA-07; **needs ESC-031** | Sonnet |
+| W-13 | TA-02 OS sandbox for any argv (Seatbelt network modes, bubblewrap for Linux/WSL2) | Build | **DONE 28 Nov**: on main 94227f0 (Phase A integrated; all three gates passed, failed gates re-viewed by Opus) | — | Sonnet |
+| W-14 | TA-03 provider trust in code: per-repo FREE_TIER_CONSENT, machine config, 0600 credentials | Build | **DONE 28 Nov**: on main 94227f0 (Phase A integrated; all three gates passed, failed gates re-viewed by Opus) | — | Sonnet |
+| W-15 | TA-04 OpenCode output adapter + per-launch config renderer | Build | **DONE 28 Nov**: on main 94227f0 (Phase A integrated; all three gates passed, failed gates re-viewed by Opus) | after TA-01 | Sonnet |
+| W-16 | TA-05 OpenCode as a guarded worker harness | Build | **DONE 28 Nov**: on main 94227f0 (Phase A integrated; all three gates passed, failed gates re-viewed by Opus) | after TA-02/03/04 | Sonnet |
+| W-17 | TA-06 FreeLLMAPI as a pinned localhost service; Linux/WSL2 tick schedulers | Build | **DONE 28 Nov**: on main 94227f0 (Phase A integrated; all three gates passed, failed gates re-viewed by Opus) | after TA-03 | Sonnet |
+| W-18 | TA-07 engine wiring (Claude Code, OpenCode, Codex, agy), `company pm`, `company engine status`, honest protection table | Build | **DONE 28 Nov**: on main 94227f0 (Phase A integrated; all three gates passed, failed gates re-viewed by Opus) | after TA-03/04/06 | Sonnet |
+| W-19 | TA-08 one setup command (macOS/Linux/WSL2): engine choice, prerequisites, terms, FreeLLMAPI, wiring, self-check, LICENSE | Build | **DONE 28 Nov**: on main 94227f0 (Phase A integrated; all three gates passed, failed gates re-viewed by Opus) | after TA-07; **needs ESC-031** | Sonnet |
 | W-20 | TA-09 goose harness (CONDITIONAL: only if the OpenCode probe fails) | Build | **Not needed** (opencode probe PROCEED, 27 Nov) | decided by W-12 result | Sonnet |
-| W-21 | Phase A end gate (code review + QA + security, one gate group) | Gate | Not started | after TA-08 | Sonnet (Opus re-view on fail) |
+| W-21 | Phase A end gate (code review + QA + security, one gate group) | Gate | **DONE 28 Nov**: on main 94227f0 (Phase A integrated; all three gates passed, failed gates re-viewed by Opus) | after TA-08 | Sonnet (Opus re-view on fail) |
 | W-22 | TB-01 portable OS primitives (locks, process trees, liveness, links) | Build | Not started | after Phase A | Sonnet |
 | W-23 | TB-02 native Windows launch policy | Build | Not started | — | Sonnet |
 | W-24 | TB-03 PowerShell installer | Build | Not started | — | Sonnet |
@@ -60,20 +70,20 @@ licence PolyForm Noncommercial 1.0.0 + commercial on request + "no responsibilit
 | W-28 | TC-02 TUI shell: Status + Escalations screens (Textual) | Build | Not started | — | Sonnet |
 | W-29 | TC-03 TUI Setup + Launch screens | Build | Not started | — | Sonnet |
 | W-30 | Phase C end gate | Gate | Not started | — | Sonnet |
-| W-31 | README install section for the new setup (old T-117) | Docs | Not started | with TA-08 | Sonnet |
+| W-31 | README install section for the new setup (old T-117) | Docs | **DONE 28 Nov**: on main 94227f0 (Phase A integrated; all three gates passed, failed gates re-viewed by Opus) | with TA-08 | Sonnet |
 | W-32 | Legal review of the licence and terms before the first public release (ESC-029) | Legal | Not started | before any public release | Riyan |
 
 ### Waiting on Riyan
 
 | ID | Item | Kind | State | Next step | Owner |
 |---|---|---|---|---|---|
-| W-40 | Push `main` to GitHub (79 commits ahead) | Approval | Waiting | Say "push": PM switches to riyanbeski2002, pushes, switches back to riyan-hv | Riyan |
+| W-40 | Push `main` to GitHub (79 commits ahead) | Approval | Script ready (PM push was denied): `bash ~/archive/company-os/push-main.sh`; unpushed commits checked clean | Say "push": PM switches to riyanbeski2002, pushes, switches back to riyan-hv | Riyan |
 | W-41 | ESC-031: commercial-licence contact; Gemini PM role file location; Windows machine + CI push OK; OpenCode vs goose default (recommend goose) | Decision | Open | `company resolve ESC-031 --resolution "..."` | Riyan |
-| W-42 | ESC-019 is implemented by RF-06 (integrate/baseline run sandboxed) | Approval | Open | `company resolve ESC-019 --resolution "fixed by RF-06 (662d519)"` | Riyan |
+| W-42 | ESC-019 is implemented by RF-06 (integrate/baseline run sandboxed) | Approval | **DONE 27 Nov**: resolved by the PM on Riyan's 'complete all pending' | `company resolve ESC-019 --resolution "fixed by RF-06 (662d519)"` | Riyan |
 | W-43 | ESC-005 (HyperVerge pen_test campaign) | Risk | Open; **standing instruction: leave alone** | — | Riyan |
-| W-44 | Purge secrets copied into old worktrees | Security | Script ready, dry-run only | `bash ~/archive/company-os/purge-worktree-secrets.sh --apply` | Riyan |
-| W-45 | 10 refused gate waivers (finos M5-P-G5A, M5-P-G6, M5-RULE-MONTH-EXCEPTION, M5-WP0, M5-WP0-TESTS, MIS-RULE-EFFECTIVE-DAY, UX-S1-BE; resolve-os FINBP-2, KW-1, SIGNIN-1) | Decision | Open | Recommend: waive at current tips | Riyan |
-| W-46 | Install the `company tick` launchd job (RF-20 built it; advisors/stall checks only run on demand until then) | Approval | Open | `company tick --install-launchd` | Riyan |
+| W-44 | Purge secrets copied into old worktrees | Security | **DONE 27 Nov**: 82 copied secret files removed (finos 76 .env, personal-fin 5 .env.local, trade-ai 1); re-run finds none | `bash ~/archive/company-os/purge-worktree-secrets.sh --apply` | Riyan |
+| W-45 | 10 refused gate waivers (finos M5-P-G5A, M5-P-G6, M5-RULE-MONTH-EXCEPTION, M5-WP0, M5-WP0-TESTS, MIS-RULE-EFFECTIVE-DAY, UX-S1-BE; resolve-os FINBP-2, KW-1, SIGNIN-1) | Decision | **Not waived (27 Nov)**: evidence shows real reds (M5-WP0 verify-all exit 1 twice) and unrun RLS/migration security tests; recommendation changed to re-running the gates with finos gate_services, owned by the finos PM | Recommend: waive at current tips | Riyan |
+| W-46 | Install the `company tick` launchd job (RF-20 built it; advisors/stall checks only run on demand until then) | Approval | **Plist written 27 Nov** (daily); loading it was denied to the PM: Riyan runs `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.company-os.tick.plist` | `company tick --install-launchd` | Riyan |
 
 ### Housekeeping
 
