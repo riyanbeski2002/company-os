@@ -3,8 +3,9 @@
 # or --dry-run to see every change first.
 #
 # This file only finds a new enough python3; tools/install/setup.py does the
-# rest: choose an engine, check prerequisites, accept the terms, set up the
-# provider, add `company` to PATH, wire the engine and check the result.
+# rest: choose an engine, check prerequisites, make the private Python venv
+# (PyYAML, Textual), accept the terms, set up the provider, add `company` to
+# PATH, wire the engine and check the result.
 #
 # For the claude engine the wiring (tools/install/engines/claude.py) is what
 # makes Company OS visible in every project:
@@ -17,10 +18,20 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
-  echo "Company OS needs python3 3.11 or newer. Install it, then run this again:" >&2
+# The private venv's python (tools/install/pyvenv.py) once setup has made it:
+# it may be newer than the system python3, which can be a fresh Mac's 3.9.
+venv="${COMPANY_HOME:-${HOME:-}/.company}/venv"
+python=python3
+if [[ -x "$venv/bin/python" && -f "$venv/.company-ready" ]]; then
+  python="$venv/bin/python"
+fi
+
+if ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
+  echo "Company OS needs python3 3.11 or newer (this one is $("$python" -V 2>&1 || echo missing))." >&2
+  echo "Install it, then run this again:" >&2
   if [[ "$(uname -s)" == Darwin ]]; then
-    echo "  brew install python@3.12" >&2
+    echo "  brew install python@3.12   (then open a new shell)" >&2
+    echo "  or the installer from https://www.python.org/downloads/macos/" >&2
   elif command -v dnf >/dev/null 2>&1; then
     echo "  sudo dnf install python3" >&2
   else
@@ -29,4 +40,4 @@ if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>
   exit 1
 fi
 
-exec python3 "$ROOT/tools/install/setup.py" "$@"
+exec "$python" "$ROOT/tools/install/setup.py" "$@"

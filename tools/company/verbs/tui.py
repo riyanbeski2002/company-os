@@ -1,5 +1,7 @@
 """`company tui` — the terminal app over this CLI (tui/). textual is looked for
-here, then in the machine home's tui-venv, and is never installed for you."""
+here, then in the private venv setup makes (the machine home's venv, where
+`bin/company` already runs the CLI), then in the older tui-venv, and is never
+installed for you."""
 
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ from tui.backend import CompanyCLI
 
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
 REQUIREMENTS = CLI.parent / "tui" / "requirements.txt"
+COMPANY_REQUIREMENTS = CLI.parent / "requirements.txt"  # what setup installs: PyYAML, and the above
 # Run by the venv's python: the version of each import the CLI needs there.
 _PROBE = """import importlib, json
 def version(name):
@@ -45,40 +48,57 @@ def pinned_version() -> str:
 
 
 def venv_dir() -> Path:
+    return machine.home() / "venv"
+
+
+def legacy_venv_dir() -> Path:
+    """The venv `company tui` told people to make before setup made one: still
+    used when it is ready, never removed."""
     return machine.home() / "tui-venv"
 
 
-def _venv_python() -> Path:
-    return venv_dir() / "bin" / "python"  # unresolved: the symlink is what makes it the venv
+def _venv_python(venv: Path) -> Path:
+    return venv / "bin" / "python"  # unresolved: the symlink is what makes it the venv
 
 
-def venv_report() -> dict:
+def venv_report(venv: Path | None = None) -> dict:
     """{path, textual, yaml, ready} for the venv. Ready means the pinned textual,
     plus PyYAML, because the whole CLI then runs under that python."""
+    venv = venv or venv_dir()
     found = {"textual": None, "yaml": None}
-    if _venv_python().exists():
+    if _venv_python(venv).exists():
         try:
             # -P: the current directory is a repo, and its yaml.py or textual/
             # must not be imported.
-            probe = subprocess.run([str(_venv_python()), "-P", "-c", _PROBE], check=True,
+            probe = subprocess.run([str(_venv_python(venv)), "-P", "-c", _PROBE], check=True,
                                    capture_output=True, text=True, timeout=30)
             found = json.loads(probe.stdout)
         except (OSError, subprocess.SubprocessError, ValueError):
             pass  # a broken venv reports as an empty one
     ready = found["textual"] == pinned_version() and found["yaml"] is not None
-    return {"path": str(venv_dir()), **found, "ready": ready}
+    return {"path": str(venv), **found, "ready": ready}
+
+
+def find_venv() -> dict:
+    """The report of the first ready venv, the private one before the older
+    tui-venv; else the private one's, the one to make."""
+    reports = [venv_report(venv_dir())]
+    if not reports[0]["ready"] and legacy_venv_dir().exists():
+        reports.append(venv_report(legacy_venv_dir()))
+    return next((r for r in reports if r["ready"]), reports[0])
 
 
 def setup_commands() -> str:
     return "\n".join(map(shlex.join, (
         [sys.executable, "-m", "venv", str(venv_dir())],
-        [str(_venv_python()), "-m", "pip", "install",
-         f"textual=={pinned_version()}", "PyYAML"])))
+        [str(_venv_python(venv_dir())), "-m", "pip", "install", "-r",
+         str(COMPANY_REQUIREMENTS)])))
 
 
-def _reexec(args):
+def _reexec(args, venv: dict):
     """Replace this process with the same `company tui` under the venv's python."""
-    argv = [str(_venv_python()), str(CLI),
+    python = _venv_python(Path(venv["path"]))
+    argv = [str(python), str(CLI),
             *(["--root", args.root] if args.root else []),
             "tui", "--refresh-s", str(args.refresh_s),
             *(["--check"] if args.check else [])]
@@ -101,10 +121,11 @@ def _stop(message: str):
 
 def cmd_tui(args):
     version = textual_version()
-    venv = venv_report() if version is None or args.check else None
+    venv = find_venv() if version is None or args.check else None
     # The prefix test stops a loop if textual fails to import inside the venv.
-    if version is None and venv["ready"] and Path(sys.prefix).resolve() != venv_dir().resolve():
-        _reexec(args)
+    if (version is None and venv["ready"]
+            and Path(sys.prefix).resolve() != Path(venv["path"]).resolve()):
+        _reexec(args, venv)
     if args.check:
         emit({"textual": version, "screens": _screen_keys(), "venv": venv})
     if version is None:

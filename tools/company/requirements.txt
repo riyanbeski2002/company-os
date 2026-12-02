@@ -1,0 +1,4 @@
+# The private venv's packages (setup installs them: tools/install/pyvenv.py).
+# Pinned exactly; bump a pin and the next setup run updates the venv.
+PyYAML==6.0.3
+-r tui/requirements.txt

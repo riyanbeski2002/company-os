@@ -1157,6 +1157,20 @@ def _credential_stores(company_root: Path) -> list[Path]:
             machine.credentials_path(), machine.home() / "freellmapi"]
 
 
+def _venv_reads() -> tuple[Path, ...]:
+    """What `bin/company` needs read inside the sandbox when the private venv
+    (setup makes it) is ready: the venv, and the interpreter its symlink points
+    to, which may sit under a home directory bubblewrap hides."""
+    venv = machine.home() / "venv"
+    cfg = venv / "pyvenv.cfg"
+    if not (venv / ".company-ready").is_file() or not cfg.is_file():
+        return ()
+    base = next((line.partition("=")[2].strip() for line in cfg.read_text().splitlines()
+                 if line.partition("=")[0].strip() == "home"), "")
+    # `home` is the interpreter's bin directory: its parent is the prefix.
+    return (venv, *([Path(base).parent] if base else []))
+
+
 def _git_writes(main: Path, workdir: Path, branch: str | None,
                 backend: str) -> tuple[list[Path], list[Path], list[Path]]:
     """(writable, deny_write, anchors) for a worker's git: the object store, its
@@ -1358,7 +1372,7 @@ class RenderedLaunch:
             deny_write=(*git_deny, company_root / "events", *self.secrets),
             deny_read=(*_credential_stores(company_root), *self.secrets),
             network=network, loopback_ports=ports,
-            readable=(main, PLUGIN_ROOT), relay=relay)
+            readable=(main, PLUGIN_ROOT, *_venv_reads()), relay=relay)
         self.sandbox = sandboxrun.describe(self.policy, backend)
         # Last, so a refusal above leaves no launch directory behind.
         for name in ("config", "data", "state", "cache"):

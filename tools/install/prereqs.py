@@ -2,8 +2,8 @@
 missing item with the exact command that fixes it.
 
 `check(engine, info)` is pure over `info`; `gather()` reads the machine. This
-module imports only the stdlib at the top: it has to run, and say how to
-install PyYAML, on a machine that doesn't have PyYAML yet.
+module imports only the stdlib: it has to run on a machine that has no PyYAML
+yet (setup installs it into the private venv afterwards).
 """
 
 from __future__ import annotations
@@ -14,12 +14,14 @@ import re
 import shutil
 import subprocess
 import sys
-import sysconfig
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "company"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import engines  # noqa: E402
+import nodecheck  # noqa: E402
+import pyvenv  # noqa: E402
 import sandboxrun  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,16 +31,17 @@ OS_RELEASE = Path("/etc/os-release")
 SANDBOXED = ("free", "byok", "claude")
 _WINDOWS_MOUNT = re.compile(r"^/mnt/[a-z](/|$)")
 
+# A fresh Mac's /usr/bin/python3 is 3.9: Homebrew's goes first on PATH once installed.
 _PYTHON_FIX = {
-    "macos": "brew install python@3.12",
+    "macos": ("brew install python@3.12, then open a new shell (or install Python 3.12 from "
+              "https://www.python.org/downloads/macos/)"),
     "debian": "sudo apt install python3  (3.11 or newer: Ubuntu 24.04 and Debian 12 ship it)",
     "fedora": "sudo dnf install python3",
 }
 _GIT_FIX = {"macos": "xcode-select --install", "debian": "sudo apt install git",
             "fedora": "sudo dnf install git"}
-_YAML_FIX = {"macos": "python3 -m pip install --user PyYAML",
-             "debian": "sudo apt install python3-yaml",
-             "fedora": "sudo dnf install python3-pyyaml"}
+# `python3 -m venv` needs ensurepip, which Debian and Ubuntu ship separately.
+_VENV_FIX = {"debian": "sudo apt install python3-venv"}
 # Ubuntu 23.10 and later: AppArmor stops an unprivileged program creating user
 # namespaces, so an installed bwrap still cannot sandbox anything.
 _APPARMOR_FIX = (
@@ -68,21 +71,15 @@ def distro() -> str | None:
 
 def gather(engine: str, run=subprocess.run) -> dict:
     """This machine's facts, in the shape `check` takes."""
-    yaml_found = importlib.util.find_spec("yaml") is not None
-    node = None
-    if engine == "free" and yaml_found:
-        import freellmapi  # needs PyYAML
-        node = freellmapi.check_node(run=run)
+    node = nodecheck.check_node(run=run) if engine == "free" else None
     platform = engines.platform_name()
     return {
         "platform": platform,
         "distro": None if platform == "macos" else distro(),
         "python": tuple(sys.version_info[:3]),
         "tomllib": importlib.util.find_spec("tomllib") is not None,
-        "yaml": yaml_found,
-        # PEP 668: the marker pip itself looks for; a venv is never managed.
-        "externally_managed": (sys.prefix == sys.base_prefix and
-                               (Path(sysconfig.get_path("stdlib")) / "EXTERNALLY-MANAGED").exists()),
+        "venv_module": pyvenv.can_create(),
+        "venv": pyvenv.status(run),
         "git": shutil.which("git"),
         "node_problems": node,
         "sandbox": sandboxrun.mode() if platform != "macos" else None,
@@ -102,6 +99,22 @@ def _row(name: str, ok: bool, found, fix: str = "") -> dict:
     return {"name": name, "ok": bool(ok), "found": found, "fix": "" if ok else fix}
 
 
+_VENV_STATES = {"ok": "present", "stale": "present, will be updated",
+                "broken": "broken, will be rebuilt", "missing": "will be created"}
+
+
+def _venv_row(info: dict) -> dict:
+    """Company OS's private venv: never a failure unless setup could not make it."""
+    venv = info.get("venv") or {"state": "missing", "path": "~/.company/venv"}
+    found = f"{_VENV_STATES.get(venv['state'], venv['state'])} at {venv['path']}"
+    if venv["state"] == "foreign":
+        return _row("private venv", False, venv["path"],
+                    f"{venv['path']} exists and is not a venv: move it aside, then re-run")
+    needs_module = venv["state"] in ("missing", "broken")
+    return _row("private venv", info.get("venv_module", True) or not needs_module, found,
+                _fix(_VENV_FIX, info, "install your distribution's python3 venv package"))
+
+
 def check(engine: str, info: dict | None = None) -> list[dict]:
     """[{name, ok, found, fix}] for the setup choice `engine` (free, byok,
     claude, codex or agy). A row that is ok and still carries a `fix` is a
@@ -113,22 +126,12 @@ def check(engine: str, info: dict | None = None) -> list[dict]:
              tuple(info["python"][:2]) >= PYTHON_MIN and info["tomllib"], python,
              _fix(_PYTHON_FIX, info, "install Python 3.11 or newer with your package manager")),
     ]
-    yaml_fix = _fix(_YAML_FIX, info,
-                    "install PyYAML with your distribution's package manager (python3-yaml)")
-    if info["platform"] == "macos" and info["externally_managed"]:
-        yaml_fix = ("this Python is externally managed, so pip refuses; with Homebrew: "
-                    "brew install pyyaml")
-    rows.append(_row("PyYAML", info["yaml"], "importable" if info["yaml"] else "missing",
-                     yaml_fix))
+    rows.append(_venv_row(info))
     rows.append(_row("git", info["git"], info["git"] or "missing",
                      _fix(_GIT_FIX, info, "install git with your package manager")))
     if engine == "free":
         problems = info["node_problems"]
-        if problems is None:
-            rows.append(_row("node and npm", False, "not checked",
-                             "install PyYAML first, then re-run; FreeLLMAPI also needs "
-                             "node >=20.18 <25 and npm >=10"))
-        elif problems:
+        if problems:
             rows += [_row("node and npm", False, "unusable", p) for p in problems]
         else:
             rows.append(_row("node and npm", True, "node >=20.18 <25, npm >=10"))

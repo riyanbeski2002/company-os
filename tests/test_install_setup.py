@@ -9,7 +9,6 @@ import io
 import json
 import os
 import shutil
-import site
 import stat
 import subprocess
 import sys
@@ -75,6 +74,9 @@ class Base(unittest.TestCase):
         self.health = self.patch(mock.patch.object(
             services, "health", side_effect=lambda *a, **k: self.healthy))
         self.patch(mock.patch.object(setup.time, "sleep"))
+        # The venv step is tests/test_install_venv.py's: here setup carries on in-process.
+        self.venv_step = self.patch(mock.patch.object(setup.Setup, "private_venv",
+                                                      return_value=False))
         self.calls = []
         self.test_exit = 0
 
@@ -90,7 +92,8 @@ class Base(unittest.TestCase):
 
     def info(self, **over):
         return {"platform": "macos", "distro": None, "python": (3, 12, 0), "tomllib": True,
-                "yaml": True, "externally_managed": False, "git": "/usr/bin/git",
+                "venv_module": True, "venv": {"state": "ok", "path": "~/.company/venv"},
+                "git": "/usr/bin/git",
                 "node_problems": [], "sandbox": None, "bwrap": None, "socat": None,
                 "root": str(ROOT), "cwd": str(self.base), **over}
 
@@ -306,7 +309,6 @@ class TestEachEngine(Base):
         (env,) = seen
         self.assertNotEqual(env["HOME"], str(self.home))
         self.assertFalse(Path(env["HOME"]).exists())  # removed afterwards
-        self.assertEqual(env["PYTHONUSERBASE"], site.getuserbase())
         self.assertNotIn("CLAUDE_CONFIG_DIR", env)
         self.assertNotIn("CODEX_HOME", env)
 

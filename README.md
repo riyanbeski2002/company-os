@@ -68,14 +68,20 @@ Setup checks all of this and prints the exact fix for anything missing.
 
 | | macOS | Ubuntu / Debian / WSL2 | Fedora |
 |---|---|---|---|
-| Python 3.11+ | `brew install python@3.12` | `sudo apt install python3` | `sudo dnf install python3` |
-| PyYAML | `python3 -m pip install --user PyYAML` (Homebrew Python: `brew install pyyaml`) | `sudo apt install python3-yaml` | `sudo dnf install python3-pyyaml` |
+| Python 3.11+ (a fresh Mac's `/usr/bin/python3` is 3.9) | `brew install python@3.12`, or the installer from python.org | `sudo apt install python3` | `sudo dnf install python3` |
+| Python `venv` module | included | `sudo apt install python3-venv` | included |
 | git | `xcode-select --install` | `sudo apt install git` | `sudo dnf install git` |
 | Choice 1: Node >=20.18 and <25, npm 10+ | `brew install node@22 && brew link --overwrite node@22` | Node 22 LTS via nvm or NodeSource | same as Ubuntu |
 | Choices 1, 2, 3: sandbox | built in | `sudo apt install bubblewrap` (choice 3: `bubblewrap socat`) | `sudo dnf install bubblewrap` (choice 3: `bubblewrap socat`) |
 
 Ubuntu 24.04 may block bubblewrap even when it is installed; setup prints the
 AppArmor commands that allow it.
+
+Setup installs the Python packages Company OS needs (PyYAML, and Textual for
+`company tui`) into one private venv, `~/.company/venv`, so nothing goes into
+your system Python. It shows what it will install and from where (the pinned
+versions in `tools/company/requirements.txt`, from PyPI), and asks once; `--yes`
+answers it. Say no and setup stops with nothing changed.
 
 ### Windows (WSL2)
 
@@ -152,8 +158,9 @@ OPENAI_KEY=... ./install.sh --non-interactive --accept-terms \
 ```
 
 With `--provider other`, add `--base-url` and `--model`. A key is never taken on
-the command line: `--key-env` names the environment variable that holds it. `./install.sh --help` lists every flag. `--yes` runs
-the engine install and service commands without asking, and
+the command line: `--key-env` names the environment variable that holds it. `./install.sh --help` lists every flag. `--yes` installs
+the private venv's packages and runs the engine install and service commands
+without asking, and
 `--skip-self-test` skips the test suite at the end.
 
 ### What setup creates or edits (to uninstall, remove these)
@@ -164,6 +171,7 @@ the engine install and service commands without asking, and
 |---|---|---|
 | `~/.company-os/` | `get.sh` | The Company OS checkout |
 | `~/.zshrc` or `~/.bashrc` | always | One `PATH` line ending `# company-os` |
+| `~/.company/venv/` | always | Private Python environment: PyYAML and Textual, pinned (`tools/company/requirements.txt`). `company` runs from it when it is there. Re-running setup updates or rebuilds it; an older `~/.company/tui-venv/` is still used if it is ready, and never removed |
 | `~/.company/machine.yaml` | always | Engine, terms acceptance, gateway URL |
 | `~/.company/credentials.env` | choices 1, 2 | Your keys, mode 0600 |
 | `~/.company/config/providers.yaml` | choices 1, 2 (3 to 5 only reset its default) | Which model provider is used |
