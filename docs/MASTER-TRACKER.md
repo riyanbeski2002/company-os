@@ -42,6 +42,9 @@ Owner: **PM** = company-pm does it; **Riyan** = only Riyan can; **Sonnet/Opus** 
 | W-74 | `company integrate` does not bring the integration branch up to main first: after main moved on, a task branch that merged main was refused for main's own files (Phase A, 28 Nov) | Bug | Open | Fast-forward integration to main when it is an ancestor, before the ownership check + test | PM |
 | W-75 | Phase C: tests.test_tui_app Shell.test_refreshes_on_the_interval_only_what_is_on_show raised once under load (worker queried '#header' after teardown, NoMatches); 3/3 alone and 2/2 full TUI runs green after | Bug (flaky test) | Open | Guard the refresh worker against a torn-down app (exit early when the app is closing) + test | PM |
 | W-76 | tools/test.sh (pre-commit, verify, integrate) runs on system python3, which has no textual (PEP 668), so ~100 TUI tests are skipped: a green suite says nothing about the TUI, including at integration (Phase C gate finding) | Bug | Open | test.sh also runs tests.test_tui_* under <machine home>/tui-venv when it exists and is ready, and fails on their failures | PM |
+| W-77 | TC2-01 setup installs its own Python deps (PyYAML, Textual) into one private venv; `company` runs from it (tester blocked on `MISSING PyYAML`) | Build | **DONE 3 Dec**: main b8d11b5; security, code review and QA passed; baseline green | — | Sonnet |
+| W-78 | Guard false positives seen on TC2-01: a heredoc writing a relative path in the worktree counted as `shell write outside the worktree`; reading `git config core.hooksPath` (no value) counted as skipping hooks (W-07 rule over-matches reads) | Fix | Open | — | Sonnet |
+| W-79 | Phase C2: `company` alone opens the app; onboard key keeps the chosen engine (`install.sh --onboard` path); Start PM key; recent-projects picker | Build | Proposed, awaiting Riyan's go | Riyan | Sonnet |
 
 ### Terminal app (ESC-028/029/031; plan `docs/terminal-app/BUILD-PLAN.md`, spec `docs/terminal-app/spec.json`)
 
