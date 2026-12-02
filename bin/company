@@ -1,3 +1,11 @@
 #!/usr/bin/env bash
 # Entry point for the Company OS CLI. Workers call this as `company event ...`.
-exec python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")/../tools/company" && pwd)/cli.py" "$@"
+# Runs under the private venv's python (setup makes it: tools/install/pyvenv.py)
+# once that is ready, else under python3, so a checkout that was never set up
+# keeps working. The stamp is written last, so a half-built venv is not used.
+venv="${COMPANY_HOME:-$HOME/.company}/venv"
+python=python3
+if [[ -x "$venv/bin/python" && -f "$venv/.company-ready" ]]; then
+  python="$venv/bin/python"
+fi
+exec "$python" "$(cd "$(dirname "${BASH_SOURCE[0]}")/../tools/company" && pwd)/cli.py" "$@"

@@ -162,8 +162,10 @@ def _bwrap_argv(argv, policy: Policy) -> list[str]:
         # Mounted before the writable binds, which may sit inside one of these.
         kept = list(policy.readable)
         if relay:
+            # Under a venv sys.executable is a symlink to the real interpreter:
+            # run that one, and keep both it and the venv readable.
             python = os.path.realpath(sys.executable)
-            kept += [relay.dir, __file__, python, sys.base_prefix]
+            kept += [relay.dir, __file__, python, sys.base_prefix, sys.prefix]
         out += [a for p in dict.fromkeys(map(_real, kept))
                 if os.path.exists(p) and any(_inside(p, h) for h in hidden)
                 for a in ("--ro-bind", p, p)]

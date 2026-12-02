@@ -2,16 +2,19 @@
 
   1 choose an engine      4 free / byok: set up the model provider
   2 check prerequisites   5 PATH      6 wire the engine    7 record it
-  3 offer to install its  8 self-check
-    CLI                   9 how to start
+    and the private venv  8 self-check
+  3 offer to install its  9 how to start
+    CLI
 
-Nothing is written before the prerequisites pass and the terms are accepted.
+Nothing is written before the prerequisites pass and the terms are accepted,
+except the private venv (PyYAML and Textual, installed after one y), which
+setup then re-runs itself under: it has to, to import PyYAML.
 Every prompt has a flag. A provider key is read with getpass, or from an env
 var named by --key-env (never from the command line), and is stored only in the
 machine's credentials.env. --dry-run prints each change and writes nothing.
 
 Only the stdlib is imported at the top: the modules that need PyYAML are
-imported after the prerequisite check has said how to install it.
+imported after the private venv has been made.
 """
 
 from __future__ import annotations
@@ -20,11 +23,11 @@ import argparse
 import datetime
 import getpass
 import hashlib
+import importlib.util
 import json
 import os
 import shlex
 import shutil
-import site
 import subprocess
 import sys
 import tempfile
@@ -38,6 +41,7 @@ sys.path.insert(0, str(ROOT / "tools" / "company"))
 
 import engines  # noqa: E402
 import prereqs  # noqa: E402
+import pyvenv  # noqa: E402
 import services  # noqa: E402
 
 LICENSE_PATH = ROOT / "LICENSE"
@@ -128,9 +132,11 @@ def terms_text() -> str:
 
 
 class Setup:
-    def __init__(self, args, input_fn, getpass_fn, run, interactive, info):
+    def __init__(self, args, input_fn, getpass_fn, run, interactive, info,
+                 argv=(), execv=os.execv):
         self.args, self.input_fn, self.getpass_fn = args, input_fn, getpass_fn
         self.run, self.interactive, self.info = run, interactive, info
+        self.argv, self.execv = list(argv), execv
         self.dry = args.dry_run
 
     def ask(self, prompt: str) -> str:
@@ -181,6 +187,48 @@ class Setup:
             raise SetupError("prerequisites are missing: run the fixes above, then re-run. "
                              "Nothing was changed.")
 
+    # --- 2b: the private venv, then setup again under its python --------------
+
+    def need_terms_flag(self) -> None:
+        if not self.dry and not self.interactive and not self.args.accept_terms:
+            raise SetupError("a non-interactive run needs --accept-terms. Nothing was written.")
+
+    def private_venv(self, choice: str) -> bool:
+        """Make the venv after one y (--yes skips the question), then re-run
+        setup under its python, the only one that has PyYAML. Returns True when
+        the rest of setup cannot run in this process: it was handed over (or a
+        dry run has no PyYAML to go on with)."""
+        venv = pyvenv.venv_dir()
+        state = pyvenv.status(self.run, venv)["state"]
+        if state != "ok":
+            print(f"\nPrivate Python environment: {venv}")
+            print("  Company OS keeps the Python packages it needs in this one folder and "
+                  "installs nothing\n  into your system Python. Packages and versions: "
+                  f"{pyvenv.REQUIREMENTS}\n  Source: {pyvenv.SOURCE}. It will run:")
+            for argv in pyvenv.commands(state, venv):
+                print(f"    {shlex.join(argv)}")
+            if self.dry:
+                print("  would ask before running them (y/N)")
+            else:
+                self.need_terms_flag()  # still nothing written
+                if not self.confirm("  Install them?"):
+                    raise SetupError("not installed: Company OS needs these packages. Re-run "
+                                     "and answer y (or pass --yes). Nothing was changed.")
+                pyvenv.install(self.run, venv)
+                print(f"  installed: {venv}")
+        if pyvenv.running_in(venv):
+            return False
+        if self.dry and state != "ok":
+            return importlib.util.find_spec("yaml") is None  # no venv to re-run under yet
+        if self.args.resumed:
+            raise SetupError(f"setup was re-run under {pyvenv.python_path(venv)} but is not "
+                             f"inside {venv}: remove it and re-run")
+        python = str(pyvenv.python_path(venv))
+        argv = [python, str(Path(__file__).resolve()), *self.argv, "--engine", choice, "--resumed"]
+        sys.stdout.flush()
+        self.execv(python, argv)
+        return True
+
     # --- everything that must be known before the first write -----------------
 
     def preflight(self, choice: str) -> None:
@@ -188,8 +236,7 @@ class Setup:
         here, before it has written anything."""
         if self.dry:
             return
-        if not self.interactive and not self.args.accept_terms:
-            raise SetupError("a non-interactive run needs --accept-terms. Nothing was written.")
+        self.need_terms_flag()
         if choice in ("free", "byok"):
             self.key_from_env()  # a --key-env naming nothing
         if choice == "byok" and self.args.model:
@@ -572,8 +619,11 @@ class Setup:
         with tempfile.TemporaryDirectory() as home:
             env = {k: v for k, v in os.environ.items()
                    if k not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")}
-            # PyYAML may be a `pip install --user` one, found through HOME.
-            env.update(HOME=home, PYTHONUSERBASE=site.getuserbase())
+            env.update(HOME=home)
+            if pyvenv.python_path().exists():
+                # test.sh's `python3` is the venv's: the suite runs where the CLI does.
+                env["PATH"] = os.pathsep.join([str(pyvenv.python_path().parent),
+                                               env.get("PATH", "")])
             return self.captured(["sh", str(ROOT / "tools" / "test.sh")], env=env)
 
     def captured(self, argv: list[str], **kwargs):
@@ -609,7 +659,13 @@ class Setup:
         print(f"Company OS setup ({ROOT})" + ("  [dry run]" if self.dry else ""))
         choice = self.choose()
         engine = CHOICES[choice][1]
-        self.check_prereqs(choice)
+        if not self.args.resumed:  # the run that handed over has done this
+            self.check_prereqs(choice)
+        if self.private_venv(choice):
+            if self.dry:
+                print("\nDry run: nothing was written. The steps after the venv need PyYAML: "
+                      "run this again once it exists.")
+            return
         license_name()  # a LICENSE with no name stops setup before any question
         self.preflight(choice)
         self.accept_terms()
@@ -745,7 +801,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--accept-terms", action="store_true",
                    help="accept the terms of use without being asked")
     p.add_argument("--yes", action="store_true",
-                   help="run the engine install and service activation commands without asking")
+                   help="install the private venv's packages, and run the engine install and "
+                        "service activation commands, without asking")
     p.add_argument("--non-interactive", action="store_true",
                    help="never prompt (the default when stdin is not a terminal)")
     p.add_argument("--provider", choices=list(BYOK), help="byok: whose key")
@@ -761,6 +818,7 @@ def parser() -> argparse.ArgumentParser:
                    help=f"free: FreeLLMAPI's port (default {DEFAULT_PORT})")
     p.add_argument("--skip-self-test", action="store_true",
                    help="don't run the test suite in the self-check")
+    p.add_argument("--resumed", action="store_true", help=argparse.SUPPRESS)  # set by setup
     p.add_argument("--dry-run", action="store_true", help="print every change; write nothing")
     p.add_argument("--release-check", action="store_true",
                    help="only report whether this checkout may be released")
@@ -771,7 +829,8 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, run=subprocess.run,
-         interactive=None, info=None) -> int:
+         interactive=None, info=None, execv=os.execv) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     args = parser().parse_args(argv)
     try:
         if args.release_check:
@@ -783,7 +842,7 @@ def main(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, run=subproces
         if interactive is None:
             interactive = sys.stdin is not None and sys.stdin.isatty()
         Setup(args, input_fn, getpass_fn, run, interactive and not args.non_interactive,
-              info).main()
+              info, argv, execv).main()
     except KeyboardInterrupt:
         print("\nsetup interrupted", file=sys.stderr)
         return 130

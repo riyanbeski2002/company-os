@@ -20,7 +20,8 @@ ENGINES = ("free", "byok", "claude", "codex", "agy")
 
 def info(**over) -> dict:
     return {"platform": "linux", "distro": "debian", "python": (3, 12, 3), "tomllib": True,
-            "yaml": True, "externally_managed": False, "git": "/usr/bin/git",
+            "venv_module": True, "venv": {"state": "ok", "path": "/home/u/.company/venv"},
+            "git": "/usr/bin/git",
             "node_problems": [], "sandbox": "bwrap", "bwrap": "/usr/bin/bwrap",
             "socat": "/usr/bin/socat", "root": "/home/u/.company-os", "cwd": "/home/u",
             **over}
@@ -45,16 +46,18 @@ class TestCheck(unittest.TestCase):
                                                    platform="macos")))
         self.assertIn("brew install python@3.12", fixes["python3 >= 3.11"])
 
-    def test_pyyaml_fix_per_os(self):
-        for over, expected in (
-                ({"distro": "debian"}, "sudo apt install python3-yaml"),
-                ({"platform": "wsl2"}, "sudo apt install python3-yaml"),
-                ({"distro": "fedora"}, "sudo dnf install python3-pyyaml"),
-                ({"platform": "macos"}, "python3 -m pip install --user PyYAML"),
-                ({"platform": "macos", "externally_managed": True}, "brew install pyyaml"),
-                ({"distro": None}, "python3-yaml")):
-            fix = failed(prereqs.check("codex", info(yaml=False, **over)))["PyYAML"]
-            self.assertIn(expected, fix, over)
+    def test_no_one_is_told_to_install_pyyaml(self):
+        # Setup puts it in the private venv (tests/test_install_venv.py).
+        for platform in ("macos", "linux"):
+            rows = prereqs.check("codex", info(platform=platform, venv={"state": "missing",
+                                                                        "path": "~/.company/venv"}))
+            self.assertEqual(failed(rows), {}, platform)
+            self.assertNotIn("PyYAML", " ".join(r["name"] + r["fix"] for r in rows))
+
+    def test_venv_module_missing_on_debian_prints_the_apt_fix(self):
+        fixes = failed(prereqs.check("codex", info(venv_module=False,
+                                                   venv={"state": "missing", "path": "~/v"})))
+        self.assertEqual(fixes["private venv"], "sudo apt install python3-venv")
 
     def test_missing_git(self):
         self.assertEqual(failed(prereqs.check("agy", info(git=None)))["git"],
@@ -67,10 +70,6 @@ class TestCheck(unittest.TestCase):
                          ["node not found: fix-node", "npm not found: fix-npm"])
         for engine in ENGINES[1:]:
             self.assertEqual(failed(prereqs.check(engine, bad)), {}, engine)
-
-    def test_node_without_pyyaml_still_states_the_requirement(self):
-        fixes = failed(prereqs.check("free", info(yaml=False, node_problems=None)))
-        self.assertIn(">=20.18 <25", fixes["node and npm"])
 
     def test_sandbox_on_linux_and_wsl2_for_free_byok_claude(self):
         none = info(sandbox="none", bwrap=None, socat=None)
