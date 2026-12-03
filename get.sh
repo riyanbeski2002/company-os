@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fetch Company OS and run its setup:
 #   curl -fsSL https://raw.githubusercontent.com/riyanbeski2002/company-os/main/get.sh | bash
+# Python is install.sh's concern: it installs one for Company OS if there is none.
 # Arguments go to install.sh (with a pipe: `... | bash -s -- --dry-run`).
 set -euo pipefail
 
@@ -13,8 +14,6 @@ main() {
 
   command -v git >/dev/null 2>&1 \
     || fail "git is not installed (macOS: xcode-select --install; Ubuntu: sudo apt install git; Fedora: sudo dnf install git)"
-  command -v python3 >/dev/null 2>&1 \
-    || fail "python3 is not installed (macOS: brew install python@3.12; Ubuntu: sudo apt install python3; Fedora: sudo dnf install python3)"
 
   if [[ -e "$dir" ]]; then
     # .git itself, not `rev-parse`: that also answers yes inside a repo above it.
