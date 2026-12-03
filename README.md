@@ -40,6 +40,11 @@ Setup asks one question at a time. It checks your machine first and changes
 nothing until the checks pass and you have typed `yes` to the terms. Running it
 again is safe.
 
+**After install, run `company` in your project.** It opens the app (it needs a
+terminal and the Textual package setup installs): press `o` to set the repo up
+and `p` to start the PM. `company` with no arguments in a script or a pipe still
+prints the usage and exits 2, and every `company <verb>` is unchanged.
+
 ### The five choices
 
 | # | Choice | `--engine` | What you need |
@@ -203,12 +208,13 @@ company doctor          # preflight; fix whatever it flags
 
 **Keep the engine you chose at setup.** `company init` (and `company onboard`,
 which runs all four) copies the default `providers.yaml` and `harness.yaml` into
-`.company/config/`, where they override this computer's engine and provider. Run
-this inside the repo in place of `company onboard`; it onboards, then removes
-those two copies if you have not edited them:
+`.company/config/`, where they override this computer's engine and provider.
+`company onboard --keep-engine` onboards, then removes those two copies if you
+have not edited them. The app's `o` key runs exactly that, and so does
+`install.sh --onboard`:
 
 ```bash
-~/.company-os/install.sh --onboard
+~/.company-os/install.sh --onboard   # the same, from outside the app
 ```
 
 Run it again after any later `company init` or `company onboard`. To give one

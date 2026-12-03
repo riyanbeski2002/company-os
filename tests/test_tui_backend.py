@@ -122,7 +122,7 @@ class Actions(unittest.TestCase):
                     "--why", "ship it"],
             "gate": ["gate-group", "g1", "--role", "code-reviewer", "--detach",
                      "--why", "gate it"],
-            "onboard": ["onboard"]})
+            "onboard": ["onboard", "--keep-engine"]})
         for action in built.values():
             self.assertEqual(set(action), {"argv", "confirm_text"})
             self.assertTrue(action["confirm_text"])
@@ -160,6 +160,82 @@ class Actions(unittest.TestCase):
                          {"exit_code": 3, "stdout": "out", "stderr": "err"})
         self.assertEqual(stub.calls[0][0][2:], ["onboard"])
         self.assertIsNone(stub.calls[0][1]["timeout"])
+
+
+class StartPM(unittest.TestCase):
+    """TC2-02: the Start PM action. `company pm --dry-run` is the only thing it
+    runs while it builds; the PM itself runs through attach()."""
+
+    ENGINE = {"engine": "opencode"}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name).resolve()
+
+    def onboarded(self):
+        (self.repo / ".company" / "events").mkdir(parents=True)
+
+    def pm(self, stub=None):
+        """A client in the repo: the engine read says opencode, `pm --dry-run`
+        is answered by `stub`."""
+        stub = stub or Stub(stdout=json.dumps(self.ENGINE))
+        return backend.CompanyCLI(self.repo, run=stub), stub
+
+    def test_confirmation_names_the_repo_and_engine_and_argv_is_the_cli_verb_only(self):
+        self.onboarded()
+        company, stub = self.pm()
+        action = company.start_pm()
+        self.assertEqual(action["argv"], ["pm"])
+        self.assertIn(str(self.repo), action["confirm_text"])
+        self.assertIn("engine opencode", action["confirm_text"])
+        self.assertEqual([c[0][2:] for c in stub.calls],
+                         [["engine", "status", "--json"], ["pm", "--dry-run"]])
+        cli.build_parser().parse_args(action["argv"])
+
+    def test_not_onboarded_says_to_press_o_and_runs_nothing(self):
+        company, stub = self.pm()
+        refusal = company.start_pm()["refusal"]
+        self.assertIn("press o first", refusal)
+        self.assertIn(str(self.repo), refusal)
+        self.assertEqual(stub.calls, [])
+
+    def test_a_subdirectory_of_an_onboarded_repo_is_onboarded(self):
+        self.onboarded()
+        (self.repo / "src").mkdir()
+        company = backend.CompanyCLI(self.repo / "src", run=Stub(stdout=json.dumps(self.ENGINE)))
+        self.assertIn("argv", company.start_pm())
+
+    def test_the_pms_own_refusal_is_returned_not_raised(self):
+        self.onboarded()
+
+        def run(cmd, **kw):
+            if cmd[2:] == ["pm", "--dry-run"]:
+                return subprocess.CompletedProcess(
+                    cmd, 1, "", "note: x\nerror: agy cannot run the PM: detect only\n")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.ENGINE), "")
+
+        refusal = backend.CompanyCLI(self.repo, run=run).start_pm()
+        self.assertEqual(set(refusal), {"refusal"})
+        self.assertIn("agy cannot run the PM: detect only", refusal["refusal"])
+        self.assertIn("exit 1", refusal["refusal"])
+
+    def test_a_pm_that_cannot_be_run_at_all_is_a_refusal(self):
+        self.onboarded()
+
+        def run(cmd, **kw):
+            if cmd[2:] == ["pm", "--dry-run"]:
+                raise subprocess.TimeoutExpired(cmd, 30)
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.ENGINE), "")
+
+        self.assertIn("refusal", backend.CompanyCLI(self.repo, run=run).start_pm())
+
+    def test_attach_runs_the_cli_verb_in_the_repo_with_the_users_terminal(self):
+        company, stub = self.pm(Stub(returncode=7))
+        self.assertEqual(company.attach(["pm"]), 7)
+        cmd, kw = stub.calls[0]
+        self.assertEqual(cmd, [sys.executable, str(ROOT / "tools" / "company" / "cli.py"), "pm"])
+        self.assertEqual(kw, {"cwd": self.repo})  # no pipes, no stdin, no shell, no timeout
 
 
 class Registry(unittest.TestCase):

@@ -17,6 +17,7 @@ from textual.containers import Horizontal
 from textual.widgets import ContentSwitcher, Footer, OptionList, Static
 
 from tui import screens
+from tui.screens.setup import ConfirmScreen, NoticeScreen, problem
 from tui.screens.status import clean
 
 BANNER = "FREE TIER: prompts may be logged or used for training"
@@ -36,6 +37,7 @@ class CompanyApp(App):
     TITLE = "Company OS"
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [Binding("q", "quit", "Quit"),
+                Binding("p", "start_pm", "Start PM"),
                 *(Binding(str(n), f"show({n - 1})", show=False) for n in range(1, 10))]
 
     def __init__(self, backend, refresh_s: float = 5):
@@ -50,6 +52,7 @@ class CompanyApp(App):
         self.engine: dict | None = None
         self.engine_error: str | None = None
         self._reading_engine = False
+        self._starting_pm = False
 
     def compose(self) -> ComposeResult:
         yield Static(id="header", markup=False)
@@ -131,6 +134,34 @@ class CompanyApp(App):
         finally:
             self._reading_engine = False
         self._draw_header()
+
+    # --- the PM --------------------------------------------------------------
+
+    def action_start_pm(self) -> None:
+        # Not while a dialog is up, or while one start is already under way.
+        if not self._starting_pm and len(self.screen_stack) == 1:
+            self._starting_pm = True
+            self.run_worker(self._start_pm(), group="pm")
+
+    async def _start_pm(self) -> None:
+        """Confirm, then hand the terminal to `company pm` and take it back.
+        Whatever goes wrong is said in a dialog: the app never exits for it."""
+        said = None
+        try:
+            action = await asyncio.to_thread(self.backend.start_pm)
+            said = action.get("refusal")
+            if said is None and await self.push_screen_wait(ConfirmScreen(action)):
+                with self.suspend():
+                    code = self.backend.attach(action["argv"])
+                if code:
+                    said = f"`company pm` exited {code}."
+        except Exception as exc:  # CLIError, SuspendNotSupported, OSError: never fatal
+            said = f"The PM did not start: {problem(exc)}"
+        finally:
+            self._starting_pm = False
+        if said:
+            await self.push_screen_wait(NoticeScreen(said))
+        self.refresh_all()
 
     def query_one_main(self, selector: str):
         """A widget of the main screen, even while a dialog is over it."""
