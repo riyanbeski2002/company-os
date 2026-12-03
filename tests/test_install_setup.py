@@ -29,6 +29,7 @@ import providers  # noqa: E402
 import services  # noqa: E402
 import setup  # noqa: E402
 import yaml  # noqa: E402
+from verbs import onboard as onboard_verb  # noqa: E402
 from verbs import pm  # noqa: E402
 
 # Built at run time: no key-shaped literal belongs in the tree.
@@ -424,11 +425,17 @@ class TestOnboard(Base):
         self.onboard_exit = 0
 
     def fake_run(self, argv, **kwargs):
-        if argv[1:] != ["onboard"]:
+        """`company onboard` is init, then (--keep-engine) the real removal of
+        the default copies: baseline and doctor are not what is under test,
+        and test_onboard.py runs the whole verb."""
+        if argv[1] != "onboard":
             return super().fake_run(argv, **kwargs)
+        self.calls.append(list(argv))
         subprocess.run([sys.executable, str(ROOT / "tools" / "company" / "cli.py"), "init"],
                        cwd=kwargs["cwd"], check=True, capture_output=True,
                        env={**os.environ, "PATH": self.git_path})
+        if argv[2:] == ["--keep-engine"]:
+            onboard_verb.keep_engine(Path(kwargs["cwd"]) / ".company" / "config")
         return subprocess.CompletedProcess(argv, self.onboard_exit)
 
     def onboard(self, *args):
@@ -442,13 +449,18 @@ class TestOnboard(Base):
     def test_after_onboard_the_pm_and_workers_use_what_setup_chose(self):
         self.assertEqual(self.unattended("byok", "--skip-self-test"), 0, self.err)
         self.assertIn(f"{ROOT / 'install.sh'} --onboard\n  company pm", self.out)
+        self.assertIn("company          opens the app: press o to set this repo up, p to "
+                      "start the PM", self.out)
         # What a bare `company onboard` leaves behind: the defaults win.
         with contextlib.chdir(self.repo):
             self.fake_run(["company", "onboard"], cwd=self.repo)
         self.assertEqual(self.chosen(), ("claude", "native"))
 
+        self.calls.clear()
         self.assertEqual(self.onboard(), 0, self.err)
-        for name in setup.MACHINE_CHOICE_FILES:
+        # one place does the removal: the verb, which this runs
+        self.assertEqual(self.calls, [[str(ROOT / "bin" / "company"), "onboard", "--keep-engine"]])
+        for name in onboard_verb.MACHINE_CHOICE_FILES:
             self.assertFalse((self.company / "config" / name).exists(), name)
         self.assertTrue((self.company / "config" / "staffing.yaml").exists())
         self.assertEqual(self.chosen(), ("opencode", "openai"))

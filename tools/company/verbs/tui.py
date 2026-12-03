@@ -5,6 +5,7 @@ installed for you."""
 
 from __future__ import annotations
 
+import argparse
 import importlib
 import json
 import os
@@ -17,6 +18,10 @@ import machine
 from cliutil import emit
 from tui import screens
 from tui.backend import CompanyCLI
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "install"))
+
+import pyvenv  # noqa: E402
 
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
 REQUIREMENTS = CLI.parent / "tui" / "requirements.txt"
@@ -141,8 +146,31 @@ def cmd_tui(args):
     app.main(CompanyCLI(Path.cwd()), args.refresh_s)
 
 
+def install_line() -> str:
+    """The one command that makes the private venv Textual runs from, as pyvenv
+    (setup's own code) would run it."""
+    state = pyvenv.status()
+    if state["state"] == "foreign":
+        return f"{state['path']} exists and is not a venv: move it aside, then run install.sh"
+    return " && ".join(map(shlex.join, pyvenv.commands(state["state"])))
+
+
+def bare() -> str | None:
+    """What a bare `company` does. On a terminal with Textual to run it opens
+    the app, and does not return. Otherwise None, and the caller prints the usage
+    exactly as before, so a pipe or a worker sees no change; on a terminal with
+    no Textual the answer is the line to add to it."""
+    if not (sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty()):
+        return None
+    if textual_version() is None and not find_venv()["ready"]:
+        return f"the app needs Textual: {install_line()}"
+    cmd_tui(argparse.Namespace(root=None, refresh_s=5, check=False))
+    raise SystemExit(0)
+
+
 def register(subparsers):
-    p = subparsers.add_parser("tui", help="interactive terminal app over these verbs")
+    p = subparsers.add_parser("tui", help="the terminal app (bare `company` opens it): "
+                                          "o sets the repo up, p starts the PM")
     p.add_argument("--refresh-s", type=float, default=5, help="seconds between refreshes")
     p.add_argument("--check", action="store_true",
                    help="print the textual version, the screens and the venv, then exit")

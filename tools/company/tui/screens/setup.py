@@ -1,5 +1,6 @@
 """Setup screen: `company engine status` with a fix for each failing item, and
-`company onboard` for this repo after a confirmation. It installs nothing,
+`company onboard --keep-engine` for this repo after a confirmation (the same as
+`install.sh --onboard`). It installs nothing,
 edits no config and never grants consent: those are commands it shows, to be
 run in a terminal.
 
@@ -190,7 +191,7 @@ def report(engine: dict) -> str:
     lines += ["", "To change engine, run one of these outside the TUI (installers need sudo "
                   "and vendor steps):"]
     lines += [f"  {install_command(c)}" for c in ALL_CHOICES]
-    lines += ["", "o: onboard this repo    ctrl+r: refresh"]
+    lines += ["", "o: onboard this repo    p: start the PM    ctrl+r: refresh"]
     return clean("\n".join(lines))
 
 
@@ -265,6 +266,29 @@ class ConfirmScreen(Dialog):
         self.answer(event.button.id == "confirm")
 
 
+class NoticeScreen(Dialog):
+    """Text and an OK button, for what the app has to say outside a screen."""
+
+    DEFAULT_CSS = """
+    NoticeScreen { align: center middle; }
+    NoticeScreen > Vertical { width: 90%; max-width: 90; height: auto; max-height: 100%;
+        padding: 1 2; background: $surface; border: thick $primary; }
+    NoticeScreen Button { margin-top: 1; }
+    """
+
+    def __init__(self, text: str):
+        super().__init__()
+        self.text = clean(text)
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Static(self.text, id="notice-text", markup=False)
+            yield Button("OK", id="ok")
+
+    def on_button_pressed(self, event: Button.Pressed):
+        self.answer(True)
+
+
 class Reloading:
     """The app's screen protocol: refresh_data() whenever the app asks, and one
     load on first show for a host that never asks. Nothing is read on mount: the
@@ -322,7 +346,7 @@ class SetupView(Reloading, VerticalScroll, can_focus=True):
         except Exception as exc:  # CLIError, or anything else: never fatal
             text = clean(f"[FAIL] engine status: {problem(exc)}\n"
                          "       fix: run `company engine status` in a terminal\n\n"
-                         "o: onboard this repo    ctrl+r: refresh")
+                         "o: onboard this repo    p: start the PM    ctrl+r: refresh")
         self.query_one("#setup-report", Static).update(text)
 
     def action_onboard(self):

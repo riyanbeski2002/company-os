@@ -4,6 +4,9 @@
 Every verb: JSON in, JSON out, meaningful exit codes, safe to call
 concurrently. Workers see exactly two verbs: `event` and `handoff`.
 
+After install, run `company` with no arguments in your project: it opens the
+app, where o sets the repo up and p starts the PM.
+
 Exit codes:
   0  ok
   1  usage / environment error
@@ -2789,35 +2792,6 @@ def cmd_session_ping(args):
     emit({"ok": True, "target": args.target, "sent": sent})
 
 
-def cmd_onboard(args):
-    """init + detect + baseline + doctor, in the order that makes each one valid.
-
-    The four-command chain was the correct sequence from the start — detect
-    needs init's scaffold, baseline needs detect's verify command, doctor needs
-    both. Chaining them by hand is just a place to typo or skip a step. This
-    runs each as the real `company <verb>` subprocess (so behaviour can never
-    drift from running them separately) and stops at the first failure with the
-    reason, rather than plowing on to a doctor check that was never going to
-    pass.
-    """
-    import subprocess
-
-    exe = [sys.executable, str(Path(__file__).resolve())]
-    root_flag = ["--root", args.root] if args.root else []
-    steps = [("init", []), ("detect", ["--write"]), ("baseline", []), ("doctor", [])]
-
-    for name, extra in steps:
-        print(f"── {name} " + "─" * (40 - len(name)))
-        result = subprocess.run(exe + root_flag + [name] + extra)
-        if result.returncode not in (0,) and name != "doctor":
-            emit({"ok": False, "stopped_at": name, "exit_code": result.returncode,
-                  "note": f"`company {name}` failed — fix that before continuing, "
-                          f"rather than run the remaining steps against a broken state."},
-                 result.returncode)
-        if name == "doctor":
-            raise SystemExit(result.returncode)
-
-
 def build_parser():
     p = argparse.ArgumentParser(prog="company", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3001,10 +2975,6 @@ def build_parser():
     dr = sub.add_parser("doctor", help="preflight a repo before pointing workers at it")
     dr.add_argument("--project")
     dr.set_defaults(fn=cmd_doctor)
-
-    ob = sub.add_parser("onboard",
-                        help="init + detect + baseline + doctor, in order, stop on first failure")
-    ob.set_defaults(fn=cmd_onboard)
 
     ad = sub.add_parser("advise", help="run the executive panel (cto/ciso/cfo/coo)")
     ad.add_argument("--officer", choices=["cto", "ciso", "cfo", "coo"],
@@ -3298,7 +3268,15 @@ def build_parser():
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    parser = build_parser()
+    if not argv:
+        note = verbs.tui.bare()  # opens the app on a terminal, else returns
+        if note:
+            parser.print_usage(sys.stderr)
+            print(note, file=sys.stderr)
+            raise SystemExit(2)
+    args = parser.parse_args(argv)
     args.fn(args)
 
 

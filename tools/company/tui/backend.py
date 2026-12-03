@@ -102,9 +102,51 @@ class CompanyCLI:
                             f"(spends tokens). Why: {why}"}
 
     def onboard(self) -> dict:
-        return {"argv": ["onboard"],
+        return {"argv": ["onboard", "--keep-engine"],
                 "confirm_text": f"Onboard {self.cwd}: init, detect, baseline (runs the "
-                                "test suite) and doctor"}
+                                "test suite) and doctor, the same as `install.sh --onboard`. "
+                                "Then the unedited default providers.yaml and harness.yaml "
+                                "that init copies are removed from .company/config/, so the "
+                                "engine you chose at setup still applies; an edited copy is "
+                                "kept."}
+
+    def _onboarded(self) -> bool:
+        """Whether an initialised .company/ is at the cwd or above it.
+        (From a linked worktree the CLI uses the main checkout's, which this
+        does not look for.)"""
+        here = Path(self.cwd).resolve()
+        return any((d / ".company" / "events").is_dir()
+                   for d in (here, *here.parents))
+
+    def start_pm(self) -> dict:
+        """{argv, confirm_text} for `company pm` in the foreground, or {refusal}.
+        The PM runs unsandboxed, so the argv is the CLI's own verb and nothing
+        else: which engine, model and provider it uses is for `company pm` to
+        decide from the plugin's and the machine's config, never from this repo.
+        `pm --dry-run` first, so a refusal (no engine, not eligible, Gemini
+        detect-only) is read here and shown, instead of going by on a terminal
+        the app has given up."""
+        if not self._onboarded():
+            return {"refusal": f"{self.cwd} is not onboarded: press o first, then p."}
+        engine = self.engine().get("engine") or "unknown"
+        try:
+            check = self._call(["pm", "--dry-run"], self.timeout)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            return {"refusal": f"`company pm` cannot start: {exc or 'timed out'}"}
+        if check.returncode != 0:
+            lines = check.stderr.strip().splitlines()
+            return {"refusal": f"`company pm` refused (exit {check.returncode}): "
+                               f"{lines[-1] if lines else 'no reason given'}"}
+        return {"argv": ["pm"],
+                "confirm_text": f"Start the PM for {self.cwd} on engine {engine}. It takes over "
+                                "this terminal until you exit it; the app then comes back and "
+                                "refreshes (spends tokens)."}
+
+    def attach(self, argv: list[str]) -> int:
+        """Run a confirmed verb with the user's own terminal (stdin, stdout and
+        stderr inherited), wait for it, and return its exit code. For a verb the
+        user talks to; the app must be suspended around it."""
+        return self._run([sys.executable, str(CLI), *argv], cwd=self.cwd).returncode
 
     def execute(self, argv: list[str]) -> dict:
         """Run one action. No timeout: killing a verb halfway through a change

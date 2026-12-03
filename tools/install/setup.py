@@ -80,9 +80,6 @@ BYOK_MODELS = {
                    "haiku": "anthropic/claude-haiku-4.5"},
 }
 TIERS = ("opus", "sonnet", "haiku")  # opencode_config.TIERS
-# `company init` copies these into a repo, where they outrank the engine and
-# provider chosen on this machine.
-MACHINE_CHOICE_FILES = ("providers.yaml", "harness.yaml")
 FREE_TIER_LIMITS = (
     "Free tiers differ. Groq's cannot run OpenCode (about 20k tokens a request, over\n"
     "its 7-8k a minute limit). Gemini's allows about 20 requests a day per model.")
@@ -636,11 +633,15 @@ class Setup:
         if self.dry:
             print("\nDry run: nothing was written.")
             return
+        from verbs.onboard import MACHINE_CHOICE_FILES
         print("\nDone. Open a new shell, then:\n  cd /path/to/your/repo\n"
+              "  company          opens the app: press o to set this repo up, p to start the PM\n"
+              "Or without the app:\n"
               f"  {shlex.quote(str(ROOT / 'install.sh'))} --onboard\n  company pm\n"
-              "(--onboard runs `company onboard`, then removes the default copies of\n"
-              f"{' and '.join(MACHINE_CHOICE_FILES)} it puts in .company/config/: they would\n"
-              "override the engine you chose here. Run it again after any `company init`.)")
+              "(o and --onboard run `company onboard --keep-engine`: it onboards, then removes\n"
+              f"the default copies of {' and '.join(MACHINE_CHOICE_FILES)} that init puts in\n"
+              ".company/config/: they would override the engine you chose here. Run it again\n"
+              "after any `company init`.)")
         if choice == "free":
             print("\nEach repo needs its own consent before free models may receive its code:\n"
                   "  company consent free-tier      (you type `yes`; it is recorded)")
@@ -682,36 +683,23 @@ class Setup:
 
 
 def onboard(run, dry: bool) -> int:
-    """`company onboard` in this repo, then drop the unchanged default copies
-    that would override this machine's engine and provider. A copy that differs
-    from the default is someone's own choice: kept, and named. Returns
+    """`company onboard --keep-engine` in this repo (it drops the unchanged
+    default copies that would override this machine's engine and provider; see
+    verbs/onboard.py, which the terminal app's onboard key runs too). Returns
     onboard's exit code."""
     import cliutil
+    from verbs.onboard import MACHINE_CHOICE_FILES
     repo = cliutil.find_repo_root()
-    config = repo / ".company" / "config"
     if dry:
-        print(f"would run `company onboard` in {repo}, then remove unchanged default copies "
-              f"of {', '.join(MACHINE_CHOICE_FILES)} from {config}")
+        print(f"would run `company onboard --keep-engine` in {repo}, which removes unchanged "
+              f"default copies of {', '.join(MACHINE_CHOICE_FILES)} from "
+              f"{repo / '.company' / 'config'}")
         return 0
     try:
-        code = run([str(ROOT / "bin" / "company"), "onboard"], cwd=repo).returncode
+        return run([str(ROOT / "bin" / "company"), "onboard", "--keep-engine"],
+                   cwd=repo).returncode
     except OSError as exc:
         raise SetupError(f"cannot run company onboard: {exc}") from None
-    # Also after a failed step: init has already made the copies.
-    print()
-    for name in MACHINE_CHOICE_FILES:
-        path = config / name
-        if not path.exists():
-            continue
-        if path.read_bytes() == (ROOT / "config" / name).read_bytes():
-            path.unlink()
-            print(f"removed {path} (an unchanged default): this computer's choice applies")
-        else:
-            print(f"kept {path}: it differs from the default, so it overrides the choice made "
-                  f"on this computer. Delete it if that is not what you want.")
-    if code:
-        print(f"`company onboard` stopped with exit {code}: fix what it reports, then re-run.")
-    return code
 
 
 def _check_model(provider: str | None, model: str) -> None:
