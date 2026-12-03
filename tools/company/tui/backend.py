@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tui import recent
+
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
 
 
@@ -23,15 +25,27 @@ class CLIError(Exception):
 
 
 class CompanyCLI:
-    def __init__(self, cwd, *, timeout=30, run=subprocess.run):
+    def __init__(self, cwd, *, timeout=30, run=subprocess.run, recents=None):
         self.cwd = cwd
         self.timeout = timeout
         self._run = run
+        self.recents = recents or recent.Recents()
+        self._env: dict = {}  # {"env": ...} for run() once a repo is chosen
+
+    def use(self, path) -> None:
+        """Switch every later child process to another repo: its folder as cwd
+        and its .company/ as COMPANY_ROOT. The path is resolved and must be a
+        directory; nothing changes otherwise."""
+        folder = Path(path).resolve()
+        if not folder.is_dir():
+            raise NotADirectoryError(f"{folder} is not a directory")
+        self.cwd = folder
+        self._env = {"env": {**os.environ, "COMPANY_ROOT": str(folder / ".company")}}
 
     def _call(self, argv: list[str], timeout):
         # No stdin: a verb that prompts must not compete with the TUI for keys.
         return self._run([sys.executable, str(CLI), *argv], cwd=self.cwd,
-                         capture_output=True, text=True, errors="replace",
+                         **self._env, capture_output=True, text=True, errors="replace",
                          stdin=subprocess.DEVNULL, timeout=timeout)
 
     # --- reads --------------------------------------------------------------
@@ -110,13 +124,9 @@ class CompanyCLI:
                                 "engine you chose at setup still applies; an edited copy is "
                                 "kept."}
 
-    def _onboarded(self) -> bool:
-        """Whether an initialised .company/ is at the cwd or above it.
-        (From a linked worktree the CLI uses the main checkout's, which this
-        does not look for.)"""
-        here = Path(self.cwd).resolve()
-        return any((d / ".company" / "events").is_dir()
-                   for d in (here, *here.parents))
+    def repo_root(self) -> Path | None:
+        """The folder holding the initialised .company/ at the cwd or above."""
+        return recent.repo_root(self.cwd)
 
     def start_pm(self) -> dict:
         """{argv, confirm_text} for `company pm` in the foreground, or {refusal}.
@@ -126,7 +136,7 @@ class CompanyCLI:
         `pm --dry-run` first, so a refusal (no engine, not eligible, Gemini
         detect-only) is read here and shown, instead of going by on a terminal
         the app has given up."""
-        if not self._onboarded():
+        if self.repo_root() is None:
             return {"refusal": f"{self.cwd} is not onboarded: press o first, then p."}
         engine = self.engine().get("engine") or "unknown"
         try:
@@ -146,7 +156,8 @@ class CompanyCLI:
         """Run a confirmed verb with the user's own terminal (stdin, stdout and
         stderr inherited), wait for it, and return its exit code. For a verb the
         user talks to; the app must be suspended around it."""
-        return self._run([sys.executable, str(CLI), *argv], cwd=self.cwd).returncode
+        return self._run([sys.executable, str(CLI), *argv], cwd=self.cwd,
+                         **self._env).returncode
 
     def execute(self, argv: list[str]) -> dict:
         """Run one action. No timeout: killing a verb halfway through a change

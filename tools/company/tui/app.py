@@ -16,15 +16,16 @@ from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.widgets import ContentSwitcher, Footer, OptionList, Static
 
-from tui import screens
+from tui import recent, screens
 from tui.screens.setup import ConfirmScreen, NoticeScreen, problem
-from tui.screens.status import clean
+from tui.screens.status import DataView, clean
 
 BANNER = "FREE TIER: prompts may be logged or used for training"
 # How `engine status` words the eligibility of a free_tier provider (and only
 # of one). A test holds this to verbs/engine.py.
 FREE_TIER_ELIGIBILITY = "free-tier consent for this repo"
 HOME_SCREEN = "status"
+PROJECTS_SCREEN = "projects"
 
 
 def is_free_tier(engine: dict) -> bool:
@@ -38,6 +39,7 @@ class CompanyApp(App):
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [Binding("q", "quit", "Quit"),
                 Binding("p", "start_pm", "Start PM"),
+                Binding("P", "show_projects", "Projects"),
                 *(Binding(str(n), f"show({n - 1})", show=False) for n in range(1, 10))]
 
     def __init__(self, backend, refresh_s: float = 5):
@@ -53,13 +55,24 @@ class CompanyApp(App):
         self.engine_error: str | None = None
         self._reading_engine = False
         self._starting_pm = False
+        self.recents = getattr(backend, "recents", None)  # a backend without one: no list
+        self.first = self._first_screen()
+
+    def _first_screen(self) -> int:
+        """Status, as ever, unless the app was opened outside any onboarded repo
+        and there are recent ones to go to."""
+        keys = [s["key"] for s in self.found]
+        if (PROJECTS_SCREEN in keys and self.recents is not None
+                and recent.repo_root(self.backend.cwd) is None and self.recents.read()):
+            return keys.index(PROJECTS_SCREEN)
+        return 0
 
     def compose(self) -> ComposeResult:
         yield Static(id="header", markup=False)
         yield Static(BANNER, id="banner", markup=False)
         with Horizontal(id="main"):
-            yield OptionList(*self._menu(0), id="sidebar", markup=False)
-            with ContentSwitcher(initial=self.views[0].id if self.views else None):
+            yield OptionList(*self._menu(self.first), id="sidebar", markup=False)
+            with ContentSwitcher(initial=self.views[self.first].id if self.views else None):
                 yield from self.views
         yield Footer()
 
@@ -68,7 +81,8 @@ class CompanyApp(App):
         self.query_one("#banner").display = False
         self._draw_header()
         if self.views:
-            self.action_show(0)
+            self.action_show(self.first)
+        self._remember_repo(bump=True)
         self._read_engine()
         self.set_interval(self.refresh_s, self.refresh_all)
 
@@ -90,6 +104,11 @@ class CompanyApp(App):
         # After the switch has made the view visible, or it cannot take focus.
         self.call_after_refresh(self._focus_into, view)
         self._refresh_view(view)
+
+    def action_show_projects(self) -> None:
+        for index, screen in enumerate(self.found):
+            if screen["key"] == PROJECTS_SCREEN:
+                self.action_show(index)
 
     def _focus_into(self, view) -> None:
         if len(self.screen_stack) > 1 or not view.display:
@@ -114,9 +133,46 @@ class CompanyApp(App):
     def refresh_all(self) -> None:
         """The header and the screen on show."""
         self._read_engine()
+        self._remember_repo()
         for view in self.views:
             if view.display:
                 self._refresh_view(view)
+
+    # --- the repo -------------------------------------------------------------
+
+    def _remember(self, path, bump: bool) -> None:
+        """Only on open or a switch does a repo jump to the front of the recent
+        list; a failure shows on the Projects screen, never here."""
+        if self.recents is None:
+            return
+        try:
+            self.recents.add(path, bump=bump)
+        except Exception as exc:  # an unwritable home: never fatal
+            self.recents.note = f"cannot write {self.recents.path}: {problem(exc)}"
+
+    def _remember_repo(self, bump: bool = False) -> None:
+        """Put the repo the app is in on the list once it is onboarded, so one
+        onboarded from here is added too."""
+        root = recent.repo_root(self.backend.cwd)
+        if root is not None:
+            self._remember(root, bump)
+
+    def switch_repo(self, path) -> None:
+        """Make `path` the repo: the backend's cwd and COMPANY_ROOT, and every
+        screen read again from it. Raises, changing nothing, if it is not a
+        directory."""
+        self.backend.use(path)
+        self.engine = self.engine_error = None
+        self._remember(path, bump=True)
+        for view in self.views:
+            if isinstance(view, DataView):  # the rows on show belong to the old repo
+                view.data = None
+                view.draw()
+        self._draw_header()
+        self._read_engine()
+        for index, screen in enumerate(self.found):
+            if screen["key"] == HOME_SCREEN:
+                self.action_show(index)
 
     def _read_engine(self) -> None:
         if not self._reading_engine:

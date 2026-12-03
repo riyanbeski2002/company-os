@@ -42,7 +42,11 @@ again is safe.
 
 **After install, run `company` in your project.** It opens the app (it needs a
 terminal and the Textual package setup installs): press `o` to set the repo up
-and `p` to start the PM. `company` with no arguments in a script or a pipe still
+and `p` to start the PM. `P` opens Projects, the repos you opened or onboarded
+recently (up to 10, kept in `~/.company/recent.json`, mode 0600): Enter switches
+the app to one, `x` takes one off the list. Opened outside an onboarded repo,
+the app starts there if the list is not empty. A repo whose folder or `.company/`
+has gone stays on the list, greyed as missing, until you remove it. `company` with no arguments in a script or a pipe still
 prints the usage and exits 2, and every `company <verb>` is unchanged.
 
 ### The five choices
@@ -178,6 +182,7 @@ without asking, and
 | `~/.zshrc` or `~/.bashrc` | always | One `PATH` line ending `# company-os` |
 | `~/.company/venv/` | always | Private Python environment: PyYAML and Textual, pinned (`tools/company/requirements.txt`). `company` runs from it when it is there. Re-running setup updates or rebuilds it; an older `~/.company/tui-venv/` is still used if it is ready, and never removed |
 | `~/.company/machine.yaml` | always | Engine, terms acceptance, gateway URL |
+| `~/.company/recent.json` | when the app opens in or onboards a repo | The app's recent projects: up to 10 paths, mode 0600. An unreadable one is set aside as `recent.json.bad` |
 | `~/.company/credentials.env` | choices 1, 2 | Your keys, mode 0600 |
 | `~/.company/config/providers.yaml` | choices 1, 2 (3 to 5 only reset its default) | Which model provider is used |
 | `~/.company/opencode/pm.json` | choices 1, 2 | OpenCode's config for the PM (`~/.config/opencode` is not touched) |
