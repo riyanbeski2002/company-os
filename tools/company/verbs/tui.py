@@ -170,7 +170,8 @@ def bare() -> str | None:
 
 def register(subparsers):
     p = subparsers.add_parser("tui", help="the terminal app (bare `company` opens it): "
-                                          "o sets the repo up, p starts the PM")
+                                          "o sets the repo up, p starts the PM, "
+                                          "P picks a recent project")
     p.add_argument("--refresh-s", type=float, default=5, help="seconds between refreshes")
     p.add_argument("--check", action="store_true",
                    help="print the textual version, the screens and the venv, then exit")
