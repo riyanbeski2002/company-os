@@ -88,14 +88,16 @@ give_up() {
 # No uv-created Python: offer to install one for Company OS only. Never sudo,
 # never brew, and no shell profile is touched.
 install_python() {
-  local yes=0 dry=0 tty=0 go=0 a answer=""
+  local yes=0 dry=0 tty=0 ni=0 go=0 a answer=""
   for a in "$@"; do
     case "$a" in
       --yes) yes=1 ;;
       --dry-run) dry=1 ;;
+      --non-interactive) ni=1 ;;
     esac
   done
-  [[ -t 0 ]] && tty=1
+  # --non-interactive never asks, even at a terminal: only --yes says yes.
+  [[ -t 0 ]] && (( ! ni )) && tty=1
 
   echo "Company OS needs Python 3.11+ (found: $(python3 -V 2>&1 || echo none))." >&2
   echo "Setup can install Python $PY_VERSION for Company OS only, with uv:" >&2
@@ -117,7 +119,7 @@ install_python() {
     read -r answer || answer=n
     case "$answer" in ""|y|Y|yes|YES|Yes) go=1 ;; esac
   else
-    echo "No terminal to ask on, and no --yes: not installing Python." >&2
+    echo "Not asking (no terminal, or --non-interactive) and no --yes: not installing Python." >&2
   fi
   (( go )) || give_up "Python $PY_VERSION was not installed"
 
