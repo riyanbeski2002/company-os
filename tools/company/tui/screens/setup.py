@@ -188,8 +188,8 @@ def report(engine: dict) -> str:
     else:
         item(eligible(said), f"eligibility: {said}", _eligibility_fix(said))
 
-    lines += ["", "To change engine, run one of these outside the TUI (installers need sudo "
-                  "and vendor steps):"]
+    lines += ["", "To change engine, run one of these outside the TUI (setup installs what it can for "
+                  "you alone; a system package may ask for your password):"]
     lines += [f"  {install_command(c)}" for c in ALL_CHOICES]
     lines += ["", "o: onboard this repo    p: start the PM    ctrl+r: refresh"]
     return clean("\n".join(lines))

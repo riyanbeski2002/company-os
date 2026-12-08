@@ -7,6 +7,7 @@ test makes with --without-pip."""
 import ast
 import contextlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -32,10 +33,14 @@ class FakeRun:
     """Stands in for subprocess.run: records each argv and does to the disk
     what the real command would."""
 
-    def __init__(self, runs=True, pip_fails=False):
+    def __init__(self, runs=True, pip_fails=False, versions=None):
         self.calls, self.runs, self.pip_fails = [], runs, pip_fails
+        # What the venv's package list says; the listing is not a `call`.
+        self.versions = versions or {}
 
     def __call__(self, argv, **kwargs):
+        if argv[-1] == pyvenv._LISTS:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(self.versions), "")
         self.calls.append(list(argv))
         if argv[1:3] == ["-m", "venv"]:
             venv = Path(argv[-1])
@@ -306,11 +311,11 @@ class TestStep(Step):
 
 class TestPrereqRows(unittest.TestCase):
     def info(self, **over):
-        return {"platform": "linux", "distro": "debian", "python": (3, 12, 3), "tomllib": True,
-                "venv_module": True, "venv": {"state": "missing", "path": "/h/.company/venv"},
-                "git": "/usr/bin/git", "node_problems": [], "sandbox": "bwrap",
-                "bwrap": "/usr/bin/bwrap", "socat": "/usr/bin/socat", "root": "/h/os",
-                "cwd": "/h", **over}
+        tools = {b: f"/usr/bin/{b}" for b in ("git", "curl", "bwrap", "socat", "tmux")}
+        return {"platform": "linux", "distro": "debian", "manager": "apt", "python": (3, 12, 3),
+                "tomllib": True, "venv_module": True,
+                "venv": {"state": "missing", "path": "/h/.company/venv"}, "tools": tools,
+                "node_problems": [], "sandbox": "bwrap", "root": "/h/os", "cwd": "/h", **over}
 
     def rows(self, engine="codex", **over):
         return {r["name"]: r for r in prereqs.check(engine, self.info(**over))}
@@ -353,13 +358,12 @@ class TestPrereqRows(unittest.TestCase):
         self.assertIn("move it aside", row["fix"])
 
     def test_python_older_than_3_11_prints_the_exact_fix(self):
-        for platform, distro, fix in (("macos", None, "brew install python@3.12"),
-                                      ("linux", "debian", "sudo apt install python3"),
-                                      ("linux", "fedora", "sudo dnf install python3")):
+        for platform, distro in (("macos", None), ("linux", "debian"), ("linux", "fedora")):
             row = self.rows(platform=platform, distro=distro, python=(3, 9, 6),
                             tomllib=False)["python3 >= 3.11"]
             self.assertFalse(row["ok"])
-            self.assertIn(fix, row["fix"])
+            self.assertIn("run ./install.sh", row["fix"])  # managed: no package, no brew
+            self.assertNotIn("brew", row["fix"])
         mac = self.rows(platform="macos", distro=None, python=(3, 9, 6), tomllib=False)
         self.assertIn("https://www.python.org/downloads/", mac["python3 >= 3.11"]["fix"])
         self.assertEqual(mac["python3 >= 3.11"]["found"], "3.9.6")

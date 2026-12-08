@@ -19,12 +19,13 @@ ENGINES = ("free", "byok", "claude", "codex", "agy")
 
 
 def info(**over) -> dict:
-    return {"platform": "linux", "distro": "debian", "python": (3, 12, 3), "tomllib": True,
-            "venv_module": True, "venv": {"state": "ok", "path": "/home/u/.company/venv"},
-            "git": "/usr/bin/git",
-            "node_problems": [], "sandbox": "bwrap", "bwrap": "/usr/bin/bwrap",
-            "socat": "/usr/bin/socat", "root": "/home/u/.company-os", "cwd": "/home/u",
-            **over}
+    tools = {b: f"/usr/bin/{b}" for b in ("git", "curl", "bwrap", "socat", "tmux")}
+    tools.update(over.pop("tools", {}))
+    return {"platform": "linux", "distro": "debian", "manager": "apt", "python": (3, 12, 3),
+            "tomllib": True, "venv_module": True,
+            "venv": {"state": "ok", "path": "/home/u/.company/venv"}, "tools": tools,
+            "node_problems": [], "sandbox": "bwrap", "root": "/home/u/.company-os",
+            "cwd": "/home/u", **over}
 
 
 def failed(rows) -> dict:
@@ -44,7 +45,9 @@ class TestCheck(unittest.TestCase):
     def test_old_python(self):
         fixes = failed(prereqs.check("codex", info(python=(3, 10, 12), tomllib=False,
                                                    platform="macos")))
-        self.assertIn("brew install python@3.12", fixes["python3 >= 3.11"])
+        # Python is managed on every platform: install.sh installs it, no package.
+        self.assertIn("run ./install.sh", fixes["python3 >= 3.11"])
+        self.assertNotIn("brew", fixes["python3 >= 3.11"])
 
     def test_no_one_is_told_to_install_pyyaml(self):
         # Setup puts it in the private venv (tests/test_install_venv.py).
@@ -60,8 +63,29 @@ class TestCheck(unittest.TestCase):
         self.assertEqual(fixes["private venv"], "sudo apt install python3-venv")
 
     def test_missing_git(self):
-        self.assertEqual(failed(prereqs.check("agy", info(git=None)))["git"],
-                         "sudo apt install git")
+        gone = {"tools": {"git": None}}
+        self.assertEqual(failed(prereqs.check("agy", info(**gone)))["git"],
+                         "sudo apt install -y git")
+        self.assertEqual(failed(prereqs.check("agy", info(distro="fedora", manager="dnf",
+                                                          **gone)))["git"],
+                         "sudo dnf install -y git")
+        self.assertEqual(failed(prereqs.check("agy", info(platform="macos", manager=None,
+                                                          **gone)))["git"],
+                         "xcode-select --install")
+
+    def test_one_command_fixes_every_missing_system_package(self):
+        gone = {"tools": {"git": None, "curl": None, "bwrap": None, "socat": None}}
+        rows = failed(prereqs.check("claude", info(sandbox="none", **gone)))
+        self.assertEqual(set(rows), {"git", "curl", "bubblewrap sandbox", "socat"})
+        self.assertEqual(set(rows.values()),
+                         {"sudo apt install -y git curl bubblewrap socat"})
+
+    def test_an_unknown_package_manager_names_the_packages(self):
+        rows = failed(prereqs.check("claude", info(
+            manager=None, sandbox="none", tools={"bwrap": None, "socat": None})))
+        for fix in rows.values():
+            self.assertEqual(fix, "install bubblewrap socat with your package manager "
+                                  "(apt, dnf, pacman or zypper)")
 
     def test_node_is_required_for_free_only(self):
         bad = info(node_problems=["node not found: fix-node", "npm not found: fix-npm"])
@@ -72,14 +96,14 @@ class TestCheck(unittest.TestCase):
             self.assertEqual(failed(prereqs.check(engine, bad)), {}, engine)
 
     def test_sandbox_on_linux_and_wsl2_for_free_byok_claude(self):
-        none = info(sandbox="none", bwrap=None, socat=None)
+        none = info(sandbox="none", tools={"bwrap": None, "socat": None})
         for platform in ("linux", "wsl2"):
             for engine in ("free", "byok"):
                 fixes = failed(prereqs.check(engine, {**none, "platform": platform}))
-                self.assertEqual(fixes, {"bubblewrap sandbox": "sudo apt install bubblewrap"})
+                self.assertEqual(fixes, {"bubblewrap sandbox": "sudo apt install -y bubblewrap"})
             fixes = failed(prereqs.check("claude", {**none, "platform": platform}))
             self.assertEqual(set(fixes), {"bubblewrap sandbox", "socat"})
-            self.assertEqual(set(fixes.values()), {"sudo apt install bubblewrap socat"})
+            self.assertEqual(set(fixes.values()), {"sudo apt install -y bubblewrap socat"})
         for engine in ("codex", "agy"):
             self.assertEqual(failed(prereqs.check(engine, none)), {})
         self.assertEqual(failed(prereqs.check("claude", {**none, "platform": "macos"})), {})
@@ -102,16 +126,17 @@ class TestCheck(unittest.TestCase):
 class TestGather(unittest.TestCase):
     def test_gather_reads_stub_binaries(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name, version in (("git", "2.0.0"), ("node", "v22.1.0"), ("npm", "10.2.0")):
+            for name, version in (("git", "2.0.0"), ("curl", "8.0.0"), ("node", "v22.1.0"),
+                                  ("npm", "10.2.0")):
                 path = Path(tmp) / name
                 path.write_text(f"#!/bin/sh\necho {version}\n")
                 path.chmod(0o755)
             with mock.patch.dict(os.environ, {"PATH": tmp}), \
                     mock.patch.object(prereqs.engines, "platform_name", return_value="macos"):
                 facts = prereqs.gather("free", run=subprocess.run)
-        self.assertEqual(facts["git"], str(Path(tmp) / "git"))
+        self.assertEqual(facts["tools"]["git"], str(Path(tmp) / "git"))
         self.assertEqual(facts["node_problems"], [])
-        self.assertIsNone(facts["socat"])
+        self.assertIsNone(facts["tools"]["socat"])
         self.assertEqual(failed(prereqs.check("free", facts)), {})
 
     def test_distro_from_os_release(self):

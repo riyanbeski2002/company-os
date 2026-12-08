@@ -9,6 +9,7 @@ in. Each module here (claude, opencode, codex, agy) exposes:
                             the change lines; idempotent, so a second run is []
                             (a refused overwrite is reported every run)
 
+Homebrew is never required: its commands are offered only when `brew` is on PATH.
 Nothing in INSTALL_COMMANDS is run from here: the caller shows the command and
 its vendor URL and the operator approves it. An empty argv means the vendor
 offers no scriptable install; the URL is the instruction.
@@ -19,6 +20,7 @@ What each engine does and does not protect is docs/terminal-app/ENGINES.md.
 from __future__ import annotations
 
 import importlib
+import shutil
 import sys
 from pathlib import Path
 
@@ -50,7 +52,9 @@ INSTALL_COMMANDS = {
     "claude": {"macos": [_CLAUDE], "linux": [_CLAUDE], "wsl2": [_CLAUDE]},
     "opencode": {"macos": [_OPENCODE, _OPENCODE_NPM], "linux": [_OPENCODE, _OPENCODE_NPM],
                  "wsl2": [_OPENCODE, _OPENCODE_NPM]},
-    "codex": {"macos": [_CODEX_BREW, _CODEX_NPM], "linux": [_CODEX_NPM], "wsl2": [_CODEX_NPM]},
+    # npm with Company OS's Node is the way; Homebrew only as an alternative, and
+    # only where it is already installed (commands() drops it otherwise).
+    "codex": {"macos": [_CODEX_NPM, _CODEX_BREW], "linux": [_CODEX_NPM], "wsl2": [_CODEX_NPM]},
     "agy": {"macos": [_AGY], "linux": [_AGY], "wsl2": [_AGY]},
 }
 
@@ -83,7 +87,8 @@ def commands(engine: str, platform: str) -> list:
     if platform not in PLATFORMS:
         raise ValueError(f"platform must be one of {PLATFORMS}, not {platform!r}")
     return [(description, list(argv), url)
-            for description, argv, url in INSTALL_COMMANDS[engine][platform]]
+            for description, argv, url in INSTALL_COMMANDS[engine][platform]
+            if not argv or argv[0] != "brew" or shutil.which("brew")]
 
 
 def detect_binary(name: str, binary_paths=()) -> dict:

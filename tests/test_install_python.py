@@ -35,6 +35,7 @@ class Base(unittest.TestCase):
             found = shutil.which(tool)
             if found:
                 (self.bin / tool).symlink_to(found)
+        self.stub(self.bin / "curl", "exit 0")  # install.sh stops without one (self.curl() replaces it)
 
     def stub(self, path: Path, body: str) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -142,7 +143,7 @@ class TestOffer(Base):
         self.curl()
         r = self.install_on_tty("n\n")
         self.assertEqual(r.returncode, 1)
-        self.assertRegex(r.stderr, r"(brew|apt|dnf) install python")
+        self.assertRegex(r.stderr, r"(python\.org|apt install python|dnf install python)")
         self.assertIn("nothing was changed", r.stderr)
         self.assertEqual(self.downloads(), [])
         self.assertFalse(self.machine.exists())
@@ -153,7 +154,7 @@ class TestOffer(Base):
         r = self.install()
         self.assertEqual(r.returncode, 1)
         self.assertIn("no --yes", r.stderr)
-        self.assertRegex(r.stderr, r"(brew|apt|dnf) install python")
+        self.assertRegex(r.stderr, r"(python\.org|apt install python|dnf install python)")
         self.assertEqual(self.downloads(), [])
 
     def test_non_interactive_without_yes_means_no_even_at_a_terminal(self):
@@ -247,7 +248,7 @@ class TestFailures(Base):
         r = self.install("--yes")
         self.assertEqual(r.returncode, 1)
         self.assertIn("could not download", r.stderr)
-        self.assertRegex(r.stderr, r"(brew|apt|dnf) install python")
+        self.assertRegex(r.stderr, r"(python\.org|apt install python|dnf install python)")
         self.assertFalse((self.machine / "bin" / "uv").exists())
 
     def test_a_failed_python_install_says_what_stays_downloaded_and_where(self):
@@ -258,7 +259,7 @@ class TestFailures(Base):
         r = self.install("--yes")
         self.assertEqual(r.returncode, 1)
         self.assertIn("uv python install 3.12 failed", r.stderr)
-        self.assertRegex(r.stderr, r"(brew|apt|dnf) install python")
+        self.assertRegex(r.stderr, r"(python\.org|apt install python|dnf install python)")
         self.assertIn(f"rm -rf {self.machine}/bin", r.stderr)
 
     def curl_with_failing_uv(self) -> str:
@@ -269,10 +270,10 @@ class TestFailures(Base):
 
 
 class TestScript(unittest.TestCase):
-    def test_nothing_runs_sudo_brew_or_touches_a_shell_profile(self):
+    def test_nothing_runs_sudo_or_brew_install_or_touches_a_shell_profile(self):
         text = (ROOT / "install.sh").read_text(encoding="utf-8")
         code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
-        for word in ("sudo ", "brew ", ".zshrc", ".bashrc", ".profile"):
+        for word in ("sudo ", "brew install", ".zshrc", ".bashrc", ".profile"):
             self.assertNotIn(word, "\n".join(
                 l for l in code.splitlines() if "echo" not in l and "printf" not in l), word)
 

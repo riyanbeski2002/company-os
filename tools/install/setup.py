@@ -1,17 +1,21 @@
 """The one setup command (`./install.sh`) for macOS, Linux and WSL2.
 
   1 choose an engine      4 free / byok: set up the model provider
-  2 check prerequisites,  5 PATH      6 wire the engine    7 record it
-    Node if the engine    8 self-check
-    needs it, and the     9 how to start
-    private venv
+  2 system packages (one  5 PATH      6 wire the engine    7 record it
+    command, asked once),  8 self-check
+    prerequisites, Node    9 how to start
+    if the engine needs it,
+    and the private venv
   3 offer to install its
     CLI
 
 Nothing is written before the prerequisites pass and the terms are accepted,
-except Node (downloaded after one y, only when the engine needs it and none in
-range is found) and the private venv (PyYAML and Textual, installed after one
-y), which setup then re-runs itself under: it has to, to import PyYAML.
+except system packages (one command, run only after a y at a terminal: sudo
+asks for your password; --yes-sudo answers that y), Node (downloaded after one
+y, only when the engine needs it and none in range is found) and the private
+venv (PyYAML and Textual, installed after one y), which setup then re-runs
+itself under: it has to, to import PyYAML. Re-running compares each dependency
+setup installed with its pin, upgrades it when older and says what it did.
 Every prompt has a flag. A provider key is read with getpass, or from an env
 var named by --key-env (never from the command line), and is stored only in the
 machine's credentials.env. --dry-run prints each change and writes nothing.
@@ -42,12 +46,14 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "install"))
 sys.path.insert(0, str(ROOT / "tools" / "company"))
 
+import deps  # noqa: E402
 import engines  # noqa: E402
 import nodecheck  # noqa: E402
 import nodeinstall  # noqa: E402
 import prereqs  # noqa: E402
 import pyvenv  # noqa: E402
 import services  # noqa: E402
+import sysdeps  # noqa: E402
 
 LICENSE_PATH = ROOT / "LICENSE"
 TERMS_PATH = ROOT / "tools" / "company" / "notices" / "terms.txt"
@@ -88,9 +94,7 @@ TIERS = ("opus", "sonnet", "haiku")  # opencode_config.TIERS
 FREE_TIER_LIMITS = (
     "Free tiers differ. Groq's cannot run OpenCode (about 20k tokens a request, over\n"
     "its 7-8k a minute limit). Gemini's allows about 20 requests a day per model.")
-# The choices that run npm for their CLI, and the binary that makes npm unneeded.
-# free always needs Node: it builds FreeLLMAPI.
-NPM_CLI = {"byok": "opencode", "codex": "codex"}
+NPM_CLI = deps.NPM_CLI
 DEFAULT_PORT = 3001
 KEYS_PAGE = "https://freellmapi.co/models"
 HEALTH_TRIES = 10
@@ -197,6 +201,105 @@ class Setup:
             raise SetupError("prerequisites are missing: run the fixes above, then re-run. "
                              "Nothing was changed.")
 
+    # --- 2: system packages: one command, asked once --------------------------
+
+    def facts(self, choice: str) -> dict:
+        return self.info if self.info is not None else prereqs.gather(choice, self.run)
+
+    def approved(self, argv: list[str], prompt: str) -> bool:
+        """May `argv` run now? Without sudo: --yes, or a typed y at a terminal.
+        With sudo: only at a terminal (it asks for the password there), and a
+        typed y, or --yes-sudo. --yes alone never authorises sudo."""
+        if argv[0] != "sudo":
+            return self.confirm(prompt)
+        if not self.interactive:
+            return False
+        return self.args.yes_sudo or self.ask(f"{prompt} [y/N] ").strip().lower() in ("y", "yes")
+
+    def system_packages(self, choice: str) -> None:
+        """Every missing system dependency the choice needs, installed by one
+        command for this machine's package manager. Declining stops setup when
+        something required is missing; tmux alone is optional."""
+        info = self.facts(choice)
+        if info["platform"] == "macos":
+            self.macos_tools(choice, info)
+            return
+        plan = sysdeps.plan(info, choice, root=os.geteuid() == 0)
+        if plan["required"] or plan["optional"]:
+            self.install_system(choice, plan)
+        self.apparmor(choice)
+
+    def install_system(self, choice: str, plan: dict) -> None:
+        names = plan["required"] + [f"{n} (optional)" for n in plan["optional"]]
+        print(f"\nSystem packages missing: {', '.join(names)}")
+        if plan["argv"] is None:
+            if plan["required"]:
+                raise SetupError(
+                    f"no supported package manager here (apt, dnf, pacman or zypper). Install "
+                    f"{' '.join(plan['packages'])} with yours, then re-run. Nothing was changed.")
+            print("  tmux is optional: without it the gallery is unavailable")
+            return
+        print(f"  One command installs them:\n    {shlex.join(plan['argv'])}")
+        if self.dry:
+            print("  would ask before running it (y/N)")
+            return
+        self.need_terms_flag()  # still nothing written
+        if not self.approved(plan["argv"], "  Run it?"):
+            if plan["required"]:
+                raise SetupError("not run: run that command yourself, then re-run setup (it "
+                                 "asks for sudo only at a terminal, and only on a y or "
+                                 "--yes-sudo; --yes does not authorise it). Nothing was changed.")
+            print("  not run: tmux is optional, the gallery stays unavailable")
+            return
+        self.must_run(plan["argv"], "the system package install")
+        left = sysdeps.plan(self.facts(choice), choice)["required"]
+        if left:
+            raise SetupError(f"{', '.join(left)} still not found after that command: check "
+                             f"its output, then re-run")
+
+    def apparmor(self, choice: str) -> None:
+        """bubblewrap is installed and still cannot sandbox (Ubuntu 24.04's
+        AppArmor): offer the fix the same way, as one command."""
+        info = self.facts(choice)
+        if (info["platform"] not in deps.LINUX or choice not in deps.SANDBOXED
+                or not info["tools"].get("bwrap") or info["sandbox"] == "bwrap"):
+            return
+        argv = sysdeps.apparmor_argv()
+        print("\nbubblewrap is installed but cannot create a sandbox (AppArmor, on Ubuntu "
+              f"24.04). One command allows it:\n    {argv[-1]}")
+        if self.dry:
+            print("  would ask before running it (y/N)")
+            return
+        self.need_terms_flag()
+        if self.approved(["sudo"], "  Run it?"):
+            self.must_run(argv, "the AppArmor profile")
+
+    def macos_tools(self, choice: str, info: dict) -> None:
+        """git comes with the Xcode Command Line Tools (no sudo); tmux is
+        optional, and brew is offered for it only if it is already here."""
+        tools = info["tools"]
+        if not tools.get("git"):
+            print("\ngit is missing. macOS installs it with the Xcode Command Line Tools "
+                  f"(no sudo):\n    {shlex.join(sysdeps.XCODE_SELECT)}")
+            if self.dry:
+                print("  would ask before running it (y/N)")
+                return
+            self.need_terms_flag()
+            if not self.confirm("  Run it?"):
+                raise SetupError("git is needed: run `xcode-select --install`, then re-run "
+                                 "setup. Nothing was changed.")
+            self.must_run(sysdeps.XCODE_SELECT, "xcode-select --install")
+            raise SetupError("xcode-select opened its installer: re-run setup after it "
+                             "finishes. Nothing else was changed.")
+        if not tools.get("tmux"):
+            print("\ntmux is not installed: the gallery is unavailable (that is not an error).")
+            if shutil.which("brew"):
+                print("  Homebrew is here, so `brew install tmux` would add it.")
+                if self.dry:
+                    print("  would ask before running it (y/N)")
+                elif self.confirm("  Run it?"):
+                    self.must_run(["brew", "install", "tmux"], "brew install tmux")
+
     # --- 2a: Node, when the engine's install or build needs npm ---------------
 
     def needs_node(self, choice: str) -> bool:
@@ -215,6 +318,7 @@ class Setup:
             else nodecheck.check_node(self.run)
         if not problems:
             if nodecheck.managed_in_use(self.run):
+                self.upgrade_managed_node()
                 self.use_managed_node(announce=not self.args.resumed)
             return
         name = nodeinstall.archive_name()
@@ -244,6 +348,32 @@ class Setup:
         else:
             raise SetupError(f"Node was unpacked into {managed} but does not run here: remove "
                              f"it and install Node 22 by hand.\n{self.node_manual()}")
+
+    def upgrade_managed_node(self) -> None:
+        """Company OS's own Node, in use, older than the pin: replace it in
+        place (after the same y as the first install). Else say it is current."""
+        have, pin = nodecheck.managed_version(self.run), nodeinstall.NODE_VERSION
+        if self.args.resumed or not deps.older(have, pin):
+            if not self.args.resumed:
+                print(f"\nnode ok ({have})")
+            return
+        print(f"\nNode.js: Company OS's own is {have}; the pin is {pin}. Setup will replace it "
+              f"in {nodecheck.managed_dir()}:")
+        for step in nodeinstall.steps(nodeinstall.archive_name()):
+            print(f"    {step}")
+        if self.dry:
+            print("  would ask before downloading (y/N)")
+            return
+        self.need_terms_flag()
+        if not self.confirm("  Upgrade it?"):
+            print(f"  kept node {have}: re-run and answer y (or pass --yes) to upgrade")
+            return
+        try:
+            nodeinstall.install()
+        except nodeinstall.NodeInstallError as exc:
+            raise SetupError(f"Node upgrade failed: {exc}\nNode {have} is still in place; "
+                             f"downloads go in {nodeinstall.downloads_dir()}.") from None
+        print(f"  upgraded node {have} -> {pin}")
 
     def node_unavailable(self, choice: str, why: str) -> None:
         if choice == "free":
@@ -277,6 +407,10 @@ class Setup:
         dry run has no PyYAML to go on with)."""
         venv = pyvenv.venv_dir()
         state = pyvenv.status(self.run, venv)["state"]
+        if state == "ok" and not self.args.resumed:
+            print("\nPrivate Python environment: " + str(venv))
+            for line in pyvenv.changes(pyvenv.installed(self.run, venv)):
+                print(f"  {line}")
         if state != "ok":
             print(f"\nPrivate Python environment: {venv}")
             print("  Company OS keeps the Python packages it needs in this one folder and "
@@ -291,7 +425,8 @@ class Setup:
                 if not self.confirm("  Install them?"):
                     raise SetupError("not installed: Company OS needs these packages. Re-run "
                                      "and answer y (or pass --yes). Nothing was changed.")
-                pyvenv.install(self.run, venv)
+                for line in pyvenv.install(self.run, venv):
+                    print(f"  {line}")
                 print(f"  installed: {venv}")
         if pyvenv.running_in(venv):
             return False
@@ -450,11 +585,7 @@ class Setup:
                   f"and register {url} as provider freellmapi (default) in "
                   f"{machine.home() / 'config' / 'providers.yaml'}")
             return
-        print(f"\nInstalling FreeLLMAPI in {dest} (clone, pinned commit, npm build) ...")
-        try:
-            freellmapi.install(dest, port=port, run=self.run)
-        except (freellmapi.InstallError, OSError, subprocess.CalledProcessError) as exc:
-            raise SetupError(f"FreeLLMAPI install failed: {exc}") from None
+        self.install_freellmapi(freellmapi, dest, port)
         key = self.key_from_env()
         old = self.stored_key(freellmapi.KEY_NAME)
         running = bool(old) and services.health(url, old)["ok"]
@@ -482,6 +613,24 @@ class Setup:
             raise SetupError(f"FreeLLMAPI at {url} is not healthy: {health['error']}. Check "
                              f"that it is running and the key is right, then re-run.")
         print(f"  FreeLLMAPI healthy, {len(health['models'])} models")
+
+    def install_freellmapi(self, freellmapi, dest: Path, port: int) -> None:
+        """Clone, pin and build it, unless the checkout already is at the pin and
+        built: then nothing runs. Says which: 'ok', 'installed' or 'upgraded'."""
+        pin = freellmapi.PINNED_COMMIT
+        have = prereqs.freellmapi_commit(self.run, dest) if (dest / ".git").exists() else None
+        env = dest / freellmapi.ENV_FILE
+        if (have == pin and (dest / "server" / "dist" / "index.js").exists() and env.exists()
+                and freellmapi._env_host(env) in freellmapi._LOCAL_HOSTS):
+            print(f"\nFreeLLMAPI ok ({pin[:12]})")
+            return
+        print(f"\nInstalling FreeLLMAPI in {dest} (clone, pinned commit, npm build) ...")
+        try:
+            freellmapi.install(dest, port=port, run=self.run)
+        except (freellmapi.InstallError, OSError, subprocess.CalledProcessError) as exc:
+            raise SetupError(f"FreeLLMAPI install failed: {exc}") from None
+        print(f"  upgraded FreeLLMAPI {have[:12]} -> {pin[:12]}" if have
+              else f"  installed FreeLLMAPI {pin[:12]}")
 
     def start_service(self, service: dict, running: bool) -> None:
         files = {path: body if isinstance(body, bytes) else body.encode("utf-8")
@@ -745,6 +894,7 @@ class Setup:
         choice = self.choose()
         engine = CHOICES[choice][1]
         if not self.args.resumed:  # the run that handed over has done this
+            self.system_packages(choice)
             self.check_prereqs(choice)
         self.node_step(choice)  # also after the hand-over: it puts Node on this PATH
         if self.private_venv(choice):
@@ -875,7 +1025,13 @@ def parser() -> argparse.ArgumentParser:
                    help="accept the terms of use without being asked")
     p.add_argument("--yes", action="store_true",
                    help="install the private venv's packages, and run the engine install and "
-                        "service activation commands, without asking")
+                        "service activation commands, without asking (not sudo: --yes-sudo)")
+    p.add_argument("--yes-sudo", action="store_true",
+                   help="also answer yes to the one system package command, which runs sudo "
+                        "(--yes alone never does; neither runs sudo without a terminal)")
+    p.add_argument("--check", action="store_true",
+                   help="only print every dependency, who needs it, what is found and what "
+                        "setup would do about it")
     p.add_argument("--non-interactive", action="store_true",
                    help="never prompt (the default when stdin is not a terminal)")
     p.add_argument("--provider", choices=list(BYOK), help="byok: whose key")
@@ -910,6 +1066,9 @@ def main(argv=None, *, input_fn=input, getpass_fn=getpass.getpass, run=subproces
             problems = release_problems()
             print("\n".join(problems) or "releasable")
             return 1 if problems else 0
+        if args.check:
+            print(prereqs.format_table(prereqs.report(args.engine or "free", info, run)))
+            return 0
         if args.onboard:
             return onboard(run, args.dry_run)
         if interactive is None:

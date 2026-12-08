@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Fetch Company OS and run its setup:
 #   curl -fsSL https://raw.githubusercontent.com/riyanbeski2002/company-os/main/get.sh | bash
-# Python is install.sh's concern: it installs one for Company OS if there is none.
+# Python is install.sh's concern: it installs one for Company OS if there is none,
+# and upgrades the uv and Python it installed earlier: run this again to update.
+# Every dependency is listed in tools/install/deps.py.
 # Arguments go to install.sh (with a pipe: `... | bash -s -- --dry-run`).
 set -euo pipefail
 
@@ -12,8 +14,11 @@ main() {
   local repo="${COMPANY_OS_REPO:-https://github.com/riyanbeski2002/company-os.git}"
   local dir="${COMPANY_OS_DIR:-$HOME/.company-os}"
 
+  # The sentences are tools/install/deps.py's STOP_MESSAGES (a test holds them equal).
   command -v git >/dev/null 2>&1 \
-    || fail "git is not installed (macOS: xcode-select --install; Ubuntu: sudo apt install git; Fedora: sudo dnf install git)"
+    || fail "git is not installed: git is needed to fetch Company OS (macOS: xcode-select --install; Ubuntu: sudo apt install git; Fedora: sudo dnf install git)"
+  command -v curl >/dev/null 2>&1 \
+    || fail "curl is not installed: curl is needed to fetch Python and Node (macOS ships it: check your PATH; Ubuntu: sudo apt install curl; Fedora: sudo dnf install curl)"
 
   if [[ -e "$dir" ]]; then
     # .git itself, not `rev-parse`: that also answers yes inside a repo above it.
