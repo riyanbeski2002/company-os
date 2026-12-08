@@ -77,7 +77,7 @@ Setup checks all of this and prints the exact fix for anything missing.
 
 | | macOS | Ubuntu / Debian / WSL2 | Fedora |
 |---|---|---|---|
-| Python 3.11+ (a fresh Mac's `/usr/bin/python3` is 3.9) | `brew install python@3.12`, or the installer from python.org | `sudo apt install python3` | `sudo dnf install python3` |
+| Python 3.11+ (a fresh Mac's `/usr/bin/python3` is 3.9) | Setup installs it if needed (below). By hand: `brew install python@3.12`, or the installer from python.org | Setup installs it if needed. By hand: `sudo apt install python3` | Setup installs it if needed. By hand: `sudo dnf install python3` |
 | Python `venv` module | included | `sudo apt install python3-venv` | included |
 | git | `xcode-select --install` | `sudo apt install git` | `sudo dnf install git` |
 | Choice 1: Node >=20.18 and <25, npm 10+ | `brew install node@22 && brew link --overwrite node@22` | Node 22 LTS via nvm or NodeSource | same as Ubuntu |
@@ -91,6 +91,17 @@ Setup installs the Python packages Company OS needs (PyYAML, and Textual for
 your system Python. It shows what it will install and from where (the pinned
 versions in `tools/company/requirements.txt`, from PyPI), and asks once; `--yes`
 answers it. Say no and setup stops with nothing changed.
+
+If there is no Python 3.11+ (`install.sh` looks at the private venv, a Python it
+installed earlier, then `python3`, `python3.13`, `python3.12`, `python3.11`), it
+asks once whether to install Python 3.12 for Company OS only, using
+[uv](https://astral.sh/uv) 0.10.8: the installer comes from `astral.sh`, uv's
+binary from github.com/astral-sh/uv, and Python from
+github.com/astral-sh/python-build-standalone. It needs no admin rights, never
+uses `sudo` or `brew`, and edits no shell profile or `PATH`. `--yes` answers
+yes; with no terminal and no `--yes` the answer is no, and setup prints the
+manual fixes above and exits non-zero. `--dry-run` prints these steps and runs
+none. Re-running reuses what was installed.
 
 ### Windows (WSL2)
 
@@ -180,6 +191,8 @@ without asking, and
 |---|---|---|
 | `~/.company-os/` | `get.sh` | The Company OS checkout |
 | `~/.zshrc` or `~/.bashrc` | always | One `PATH` line ending `# company-os` |
+| `~/.company/bin/uv` | only if no Python 3.11+ was found and you said yes | The uv binary (a pinned release) used to install Python; it is not put on `PATH` |
+| `~/.company/python/`, `~/.company/uv-cache/` | same | The managed Python 3.12 (used by setup and to build the venv), and uv's download cache |
 | `~/.company/venv/` | always | Private Python environment: PyYAML and Textual, pinned (`tools/company/requirements.txt`). `company` runs from it when it is there. Re-running setup updates or rebuilds it; an older `~/.company/tui-venv/` is still used if it is ready, and never removed |
 | `~/.company/machine.yaml` | always | Engine, terms acceptance, gateway URL |
 | `~/.company/recent.json` | when the app opens in or onboards a repo | The app's recent projects: up to 10 paths, mode 0600. An unreadable one is set aside as `recent.json.bad` |
