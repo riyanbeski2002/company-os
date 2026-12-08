@@ -351,6 +351,11 @@ class Launchable(unittest.TestCase):
             ("task", "A", "backend-engineer"), ("task", "B", "frontend-engineer"),
             ("task", "G", "backend-engineer"), ("task", "I", "backend-engineer")])
 
+    def test_a_merged_dependency_is_met_as_in_company_run(self):
+        tasks = [task("D", "MERGED"), task("L", depends_on=["D"]),
+                 task("U", "IN_PROGRESS"), task("M", depends_on=["U"])]
+        self.assertEqual(self.ids(tasks), [("task", "L", "backend-engineer")])
+
     def test_a_group_offers_each_gate_still_pending(self):
         members = [reviewed("A"), reviewed("B")]
         for member in members:

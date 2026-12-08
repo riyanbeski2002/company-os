@@ -47,7 +47,7 @@ def launchable(tasks: list[dict]) -> list[dict]:
 
     def met(dep):  # as `company run`: finished, or a contract published
         other = by_id.get(dep) or {}
-        return other.get("status") in ("DONE", "INTEGRATION") or bool(other.get("contracts"))
+        return other.get("status") in ("DONE", "MERGED", "INTEGRATION") or bool(other.get("contracts"))
 
     rows = []
     for task in tasks:
