@@ -116,7 +116,7 @@ class NodeGateTests(unittest.TestCase):
                 self.assertEqual(len(problems), 1)
                 self.assertIn(v, problems[0])
                 self.assertIn("node", problems[0])
-                self.assertRegex(problems[0], r"brew install|nvm")
+                self.assertIn("nvm", problems[0])
 
     def test_accepted_versions(self):
         for v in ("20.18.0", "22.11.0", "24.3.0"):

@@ -80,7 +80,7 @@ Setup checks all of this and prints the exact fix for anything missing.
 | Python 3.11+ (a fresh Mac's `/usr/bin/python3` is 3.9) | Setup installs it if needed (below). By hand: `brew install python@3.12`, or the installer from python.org | Setup installs it if needed. By hand: `sudo apt install python3` | Setup installs it if needed. By hand: `sudo dnf install python3` |
 | Python `venv` module | included | `sudo apt install python3-venv` | included |
 | git | `xcode-select --install` | `sudo apt install git` | `sudo dnf install git` |
-| Choice 1: Node >=20.18 and <25, npm 10+ | `brew install node@22 && brew link --overwrite node@22` | Node 22 LTS via nvm or NodeSource | same as Ubuntu |
+| Node >=20.18 and <25, npm 10+ (choice 1; choice 2 and Codex when their CLI is installed with npm) | Setup installs it if needed (below). By hand: the installer from nodejs.org, or nvm | Setup installs it if needed. By hand: nodejs.org or nvm | same as Ubuntu |
 | Choices 1, 2, 3: sandbox | built in | `sudo apt install bubblewrap` (choice 3: `bubblewrap socat`) | `sudo dnf install bubblewrap` (choice 3: `bubblewrap socat`) |
 
 Ubuntu 24.04 may block bubblewrap even when it is installed; setup prints the
@@ -102,6 +102,24 @@ uses `sudo` or `brew`, and edits no shell profile or `PATH`. `--yes` answers
 yes; with no terminal and no `--yes` the answer is no, and setup prints the
 manual fixes above and exits non-zero. `--dry-run` prints these steps and runs
 none. Re-running reuses what was installed.
+
+If a choice needs Node (choice 1 always; choice 2 and Codex when their CLI is
+not yet installed, because their npm install option needs it) and there is no
+Node in range (>=20.18 and <25, npm 10+) on `PATH`, setup asks once whether to
+install Node 22 for Company OS only, in `~/.company/node`. It downloads the
+pinned release for your OS and CPU from `https://nodejs.org/dist/<version>/`,
+checks it against that release's `SHASUMS256.txt` (a mismatch is refused and the
+file deleted), and unpacks it. It needs no admin rights, never uses `sudo` or
+`brew`, and edits no shell profile or `PATH`: setup runs `npm` and builds
+FreeLLMAPI with that Node first on its own `PATH`, and the FreeLLMAPI service
+runs it by absolute path. A Node already in range is used as it is, and Homebrew
+is never required. `--yes` answers yes; with no terminal and no `--yes` the
+answer is no. Say no (or let the download fail) and setup prints the manual
+options (the nodejs.org installer, nvm, `brew` if you have it). For choice 1 it
+then stops, with nothing changed beyond the download, which lives in
+`~/.company/downloads` only while setup runs; for choice 2 and Codex it carries
+on without the npm option. `--dry-run` prints the steps and runs none.
+Re-running reuses the Node in `~/.company/node`.
 
 ### Windows (WSL2)
 
@@ -193,6 +211,7 @@ without asking, and
 | `~/.zshrc` or `~/.bashrc` | always | One `PATH` line ending `# company-os` |
 | `~/.company/bin/uv` | only if no Python 3.11+ was found and you said yes | The uv binary (a pinned release) used to install Python; it is not put on `PATH` |
 | `~/.company/python/`, `~/.company/uv-cache/` | same | The managed Python 3.12 (used by setup and to build the venv), and uv's download cache |
+| `~/.company/node/` | only if the choice needs Node, none in range was found, and you said yes | The managed Node 22 from nodejs.org (and npm). An `npm install -g` that setup runs puts its CLI here too. It is not put on `PATH`; `~/.company/downloads/` holds the download only while setup runs |
 | `~/.company/venv/` | always | Private Python environment: PyYAML and Textual, pinned (`tools/company/requirements.txt`). `company` runs from it when it is there. Re-running setup updates or rebuilds it; an older `~/.company/tui-venv/` is still used if it is ready, and never removed |
 | `~/.company/machine.yaml` | always | Engine, terms acceptance, gateway URL |
 | `~/.company/recent.json` | when the app opens in or onboards a repo | The app's recent projects: up to 10 paths, mode 0600. An unreadable one is set aside as `recent.json.bad` |
