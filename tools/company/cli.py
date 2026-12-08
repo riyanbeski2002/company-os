@@ -990,7 +990,7 @@ def cmd_run(args):
 
     contracts = _contracts_for(tasks, task)
     unmet = [d for d in (task.get("depends_on") or [])
-             if tasks.get(d, {}).get("status") not in ("DONE", "INTEGRATION")
+             if tasks.get(d, {}).get("status") not in ("DONE", "MERGED", "INTEGRATION")
              and not any(c["task"] == d for c in contracts)]
     # A dependency that reported ready (or published a contract) while its
     # worker is still running can commit again before it exits: refactor-v3,

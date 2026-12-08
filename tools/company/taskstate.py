@@ -367,7 +367,11 @@ def fold(events: list[dict], gate_key: bytes | None = None) -> dict[str, dict]:
             # downgrading DONE (a merge recorded after DONE would otherwise
             # erase the stronger, evidenced claim) and ABANDONED from being
             # reopened by a later ESCALATION_RAISED, the same rule either way.
-            if task.get("status") in TERMINAL_STATUSES:
+            # The one upgrade: an evidenced TASK_COMPLETED after MERGED. DONE
+            # is the stronger claim (merged AND gated), so it may replace MERGED.
+            if task.get("status") == "MERGED" and name == "TASK_COMPLETED":
+                task["status"] = implied
+            elif task.get("status") in TERMINAL_STATUSES:
                 pass
             else:
                 task["status"] = implied
