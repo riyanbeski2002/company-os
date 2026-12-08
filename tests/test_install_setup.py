@@ -92,10 +92,12 @@ class Base(unittest.TestCase):
         path.chmod(0o755)
 
     def info(self, **over):
-        return {"platform": "macos", "distro": None, "python": (3, 12, 0), "tomllib": True,
-                "venv_module": True, "venv": {"state": "ok", "path": "~/.company/venv"},
-                "git": "/usr/bin/git",
-                "node_problems": [], "sandbox": None, "bwrap": None, "socat": None,
+        tools = {"git": "/usr/bin/git", "curl": "/usr/bin/curl", "tmux": "/usr/bin/tmux",
+                 **over.pop("tools", {})}
+        return {"platform": "macos", "distro": None, "manager": None, "python": (3, 12, 0),
+                "tomllib": True, "venv_module": True,
+                "venv": {"state": "ok", "path": "~/.company/venv"}, "tools": tools,
+                "node_problems": [], "sandbox": None,
                 "root": str(ROOT), "cwd": str(self.base), **over}
 
     def fake_run(self, argv, **kwargs):
@@ -573,11 +575,22 @@ class TestTerms(Base):
 class TestPrereqFailure(Base):
     def test_every_fix_listed_and_nothing_written(self):
         before = snapshot(self.base)
-        bad = self.info(platform="linux", distro="debian", git=None, sandbox="none",
-                        node_problems=["node not found: fix-node"])
+        bad = self.info(node_problems=["node not found: fix-node"], python=(3, 9, 6),
+                        tomllib=False)
         self.assertEqual(self.unattended("free", "--yes", info=bad), 1)
-        for fix in ("sudo apt install git", "fix-node", "sudo apt install bubblewrap"):
+        for fix in ("fix-node", "run ./install.sh"):
             self.assertIn(fix, self.out)
+        self.assertIn("Nothing was changed", self.err)
+        self.assertEqual(snapshot(self.base), before)
+        self.assertEqual(self.calls, [])
+        self.install.assert_not_called()
+
+    def test_missing_system_packages_stop_with_the_one_command_and_write_nothing(self):
+        before = snapshot(self.base)
+        bad = self.info(platform="linux", distro="debian", manager="apt", sandbox="none",
+                        tools={"git": None, "bwrap": None})
+        self.assertEqual(self.unattended("free", "--yes", info=bad), 1)
+        self.assertIn("sudo apt install -y git bubblewrap", self.out)
         self.assertIn("Nothing was changed", self.err)
         self.assertEqual(snapshot(self.base), before)
         self.assertEqual(self.calls, [])
@@ -676,7 +689,7 @@ class TestShellScripts(Base):
         r = subprocess.run([self.BASH, str(ROOT / "install.sh")], capture_output=True,
                            text=True, env={"PATH": self.real_path(self.bin)})
         self.assertEqual(r.returncode, 1)
-        self.assertRegex(r.stderr, r"(brew|apt|dnf) install python")
+        self.assertRegex(r.stderr, r"(python\.org|apt install python|dnf install python)")
 
     def origin(self) -> Path:
         repo = self.base / "origin"

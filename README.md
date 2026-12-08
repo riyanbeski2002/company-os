@@ -73,18 +73,69 @@ command and its source page, and runs it only if you answer `y`.
 
 ### Before you start
 
-Setup checks all of this and prints the exact fix for anything missing.
+Setup checks all of this and prints the exact fix for anything missing. Every
+runtime dependency is in one list, `tools/install/deps.py`; this table is that
+list. **How setup provides it:** `managed` (setup installs it for Company OS
+alone, in `~/.company`, no admin rights: an existing copy that meets the minimum
+is used instead), `system` (needs your OS package manager: setup shows one
+command, below), `vendor` (the engine's own installer) or `os` (ships with the
+OS). Homebrew is never required.
 
-| | macOS | Ubuntu / Debian / WSL2 | Fedora |
-|---|---|---|---|
-| Python 3.11+ (a fresh Mac's `/usr/bin/python3` is 3.9) | Setup installs it if needed (below). By hand: `brew install python@3.12`, or the installer from python.org | Setup installs it if needed. By hand: `sudo apt install python3` | Setup installs it if needed. By hand: `sudo dnf install python3` |
-| Python `venv` module | included | `sudo apt install python3-venv` | included |
-| git | `xcode-select --install` | `sudo apt install git` | `sudo dnf install git` |
-| Node >=20.18 and <25, npm 10+ (choice 1; choice 2 and Codex when their CLI is installed with npm) | Setup installs it if needed (below). By hand: the installer from nodejs.org, or nvm | Setup installs it if needed. By hand: nodejs.org or nvm | same as Ubuntu |
-| Choices 1, 2, 3: sandbox | built in | `sudo apt install bubblewrap` (choice 3: `bubblewrap socat`) | `sudo dnf install bubblewrap` (choice 3: `bubblewrap socat`) |
+| Dependency | Needed by | Minimum | Platforms | How setup provides it |
+|---|---|---|---|---|
+| `python` | core | >=3.11 | all | managed: Python 3.12 with tomllib and venv, installed with uv into ~/.company/python, unless a Python 3.11+ is already on the machine |
+| `uv` | optional | pinned | all | managed: uv 0.10.8 in ~/.company/bin, only to install Python; upgraded in place when older |
+| `PyYAML` | core | pinned | all | managed: pinned in tools/company/requirements.txt, in the private venv |
+| `textual` | tui | pinned | all | managed: pinned in tools/company/tui/requirements.txt, in the private venv |
+| `rich` | tui | pinned | all | managed: comes with Textual, in the private venv |
+| `git` | core | any | all | system: macOS: setup offers `xcode-select --install`; Linux: one package command |
+| `node` | free | >=20.18, <25 | all | managed: Node 22.12.0 from nodejs.org into ~/.company/node, unless one in range is on PATH; also used for npm engine installs |
+| `npm` | free | >=10 | all | managed: ships with Node |
+| `FreeLLMAPI` | free | pinned | all | managed: cloned and built in ~/.company/freellmapi at the pinned commit 53f01e871a81; moved to the pin when older |
+| `curl` | core | any | all | os/system: ships with macOS; Linux: one package command (install.sh needs it to fetch Python and Node) |
+| `claude` | claude | any | all | vendor: Claude Code's own installer |
+| `codex` | codex | any | all | vendor: npm with the managed Node; `brew install --cask codex` only if Homebrew is already there |
+| `opencode` | opencode | any | all | vendor: opencode's own installer, or npm |
+| `agy` | agy | any | all | vendor: no scriptable install: the vendor page |
+| `bwrap` | sandbox | any | linux, wsl2 | system: bubblewrap: one package command |
+| `socat` | claude | any | linux, wsl2 | system: one package command |
+| `tmux` | gallery | any | all | system: optional: without it the gallery is unavailable; Linux: in the one package command; macOS: `brew install tmux` only if Homebrew is already there |
+| `sandbox-exec` | sandbox | any | macos | os: ships with macOS |
+| `launchd` | free | any | macos | os: ships with macOS |
+| `systemd --user` | optional | any | linux, wsl2 | os: keeps the FreeLLMAPI service running; WSL2 without systemd runs it in the foreground |
+| `lsof` | core | any | all | os: ships with the OS |
+| `ps` | core | any | all | os: ships with the OS |
+| `tar` | core | any | all | os: ships with the OS |
 
-Ubuntu 24.04 may block bubblewrap even when it is installed; setup prints the
-AppArmor commands that allow it.
+`install.sh --check` prints the whole table for your machine: what is found
+(with its version), and for each dependency `ok`, `will install`, `will upgrade`,
+`needs system package` or `optional missing`. It changes nothing.
+
+**System packages (Linux and WSL2).** If git, bubblewrap or socat (the ones your
+choice needs; tmux too, as an optional extra) are missing, setup shows **one**
+command for your package manager (`apt`, `dnf`, `pacman` or `zypper`), asks once,
+and runs it only if you answer `y` at a terminal; `sudo` then asks for your
+password. It never runs `sudo` without a terminal, and `--yes` alone does not
+authorise it: `--yes-sudo` does (at a terminal). With no package manager it
+prints the package names and stops. Ubuntu 24.04 may block bubblewrap even when
+it is installed; setup offers the AppArmor commands that allow it the same way.
+
+**macOS.** If git is missing, setup offers `xcode-select --install` (no `sudo`):
+re-run setup after it finishes. tmux is optional: without it the gallery is
+unavailable, which is not an error; setup offers `brew install tmux` only if
+Homebrew is already on your `PATH`. Codex is installed with npm and Company OS's
+own Node; `brew install --cask codex` is offered only as an alternative, and
+only if Homebrew is there.
+
+**Re-running.** Run `get.sh` (or `install.sh`) again to update. Setup compares
+each `managed` dependency Company OS installed with its pin (uv, Python, Node,
+the venv's packages, FreeLLMAPI's commit), upgrades it in place when older or
+missing and says so: `upgraded uv 0.9.0 -> 0.10.8`, or `uv ok (0.10.8)`. A Python
+or Node you installed yourself that meets the minimum is used and never
+replaced. With nothing to do, nothing changes.
+
+If `curl` is missing, `install.sh` stops at once and says so (it needs curl to
+fetch Python and Node); `get.sh` does the same for `git` and `curl`.
 
 Setup installs the Python packages Company OS needs (PyYAML, and Textual for
 `company tui`) into one private venv, `~/.company/venv`, so nothing goes into
@@ -100,7 +151,7 @@ binary from github.com/astral-sh/uv, and Python from
 github.com/astral-sh/python-build-standalone. It needs no admin rights, never
 uses `sudo` or `brew`, and edits no shell profile or `PATH`. `--yes` answers
 yes; with no terminal and no `--yes` the answer is no, and setup prints the
-manual fixes above and exits non-zero. `--dry-run` prints these steps and runs
+manual fixes (the python.org installer; Homebrew only if you have it) and exits non-zero. `--dry-run` prints these steps and runs
 none. Re-running reuses what was installed.
 
 If a choice needs Node (choice 1 always; choice 2 and Codex when their CLI is
@@ -115,7 +166,7 @@ FreeLLMAPI with that Node first on its own `PATH`, and the FreeLLMAPI service
 runs it by absolute path. A Node already in range is used as it is, and Homebrew
 is never required. `--yes` answers yes; with no terminal and no `--yes` the
 answer is no. Say no (or let the download fail) and setup prints the manual
-options (the nodejs.org installer, nvm, `brew` if you have it). For choice 1 it
+options (the nodejs.org installer, nvm, and `brew` only if it is already on your `PATH`). For choice 1 it
 then stops, with nothing changed beyond the download, which lives in
 `~/.company/downloads` only while setup runs; for choice 2 and Codex it carries
 on without the npm option. `--dry-run` prints the steps and runs none.

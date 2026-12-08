@@ -5,10 +5,15 @@ import os
 import shutil
 import subprocess
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools" / "install"))
+
+import deps  # noqa: E402
+
 BASH = shutil.which("bash")
 
 
@@ -20,7 +25,7 @@ class TestGetShPrereqs(unittest.TestCase):
         self.bin = self.base / "bin"
         self.bin.mkdir()
         # git and what it needs; no python3 anywhere on this PATH.
-        for tool in ("git", "grep", "sh", "mkdir", "cat", "rm"):
+        for tool in ("git", "curl", "grep", "sh", "mkdir", "cat", "rm"):
             found = shutil.which(tool)
             if found:
                 (self.bin / tool).symlink_to(found)
@@ -47,6 +52,15 @@ class TestGetShPrereqs(unittest.TestCase):
         self.assertIn("git is not installed", r.stderr)
         self.assertIn("xcode-select --install", r.stderr)
         self.assertFalse((self.base / "checkout").exists())
+
+    def test_a_missing_curl_is_a_hard_stop_with_the_manifests_words(self):
+        r = self.get("curl")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(deps.STOP_MESSAGES["curl"], r.stderr)
+        self.assertFalse((self.base / "checkout").exists())
+
+    def test_the_git_message_uses_the_manifests_words_too(self):
+        self.assertIn(deps.STOP_MESSAGES["git"], self.get("git").stderr)
 
 
 if __name__ == "__main__":

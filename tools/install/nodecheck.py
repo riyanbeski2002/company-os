@@ -92,3 +92,23 @@ def check_node(run=subprocess.run) -> list[str]:
     managed directory."""
     problems = _problems(run)
     return [] if problems and managed_usable(run) else problems
+
+
+def managed_version(run=subprocess.run) -> str | None:
+    """The version of Company OS's own Node, if there is one that runs."""
+    if not (managed_bin() / "node").exists():
+        return None
+    found = _tool_version("node", run, managed_bin())
+    return ".".join(map(str, found)) if found else None
+
+
+def versions(run=subprocess.run) -> dict:
+    """{'node', 'npm'}: the versions setup would use, as text, None when absent
+    or out of range. The Node on PATH when it is in range, else the managed one."""
+    problems = _problems(run)
+    bin_dir = None if not problems else managed_bin() if managed_usable(run) else None
+    out = {}
+    for name in ("node", "npm"):
+        found = _tool_version(name, run, bin_dir)
+        out[name] = ".".join(map(str, found)) if found else None
+    return out

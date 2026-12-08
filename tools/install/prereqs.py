@@ -19,36 +19,33 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "company"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import deps  # noqa: E402
 import engines  # noqa: E402
 import nodecheck  # noqa: E402
 import pyvenv  # noqa: E402
 import sandboxrun  # noqa: E402
+import sysdeps  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-PYTHON_MIN = (3, 11)
+PYTHON_MIN = tuple(int(p) for p in deps.by_name("python").minimum.split("."))
 OS_RELEASE = Path("/etc/os-release")
-# The choices whose workers need the OS sandbox on Linux and WSL2.
-SANDBOXED = ("free", "byok", "claude")
+SANDBOXED = deps.SANDBOXED
 _WINDOWS_MOUNT = re.compile(r"^/mnt/[a-z](/|$)")
 
-# A fresh Mac's /usr/bin/python3 is 3.9: Homebrew's goes first on PATH once installed.
-_PYTHON_FIX = {
-    "macos": ("brew install python@3.12, then open a new shell (or install Python 3.12 from "
-              "https://www.python.org/downloads/macos/)"),
-    "debian": "sudo apt install python3  (3.11 or newer: Ubuntu 24.04 and Debian 12 ship it)",
-    "fedora": "sudo dnf install python3",
-}
-_GIT_FIX = {"macos": "xcode-select --install", "debian": "sudo apt install git",
-            "fedora": "sudo dnf install git"}
+# Python is managed: install.sh installs one for Company OS alone (uv,
+# user-level) when there is no 3.11+, on every platform. Never a package.
+_PYTHON_FIX = ("run ./install.sh: it installs Python 3.12 for Company OS alone, with uv, "
+               "after one question; or install Python 3.11 or newer yourself "
+               "(https://www.python.org/downloads/)")
 # `python3 -m venv` needs ensurepip, which Debian and Ubuntu ship separately.
 _VENV_FIX = {"debian": "sudo apt install python3-venv"}
-# Ubuntu 23.10 and later: AppArmor stops an unprivileged program creating user
-# namespaces, so an installed bwrap still cannot sandbox anything.
-_APPARMOR_FIX = (
-    "bubblewrap is installed but cannot create a sandbox. On Ubuntu 24.04 allow it with:\n"
-    "      printf 'abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile bwrap /usr/bin/bwrap "
-    "flags=(unconfined) {\\n  userns,\\n}\\n' | sudo tee /etc/apparmor.d/bwrap\n"
-    "      sudo systemctl reload apparmor")
+_APPARMOR_FIX = ("bubblewrap is installed but cannot create a sandbox. On Ubuntu 24.04 allow "
+                 "it with:\n      " + sysdeps.APPARMOR_PROFILE + "\n      "
+                 + sysdeps.APPARMOR_RELOAD)
+# Version flags that differ from `--version`; binaries with none, or whose
+# probe writes into HOME (opencode), are shown as present.
+_VERSION_ARGS = {"tmux": ["-V"], "socat": ["-V"], "lsof": ["-v"]}
+_NO_PROBE = {"ps", "sandbox-exec", "launchctl", "opencode", "agy"}
 
 
 def distro() -> str | None:
@@ -70,21 +67,21 @@ def distro() -> str | None:
 
 
 def gather(engine: str, run=subprocess.run) -> dict:
-    """This machine's facts, in the shape `check` takes."""
+    """This machine's facts, in the shape `check` takes. `tools` maps every
+    binary the manifest names to its path on PATH, or None."""
     node = nodecheck.check_node(run=run) if engine == "free" else None
     platform = engines.platform_name()
     return {
         "platform": platform,
         "distro": None if platform == "macos" else distro(),
+        "manager": None if platform == "macos" else sysdeps.detect_manager(),
         "python": tuple(sys.version_info[:3]),
         "tomllib": importlib.util.find_spec("tomllib") is not None,
         "venv_module": pyvenv.can_create(),
         "venv": pyvenv.status(run),
-        "git": shutil.which("git"),
+        "tools": {b: shutil.which(b) for b in sorted(deps.binaries())},
         "node_problems": node,
         "sandbox": sandboxrun.mode() if platform != "macos" else None,
-        "bwrap": shutil.which("bwrap"),
-        "socat": shutil.which("socat"),
         "root": str(ROOT),
         "cwd": os.getcwd(),
     }
@@ -118,17 +115,20 @@ def _venv_row(info: dict) -> dict:
 def check(engine: str, info: dict | None = None) -> list[dict]:
     """[{name, ok, found, fix}] for the setup choice `engine` (free, byok,
     claude, codex or agy). A row that is ok and still carries a `fix` is a
-    warning: it is shown and does not stop setup."""
+    warning: it is shown and does not stop setup. Every missing system package
+    shares one fix: the one command that installs them all."""
     info = gather(engine) if info is None else info
+    tools = info["tools"]
     python = ".".join(map(str, info["python"]))
+    lacking = sysdeps.plan(info, engine)["required"]
+    system_fix = sysdeps.fix_text(info, engine, lacking) if lacking else ""
     rows = [
         _row("python3 >= 3.11",
-             tuple(info["python"][:2]) >= PYTHON_MIN and info["tomllib"], python,
-             _fix(_PYTHON_FIX, info, "install Python 3.11 or newer with your package manager")),
+             tuple(info["python"][:2]) >= PYTHON_MIN and info["tomllib"], python, _PYTHON_FIX),
     ]
     rows.append(_venv_row(info))
-    rows.append(_row("git", info["git"], info["git"] or "missing",
-                     _fix(_GIT_FIX, info, "install git with your package manager")))
+    rows.append(_row("git", tools.get("git"), tools.get("git") or "missing", system_fix))
+    rows.append(_row("curl", tools.get("curl"), tools.get("curl") or "missing", system_fix))
     if engine == "free":
         problems = info["node_problems"]
         if problems:
@@ -136,15 +136,13 @@ def check(engine: str, info: dict | None = None) -> list[dict]:
         else:
             rows.append(_row("node and npm", True, "node >=20.18 <25, npm >=10"))
     if info["platform"] in ("linux", "wsl2") and engine in SANDBOXED:
-        packages = "bubblewrap socat" if engine == "claude" else "bubblewrap"
-        manager = "dnf" if info.get("distro") == "fedora" else "apt"
-        install = f"sudo {manager} install {packages}"
         works = info["sandbox"] == "bwrap"
         rows.append(_row("bubblewrap sandbox", works,
-                         info["sandbox"] if works else info["bwrap"] or "missing",
-                         _APPARMOR_FIX if info["bwrap"] else install))
+                         info["sandbox"] if works else tools.get("bwrap") or "missing",
+                         _APPARMOR_FIX if tools.get("bwrap") else system_fix))
         if engine == "claude":
-            rows.append(_row("socat", info["socat"], info["socat"] or "missing", install))
+            rows.append(_row("socat", tools.get("socat"), tools.get("socat") or "missing",
+                             system_fix))
     if info["platform"] == "wsl2":
         for label, path in (("the Company OS checkout", info["root"]),
                             ("the current directory", info["cwd"])):
@@ -155,3 +153,102 @@ def check(engine: str, info: dict | None = None) -> list[dict]:
                            f"permissions (0600) are not enforced. Move it under your Linux "
                            f"home (~)."})
     return rows
+
+
+def _probe(binary: str, path: str, run) -> str:
+    """`binary`'s version, or 'present' when it has no usable version flag."""
+    if binary in _NO_PROBE:
+        return "present"
+    try:
+        out = run([path, *_VERSION_ARGS.get(binary, ["--version"])], capture_output=True,
+                  text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return "present"
+    found = deps.version_tuple((out.stdout or "") + (out.stderr or ""))
+    return ".".join(map(str, found)) if found else "present"
+
+
+def freellmapi_commit(run=subprocess.run, dest: Path | None = None) -> str | None:
+    """The commit FreeLLMAPI's checkout (default: in the machine home) is on, if
+    it has one."""
+    try:
+        out = run(["git", "-C", str(dest or pyvenv.home() / "freellmapi"), "rev-parse", "HEAD"],
+                  capture_output=True, text=True, check=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out or None
+
+
+def versions(info: dict, run=subprocess.run) -> dict:
+    """{dependency name: {found, own}}: the version in use (None if there is
+    none), and Company OS's own copy of a managed dependency (None if there is
+    none). Reads the machine: `report` takes it from info['versions'] if given."""
+    out = {}
+    own_python = pyvenv.managed_python_version()
+    out["python"] = {"found": ".".join(map(str, info["python"])), "own": own_python}
+    own_uv = pyvenv.uv_version(run)
+    out["uv"] = {"found": own_uv, "own": own_uv}
+    installed, pins = pyvenv.installed(run), pyvenv.pins()
+    for name in ("PyYAML", "textual", "rich"):
+        have = installed.get(pyvenv.normalize(name))
+        out[name] = {"found": have, "own": have if pyvenv.normalize(name) in pins else None}
+    used, own_node = nodecheck.versions(run), nodecheck.managed_version(run)
+    out["node"] = {"found": used["node"], "own": own_node}
+    out["npm"] = {"found": used["npm"], "own": own_node}
+    commit = freellmapi_commit(run)
+    out["FreeLLMAPI"] = {"found": commit, "own": commit}
+    for dep in deps.MANIFEST:
+        if dep.name not in out:
+            path = next((info["tools"].get(b) for b in dep.binaries if info["tools"].get(b)), None)
+            have = _probe(dep.binaries[0], path, run) if path and dep.binaries else None
+            out[dep.name] = {"found": have, "own": None}
+    return out
+
+
+def _own_older(name: str, own: str | None) -> bool:
+    """Company OS's own copy is there and is not the pin."""
+    if own is None:
+        return False
+    if name == "FreeLLMAPI":
+        return own != deps.FREELLMAPI_COMMIT
+    pin = {"python": deps.PY_VERSION, "uv": deps.UV_VERSION, "node": deps.NODE_VERSION,
+           "npm": None}.get(name, pyvenv.pins().get(pyvenv.normalize(name)))
+    if name in ("PyYAML", "textual", "rich"):
+        return pin is not None and own != pin
+    return pin is not None and deps.older(own, pin)
+
+
+def report(engine: str, info: dict | None = None, run=subprocess.run) -> list[dict]:
+    """[{name, needed_by, found, status}]: the whole manifest for this platform,
+    as `install.sh --check` prints it. `status` is one of deps.STATUSES."""
+    info = gather(engine, run) if info is None else info
+    platform, tools = info["platform"], info["tools"]
+    seen = info["versions"] if "versions" in info else versions(info, run)
+    npm_cli = deps.NPM_CLI.get(engine)
+    rows = []
+    for dep in deps.MANIFEST:
+        if not deps.applies(dep, platform):
+            continue
+        have = seen[dep.name]["found"]
+        usable = deps.in_range(dep, have)
+        if dep.name == "python":
+            usable = usable and info["tomllib"] and info.get("venv_module", True)
+        needed = deps.required(dep, engine, platform,
+                               npm_cli_missing=bool(npm_cli) and not tools.get(npm_cli))
+        # npm ships with Node: it is upgraded with it.
+        own = seen[dep.name]["own"]
+        rows.append({
+            "name": dep.name, "needed_by": ", ".join(dep.needed_by),
+            "found": (have[:12] if have and dep.name == "FreeLLMAPI" else have) or "missing",
+            "status": deps.status(dep, platform, usable, needed, _own_older(dep.name, own))})
+    return rows
+
+
+def format_table(rows: list[dict]) -> str:
+    """The report as aligned columns."""
+    columns = ("name", "needed_by", "found", "status")
+    heads = ("dependency", "needed by", "found", "status")
+    widths = [max(len(h), *(len(r[c]) for r in rows)) for h, c in zip(heads, columns)]
+    lines = ["  ".join(h.ljust(w) for h, w in zip(heads, widths)).rstrip()]
+    lines += ["  ".join(r[c].ljust(w) for c, w in zip(columns, widths)).rstrip() for r in rows]
+    return "\n".join(lines)
