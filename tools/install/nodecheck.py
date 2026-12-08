@@ -1,18 +1,47 @@
-"""FreeLLMAPI's Node toolchain gate. Stdlib only: the prerequisite check runs
-it before the private venv, and PyYAML, exist."""
+"""FreeLLMAPI's Node toolchain gate, and where Company OS's own Node lives.
+Stdlib only: the prerequisite check runs it before the private venv, and
+PyYAML, exist.
+
+A Node on PATH that is in range is used as it is. Otherwise setup may have put
+one in the machine home (`managed_dir`, see nodeinstall.py): that one counts,
+and setup puts its `bin` first on PATH for the processes it runs.
+"""
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
-import sys
+from pathlib import Path
 
 NODE_MIN, NODE_BELOW = (20, 18, 0), (25,)  # >=20.18.0, <25
 NPM_MIN = 10
-_FIX = {
-    "darwin": "brew install node@22 && brew link --overwrite node@22",
-    "linux": "install Node 22 LTS with nvm (`nvm install 22`) or your distro's NodeSource package",
-}
+NODEJS_DOWNLOADS = "https://nodejs.org/en/download"
+
+
+def managed_dir() -> Path:
+    """The Node Company OS installed for itself. Not machine.home(), which this
+    module cannot import: it needs PyYAML."""
+    return Path(os.environ.get("COMPANY_HOME") or Path.home() / ".company") / "node"
+
+
+def managed_bin() -> Path:
+    return managed_dir() / "bin"
+
+
+def path_with(bin_dir: Path) -> dict:
+    """The environment with `bin_dir` first on PATH."""
+    return {**os.environ, "PATH": os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")])}
+
+
+def manual_options() -> list[str]:
+    """The ways to get Node 22 without Company OS. Homebrew only when it is here."""
+    options = [f"the installer from {NODEJS_DOWNLOADS}",
+               "nvm (https://github.com/nvm-sh/nvm), then `nvm install 22`"]
+    if shutil.which("brew"):
+        options.append("`brew install node@22 && brew link --overwrite node@22` (Homebrew)")
+    return options
 
 
 def _version(text: str) -> tuple[int, ...] | None:
@@ -20,19 +49,21 @@ def _version(text: str) -> tuple[int, ...] | None:
     return tuple(int(g) for g in m.groups()) if m else None
 
 
-def _tool_version(name: str, run) -> tuple[int, ...] | None:
+def _tool_version(name: str, run, bin_dir: Path | None = None) -> tuple[int, ...] | None:
+    argv, kwargs = [name, "--version"], {}
+    if bin_dir:  # npm's shebang is `env node`: that node must be the managed one
+        argv[0], kwargs["env"] = str(bin_dir / name), path_with(bin_dir)
     try:
-        out = run([name, "--version"], capture_output=True, text=True, check=True).stdout
+        out = run(argv, capture_output=True, text=True, check=True, **kwargs).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
     return _version(out)
 
 
-def check_node(run=subprocess.run) -> list[str]:
-    """Problems with this machine's Node toolchain, each with the fix for this
-    OS on the same line. Empty means node >=20.18.0 <25 and npm >=10."""
-    fix = _FIX.get(sys.platform, _FIX["linux"])
-    node, npm = _tool_version("node", run), _tool_version("npm", run)
+def _problems(run, bin_dir: Path | None = None) -> list[str]:
+    fix = (f"setup installs Node 22 for Company OS alone if you answer y; or install Node 22 "
+           f"LTS yourself: {'; or '.join(manual_options())}")
+    node, npm = _tool_version("node", run, bin_dir), _tool_version("npm", run, bin_dir)
     problems = []
     if node is None:
         problems.append(f"node not found; FreeLLMAPI needs >=20.18.0 and <25: {fix}")
@@ -43,3 +74,21 @@ def check_node(run=subprocess.run) -> list[str]:
     elif npm[0] < NPM_MIN:
         problems.append(f"npm {'.'.join(map(str, npm))} is older than 10: {fix}")
     return problems
+
+
+def managed_usable(run=subprocess.run) -> bool:
+    """Company OS's own Node is there and in range."""
+    return (managed_bin() / "node").exists() and not _problems(run, managed_bin())
+
+
+def managed_in_use(run=subprocess.run) -> bool:
+    """True when the Node on PATH is not usable and Company OS's own is."""
+    return managed_usable(run) and bool(_problems(run))
+
+
+def check_node(run=subprocess.run) -> list[str]:
+    """Problems with this machine's Node toolchain, each with the fix on the
+    same line. Empty means node >=20.18.0 <25 and npm >=10, on PATH or in the
+    managed directory."""
+    problems = _problems(run)
+    return [] if problems and managed_usable(run) else problems

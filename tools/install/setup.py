@@ -1,14 +1,17 @@
 """The one setup command (`./install.sh`) for macOS, Linux and WSL2.
 
   1 choose an engine      4 free / byok: set up the model provider
-  2 check prerequisites   5 PATH      6 wire the engine    7 record it
-    and the private venv  8 self-check
-  3 offer to install its  9 how to start
+  2 check prerequisites,  5 PATH      6 wire the engine    7 record it
+    Node if the engine    8 self-check
+    needs it, and the     9 how to start
+    private venv
+  3 offer to install its
     CLI
 
 Nothing is written before the prerequisites pass and the terms are accepted,
-except the private venv (PyYAML and Textual, installed after one y), which
-setup then re-runs itself under: it has to, to import PyYAML.
+except Node (downloaded after one y, only when the engine needs it and none in
+range is found) and the private venv (PyYAML and Textual, installed after one
+y), which setup then re-runs itself under: it has to, to import PyYAML.
 Every prompt has a flag. A provider key is read with getpass, or from an env
 var named by --key-env (never from the command line), and is stored only in the
 machine's credentials.env. --dry-run prints each change and writes nothing.
@@ -40,6 +43,8 @@ sys.path.insert(0, str(ROOT / "tools" / "install"))
 sys.path.insert(0, str(ROOT / "tools" / "company"))
 
 import engines  # noqa: E402
+import nodecheck  # noqa: E402
+import nodeinstall  # noqa: E402
 import prereqs  # noqa: E402
 import pyvenv  # noqa: E402
 import services  # noqa: E402
@@ -83,9 +88,15 @@ TIERS = ("opus", "sonnet", "haiku")  # opencode_config.TIERS
 FREE_TIER_LIMITS = (
     "Free tiers differ. Groq's cannot run OpenCode (about 20k tokens a request, over\n"
     "its 7-8k a minute limit). Gemini's allows about 20 requests a day per model.")
+# The choices that run npm for their CLI, and the binary that makes npm unneeded.
+# free always needs Node: it builds FreeLLMAPI.
+NPM_CLI = {"byok": "opencode", "codex": "codex"}
 DEFAULT_PORT = 3001
 KEYS_PAGE = "https://freellmapi.co/models"
 HEALTH_TRIES = 10
+
+
+NODE_ROW = "node and npm"  # prereqs.py's row name
 
 
 class SetupError(Exception):
@@ -180,9 +191,78 @@ class Setup:
             print(f"  {state:8} {row['name']}: {row['found']}")
             if row["fix"]:
                 print(f"    fix: {row['fix']}")
-        if not all(row["ok"] for row in rows):
+        # The node rows are listed with their fixes, but node_step decides them:
+        # setup can install Node itself.
+        if not all(row["ok"] or row["name"] == NODE_ROW for row in rows):
             raise SetupError("prerequisites are missing: run the fixes above, then re-run. "
                              "Nothing was changed.")
+
+    # --- 2a: Node, when the engine's install or build needs npm ---------------
+
+    def needs_node(self, choice: str) -> bool:
+        return choice == "free" or (choice in NPM_CLI and not shutil.which(NPM_CLI[choice]))
+
+    def node_step(self, choice: str) -> None:
+        """No Node in range where the engine needs one: ask once to install
+        Node 22 for Company OS alone (nodeinstall.py). Either way the Node that
+        will be used goes first on PATH for everything setup runs after this.
+        Declining stops setup when the engine cannot go on without Node (free);
+        for the rest it only drops the npm install options."""
+        if not self.needs_node(choice):
+            return
+        info = self.info or {}
+        problems = info["node_problems"] if info.get("node_problems") is not None \
+            else nodecheck.check_node(self.run)
+        if not problems:
+            if nodecheck.managed_in_use(self.run):
+                self.use_managed_node(announce=not self.args.resumed)
+            return
+        name = nodeinstall.archive_name()
+        managed = nodecheck.managed_dir()
+        print("\nNode.js: none in range (>=20.18 <25, npm 10+) was found.")
+        print(f"  Setup can install Node {nodeinstall.NODE_VERSION} (LTS) for Company OS alone, "
+              f"in {managed}.\n  It is the official build from nodejs.org: no admin rights, "
+              f"nothing system-wide, no shell profile or PATH edited. It will:")
+        for step in nodeinstall.steps(name):
+            print(f"    {step}")
+        if self.dry:
+            print("  would ask before downloading (y/N)")
+            return
+        self.need_terms_flag()  # still nothing written
+        if not self.confirm("  Install it?"):
+            self.node_unavailable(choice, "not installed")
+            return
+        try:
+            nodeinstall.install()
+        except nodeinstall.NodeInstallError as exc:
+            raise SetupError(f"Node install failed: {exc}\n{self.node_manual()}\n"
+                             f"Nothing else was changed; downloads go in "
+                             f"{nodeinstall.downloads_dir()}.") from None
+        if nodecheck.managed_in_use(self.run):
+            print(f"  installed Node {nodeinstall.NODE_VERSION}: {managed}")
+            self.use_managed_node(announce=False)
+        else:
+            raise SetupError(f"Node was unpacked into {managed} but does not run here: remove "
+                             f"it and install Node 22 by hand.\n{self.node_manual()}")
+
+    def node_unavailable(self, choice: str, why: str) -> None:
+        if choice == "free":
+            raise SetupError(f"{why}: free models need Node to build FreeLLMAPI.\n"
+                             f"{self.node_manual()}\nThen re-run. Nothing was changed.")
+        print(f"  {why}. Without Node, the npm install options below are not offered.\n"
+              f"{self.node_manual()}")
+
+    def node_manual(self) -> str:
+        return "Install Node 22 yourself with one of:\n" + "\n".join(
+            f"  - {option}" for option in nodecheck.manual_options())
+
+    def use_managed_node(self, announce: bool) -> None:
+        """Company OS's own Node first on this process's PATH: setup's
+        subprocesses (npm ci, npm install -g, the FreeLLMAPI service's `node`)
+        inherit it. The shell's PATH and profiles are not touched."""
+        os.environ.update(nodecheck.path_with(nodecheck.managed_bin()))
+        if announce:
+            print(f"\nNode.js: using Company OS's own, {nodecheck.managed_dir()}")
 
     # --- 2b: the private venv, then setup again under its python --------------
 
@@ -332,8 +412,12 @@ class Setup:
                 print(f"    not offered: {argv[0]} is not on PATH")
             elif self.confirm("    Run this command?"):
                 self.must_run(argv, description)
-                if not module.detect()["installed"]:
+                found = module.detect()
+                if not found["installed"]:
                     print(f"  {engine} is not on this shell's PATH yet: open a new shell")
+                elif Path(found["path"]).is_relative_to(nodecheck.managed_dir()):
+                    print(f"  {engine} is in {found['path']}, inside Company OS's own Node "
+                          f"folder, which is not on your shell's PATH")
                 return
         if not self.dry:
             print(f"  continuing without it: install {engine} before `company pm`")
@@ -662,6 +746,7 @@ class Setup:
         engine = CHOICES[choice][1]
         if not self.args.resumed:  # the run that handed over has done this
             self.check_prereqs(choice)
+        self.node_step(choice)  # also after the hand-over: it puts Node on this PATH
         if self.private_venv(choice):
             if self.dry:
                 print("\nDry run: nothing was written. The steps after the venv need PyYAML: "
