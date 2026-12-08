@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI = ROOT / "tools" / "company" / "cli.py"
@@ -50,6 +51,13 @@ class TestRunDependencyMet(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         root = Path(d.name) / ".company"
+        # A worker's shell carries COMPANY_OUTBOX, which makes append() spool
+        # to the launcher's outbox instead of this log (B was then never
+        # created: "no such task", exit 1). Same strip as the subprocess env.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("COMPANY_")}
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         log = EventLog(root)
         for e in (make_event(event="TASK_CREATED", actor="pm", project="p", task="A",
                              data={"title": "a", "tier": 2}),
@@ -57,15 +65,15 @@ class TestRunDependencyMet(unittest.TestCase):
                              data={"title": "b", "tier": 2, "depends_on": ["A"]}),
                   *dep_events):
             log.append(e)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("COMPANY_")}
         return subprocess.run([sys.executable, str(CLI), "--root", str(root), "run", "B",
-                               "--role", "backend-engineer", "--dry-run"],
+                               "--role", "backend-engineer", "--dry-run",
+                               "--verify", "true"],
                               cwd=d.name, env=env, capture_output=True, text=True, timeout=60)
 
     def test_merged_dependency_launches_without_force(self):
         r = self.run_b([make_event(event="MERGED", actor="pm", project="p", task="A",
                                    evidence={"commit": "abc1234"})])
-        self.assertNotEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("waiting_on", r.stdout)
 
     def test_unmerged_dependency_still_refuses(self):
