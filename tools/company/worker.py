@@ -997,6 +997,26 @@ RESUME_MESSAGE = ("Your previous run on this task was interrupted before it fini
                   "Continue from where you left off; the worktree is as you left it.")
 
 
+def check_actor(actor: str) -> str:
+    """An actor names a directory under state/workers/ (its session_id file is
+    read back on resume), so a name that could point elsewhere is refused."""
+    if not actor or actor in (".", "..") or "/" in actor or "\\" in actor or "\0" in actor:
+        raise WorkerError(f"actor {actor!r} is not a plain name: it must not be empty "
+                          f"or contain a path separator")
+    return actor
+
+
+def check_session_id(session_id: str) -> str:
+    """Claude Code session ids are UUIDs; anything else is not a session to
+    pass to `--resume` (it would be read as a flag value or a path)."""
+    try:
+        if str(uuid.UUID(session_id)) == session_id.lower():
+            return session_id
+    except (ValueError, AttributeError):
+        pass
+    raise WorkerError(f"{session_id!r} is not a session id (a UUID)")
+
+
 def _auth_failed(result: dict) -> bool:
     return bool(result.get("is_error")) and bool(_AUTH_TEXT.search(str(result.get("text") or "")))
 
@@ -1034,9 +1054,15 @@ def interrupted_session(events: list[dict], company_root: Path, task_id: str,
         return None
     session_id = (last["data"] or {}).get("session_id")
     if not session_id:
-        path = company_root / "state" / "workers" / last["actor"] / "session_id"
-        session_id = path.read_text().strip() if path.exists() else None
-    return (session_id, reason) if session_id else None
+        try:
+            path = company_root / "state" / "workers" / check_actor(last["actor"]) / "session_id"
+            session_id = path.read_text().strip() if path.exists() else None
+        except WorkerError:
+            session_id = None
+    try:
+        return (check_session_id(session_id), reason) if session_id else None
+    except WorkerError:
+        return None  # not a session id: nothing safe to resume, so start fresh
 
 
 def resume_decision(events: list[dict], company_root: Path, spec: dict, task_id: str,
@@ -1057,6 +1083,7 @@ def resume_decision(events: list[dict], company_root: Path, spec: dict, task_id:
         return None, None
     can_resume = bool(harness.resume_flag(spec))
     if resume:
+        check_session_id(resume)
         if not can_resume:
             raise WorkerError(f"harness {spec['_name']!r} has no resume support, so it cannot "
                               f"resume session {resume!r}")
@@ -1613,6 +1640,7 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
             f"the blocker is actually clear and want to proceed without formally "
             f"resolving it yet."
         )
+    check_actor(actor)
     harness_spec = _guarded_spec(company_root, role, project=task.get("project", ""),
                                  actor=actor, task=task["id"])
     resumed_from, resume_reason = resume_decision(

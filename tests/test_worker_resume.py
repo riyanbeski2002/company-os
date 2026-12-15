@@ -15,8 +15,11 @@ sys.path.insert(0, str(HERE.parent / "tools" / "company"))
 from eventlog import make_event  # noqa: E402
 import harness  # noqa: E402
 import worker  # noqa: E402
+import test_gate_preflight as gate_preflight  # noqa: E402
 from test_launch_regressions import FakeHarnessCase  # noqa: E402
 
+OLD = "0f8fad5b-d9cb-469f-a165-70867728950e"
+CHOSEN = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 API_ERROR = {"is_error": True, "terminal_reason": "api_error"}
 LOGIN_LOST = {"is_error": True, "terminal_reason": None,
               "result": "Invalid API key · Please run /login"}
@@ -37,7 +40,7 @@ class ResumeCase(FakeHarnessCase):
     def _fake(self, resume_flag=None):
         script = Path(self.tmp.name) / "fake_resume_harness.py"
         script.write_text(
-            "import json, os, sys\n"
+            "import json, os, sys, uuid\n"
             "stdin = sys.stdin.read()\n"
             f"calls, mode_path = {str(self.calls_path)!r}, {str(self.mode_path)!r}\n"
             "with open(calls, 'a') as f:\n"
@@ -49,8 +52,8 @@ class ResumeCase(FakeHarnessCase):
             "    sys.exit(1)\n"
             "result = {'type': 'result', 'is_error': False, 'terminal_reason': None,\n"
             "          'num_turns': 1, 'total_cost_usd': 0.1,\n"
-            "          'session_id': os.environ['COMPANY_ACTOR'] + '-sess-' +\n"
-            "                        str(len(open(calls).read().splitlines()))}\n"
+            "          'session_id': str(uuid.uuid5(uuid.NAMESPACE_DNS, os.environ['COMPANY_ACTOR'] +\n"
+            "                        str(len(open(calls).read().splitlines()))))}\n"
             "result.update(mode.get('result', {}))\n"
             "print(json.dumps(result))\n")
         (self.root / "config" / "harness.yaml").write_text(
@@ -76,7 +79,7 @@ class ResumeCase(FakeHarnessCase):
         return self._events("WORKER_STARTED")[-1]["data"]
 
     def _seed_exit(self, role="backend-engineer", actor="backend-engineer-1",
-                   session_id="old-sess", **data):
+                   session_id=OLD, **data):
         """A prior run of `role` on the task, as the launcher would have logged it."""
         self.log.append(make_event(event="WORKER_STARTED", actor=actor, project="p",
                                    task="T-1", data={"role": role}))
@@ -102,7 +105,7 @@ class TestResumeChosen(ResumeCase):
     def test_after_timeout_resumes(self):
         self._seed_exit(timed_out=True, exit_code=143)
         self._launch(why="again")
-        self.assertEqual(self._calls()[-1]["argv"][-2:], ["--resume", "old-sess"])
+        self.assertEqual(self._calls()[-1]["argv"][-2:], ["--resume", OLD])
         self.assertEqual(self._started()["resume_reason"], "timed_out")
 
     def test_after_lost_login_resumes(self):
@@ -117,7 +120,7 @@ class TestResumeChosen(ResumeCase):
     def test_an_auth_terminal_reason_resumes(self):
         self._seed_exit(terminal_reason="authentication_error")
         self._launch(why="again")
-        self.assertEqual(self._started()["resumed_from"], "old-sess")
+        self.assertEqual(self._started()["resumed_from"], OLD)
 
     def test_no_why_still_sends_a_continue_message_not_the_packet(self):
         self._seed_exit(timed_out=True)
@@ -130,9 +133,9 @@ class TestResumeChosen(ResumeCase):
         self._seed_exit(timed_out=True, session_id=None)
         state = self.root / "state" / "workers" / "backend-engineer-1"
         state.mkdir(parents=True)
-        (state / "session_id").write_text("from-state")
+        (state / "session_id").write_text(OLD)
         self._launch(why="again")
-        self.assertEqual(self._started()["resumed_from"], "from-state")
+        self.assertEqual(self._started()["resumed_from"], OLD)
 
     def test_other_roles_exit_does_not_make_this_role_resume(self):
         self._seed_exit(role="frontend-engineer", actor="frontend-engineer-1", timed_out=True)
@@ -140,11 +143,11 @@ class TestResumeChosen(ResumeCase):
         self.assertIsNone(self._started()["resumed_from"])
 
     def test_explicit_resume_names_the_session(self):
-        self._launch(why="pick up", resume="chosen-sess")
-        self.assertEqual(self._calls()[-1]["argv"][-2:], ["--resume", "chosen-sess"])
+        self._launch(why="pick up", resume=CHOSEN)
+        self.assertEqual(self._calls()[-1]["argv"][-2:], ["--resume", CHOSEN])
         data = self._started()
         self.assertEqual((data["resumed_from"], data["resume_reason"]),
-                         ("chosen-sess", "explicit"))
+                         (CHOSEN, "explicit"))
 
     def test_resumed_launch_keeps_the_sandbox_model_and_guards_of_a_fresh_one(self):
         self._seed_exit(timed_out=True)
@@ -153,6 +156,79 @@ class TestResumeChosen(ResumeCase):
         self.assertEqual((data["guards"], data["model"], data["effort"]),
                          ("external", "opus", "high"))
         self.assertEqual(data["policy_override"]["model_override"], "opus")
+
+
+class TestResumeValidation(ResumeCase):
+    def test_explicit_resume_without_why_sends_the_continue_message(self):
+        self._launch(packet="FULL PACKET", resume=CHOSEN)
+        call = self._calls()[-1]
+        self.assertEqual(call["argv"][-2:], ["--resume", CHOSEN])
+        self.assertNotIn("FULL PACKET", call["stdin"])
+        self.assertIn("interrupted", call["stdin"])
+
+    def test_a_session_id_that_is_not_a_uuid_is_refused(self):
+        for bad in ("old-sess", "--dangerously-skip-permissions", "../x", ""):
+            with self.subTest(bad=bad), self.assertRaises(worker.WorkerError):
+                worker.check_session_id(bad)
+        with self.assertRaises(worker.WorkerError):
+            self._launch(why="again", resume="old-sess")
+        self.assertEqual(self._calls(), [])
+
+    def test_a_recorded_session_that_is_not_a_uuid_starts_fresh(self):
+        self._seed_exit(timed_out=True, session_id="--dangerously-skip-permissions")
+        self._launch(packet="FULL PACKET", why="again")
+        self.assertNotIn("--resume", self._calls()[-1]["argv"])
+        self.assertIsNone(self._started()["resumed_from"])
+
+    def test_an_actor_name_with_a_path_separator_is_refused(self):
+        for bad in ("../x", "a/b", "a\\b", "..", ""):
+            with self.subTest(bad=bad), self.assertRaises(worker.WorkerError):
+                worker.check_actor(bad)
+        with self.assertRaises(worker.WorkerError):
+            self._launch(actor="../escape", why="again")
+        self.assertEqual(self._events("WORKER_STARTED"), [])
+
+    def test_a_recorded_actor_with_a_separator_is_not_followed_to_its_state_file(self):
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (outside / "session_id").write_text(OLD)
+        self._seed_exit(actor="../../../outside", timed_out=True, session_id=None)
+        self._launch(why="again")
+        self.assertIsNone(self._started()["resumed_from"])
+
+
+class TestCliFlags(gate_preflight.Repo):
+    def setUp(self):
+        super().setUp()
+        self.task("T-1")
+
+    def _parse(self, *argv):
+        import cli
+        return cli.build_parser().parse_args(["run", "T-1", "--role", "backend-engineer", *argv])
+
+    def test_fresh_and_resume_are_parsed_and_default_off(self):
+        args = self._parse()
+        self.assertEqual((args.fresh, args.resume), (False, None))
+        args = self._parse("--fresh")
+        self.assertTrue(args.fresh)
+        self.assertEqual(self._parse("--resume", CHOSEN).resume, CHOSEN)
+
+    def test_run_passes_both_through_to_launch(self):
+        for argv, expected in ((["--fresh"], (True, None)),
+                               (["--resume", CHOSEN], (False, CHOSEN)), ([], (False, None))):
+            with self.subTest(argv=argv):
+                code, _, launch, _ = self.run_cli("run", "T-1", "--role", "backend-engineer", *argv)
+                self.assertEqual(code, 0)
+                kw = launch.call_args.kwargs
+                self.assertEqual((kw["fresh"], kw["resume"]), expected)
+                self.assertIsNone(kw["override_reason"])  # resume needs no --why
+
+    def test_run_refuses_a_bad_session_id_or_actor_before_launching(self):
+        for argv in (["--resume", "old-sess"], ["--actor", "../x"]):
+            with self.subTest(argv=argv):
+                code, _, launch, _ = self.run_cli("run", "T-1", "--role", "backend-engineer", *argv)
+                self.assertEqual(code, 2)
+                launch.assert_not_called()
 
 
 class TestFreshChosen(ResumeCase):
@@ -179,7 +255,7 @@ class TestFreshChosen(ResumeCase):
 
     def test_fresh_and_resume_together_are_refused(self):
         with self.assertRaises(worker.WorkerError):
-            self._launch(fresh=True, resume="s")
+            self._launch(fresh=True, resume=CHOSEN)
         self.assertEqual(self._events("WORKER_STARTED"), [])
 
     def test_harness_without_resume_support_starts_fresh_and_says_so(self):
@@ -196,7 +272,7 @@ class TestFreshChosen(ResumeCase):
     def test_explicit_resume_on_a_harness_without_support_is_refused(self):
         self._fake(resume_flag=None)
         with self.assertRaises(worker.WorkerError):
-            self._launch(resume="s")
+            self._launch(resume=CHOSEN)
         self.assertEqual(self._events("WORKER_STARTED"), [])
 
 
@@ -211,9 +287,9 @@ class TestFallback(ResumeCase):
         self.assertNotIn("--resume", calls[1]["argv"])
         self.assertEqual(calls[1]["stdin"], "FULL PACKET")
         self.assertFalse(result["is_error"])
-        self.assertEqual(result["resume_fallback"], "old-sess")
+        self.assertEqual(result["resume_fallback"], OLD)
         exited = self._events("WORKER_EXITED")[-1]["data"]
-        self.assertEqual(exited["resume_fallback"], "old-sess")
+        self.assertEqual(exited["resume_fallback"], OLD)
         self.assertEqual(len(self._events("WORKER_STARTED")), 2)  # the seeded one + this
 
     def test_a_failed_resume_for_another_reason_is_not_retried(self):
@@ -238,7 +314,7 @@ class TestGateNeverResumes(ResumeCase):
 
     def test_an_explicit_resume_of_a_gate_is_refused(self):
         with self.assertRaises(worker.WorkerError):
-            self._launch(role="code-reviewer", resume="s")
+            self._launch(role="code-reviewer", resume=CHOSEN)
         self.assertEqual(self._events("WORKER_STARTED"), [])
 
 
