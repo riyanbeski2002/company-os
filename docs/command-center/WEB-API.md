@@ -33,7 +33,8 @@ the server sees, and never needed for GET.
   pipeline.js style.css`. Anything else (subdirectories, `..`, other names) is **404**.
   A new client file needs its name added to `STATIC_FILES` in `server.py`.
 - Reference files from `index.html` as `/static/app.js` etc. No inline `<script>`:
-  the CSP forbids it.
+  the CSP forbids it. Every response also carries `frame-ancestors 'none'` in the CSP and
+  `X-Frame-Options: DENY`: the page cannot be framed.
 - If `static/` does not exist, `GET /` returns a one-line placeholder page.
 
 ## `GET /api/portfolio`
@@ -88,9 +89,11 @@ Cycles and missing dependencies are possible: label them, never crash.
 Headers: `Content-Type: application/json`, `Origin: http://127.0.0.1:<port>` (the
 browser sets it; `localhost:<port>` also accepted), `X-Company-Token: <token>`.
 
-Body: `{"repo_id": "...", "esc_id": "E-3", "option": "<one of esc.options>", "dry_run": true}`
+Body: `{"repo_id": "...", "esc_id": "ESC-003", "option": "<one of esc.options>", "dry_run": true}`
 (`dry_run` optional, default false). The client never sends argv. `option` is the
-option's text exactly as in `esc.options`.
+option's text exactly as in `esc.options`. `esc_id` must be `ESC-<digits>`, and an
+option starting with `-` is refused, so neither can be read as a flag. The argv puts `--`
+before the id: `resolve --resolution <option> -- <esc_id>`.
 
 - `dry_run: true` -> **200** `{"argv": [...], "cwd": "/abs/repo"}`: the exact list that a
   real call runs, and the folder it runs in (with `COMPANY_ROOT=<cwd>/.company`). Show
@@ -105,6 +108,6 @@ option's text exactly as in `esc.options`.
 | 415 | not `application/json` |
 | 400 | body is not a JSON object, a field is missing or of the wrong type, body over 16 KB |
 | 404 | `repo_id` not in the registry, or `esc_id` not an open escalation of that repo |
-| 422 | `option` is not one of that escalation's options (or it has none) |
+| 422 | `esc_id` is not `ESC-<digits>`; `option` is not one of that escalation's options (or it has none) or starts with `-` |
 | 409 | the repo cannot be addressed or its log cannot be read |
 | 421 | bad `Host` |
