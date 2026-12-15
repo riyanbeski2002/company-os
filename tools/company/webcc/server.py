@@ -36,12 +36,14 @@ PARALLEL = 3         # repos read at once
 MAX_BODY = 16 * 1024
 CSP = "default-src 'self'; script-src 'self'"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-# The only files /static/ serves: WEB-FLOW §5's client files. A new one is added here.
+# The only files /static/ serves: exactly the files shipped in static/. A new one is
+# added here, and tests/test_webcc_e2e.py fails if this and the folder disagree.
+_JS, _CSS, _HTML = "text/javascript; charset=utf-8", "text/css; charset=utf-8", "text/html; charset=utf-8"
 STATIC_FILES = {
-    "index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8",
-    "api.js": "text/javascript; charset=utf-8", "poll.js": "text/javascript; charset=utf-8",
-    "board.js": "text/javascript; charset=utf-8", "agents.js": "text/javascript; charset=utf-8",
-    "pipeline.js": "text/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8",
+    "index.html": _HTML,
+    "app.js": _JS, "api.js": _JS, "poll.js": _JS, "needs.js": _JS,
+    "board.js": _JS, "agents.js": _JS, "pipeline.js": _JS,
+    "base.css": _CSS, "screens.css": _CSS,
 }
 PLACEHOLDER = (b"<!doctype html><title>company</title>"
                b"<p>The web command center's pages are not installed.</p>\n")

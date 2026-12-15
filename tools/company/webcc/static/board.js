@@ -4,10 +4,12 @@
 import { h } from "/static/api.js";
 import { ageText, isStale, secondsSince, staleSeconds } from "/static/poll.js";
 
-// screens.css holds the table, agent-row and tree styles; base.css is the shell's.
+// screens.css (table, agent-row and tree styles) is linked from index.html. This
+// starts the one shared ticker, once.
+let ticking = false;
 export function ensureStyles() {
-  if (document.querySelector("link[data-screens]")) return;
-  document.head.append(h("link", { rel: "stylesheet", href: "/static/screens.css", "data-screens": "" }));
+  if (ticking) return;
+  ticking = true;
   // "4m ago" cells carry their timestamp, so they stay true between redraws
   // (a redraw only happens when the data changes).
   setInterval(() => {

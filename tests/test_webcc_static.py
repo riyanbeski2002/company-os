@@ -73,21 +73,11 @@ class StaticSafety(unittest.TestCase):
                 self.fail(f"{path.name} reaches off the origin: {url}")
 
 
-# BLOCKED (WB-02): needs.js and base.css are in this task's owned files but not in
-# server.STATIC_FILES, and server.py is WB-01's. Until a one-line addition of both names
-# lands there, the server answers 404 for them. This is expected to fail until then; once
-# server.py is fixed these tests pass, unittest reports "unexpected success", and the
-# decorator must be deleted.
-pending_allowlist = unittest.expectedFailure
-
-
 class Allowlist(unittest.TestCase):
-    @pending_allowlist
     def test_every_static_file_is_served(self):
         missing = [p.name for p in FILES if p.name not in server.STATIC_FILES]
         self.assertEqual(missing, [], "add these names to STATIC_FILES in webcc/server.py")
 
-    @pending_allowlist
     def test_every_reference_resolves_to_a_served_file(self):
         refs = []
         for path in FILES:
@@ -95,11 +85,8 @@ class Allowlist(unittest.TestCase):
         self.assertTrue(refs)
         for ref in set(refs):
             self.assertTrue(served(ref), f"{ref} is not in the server allowlist")
-            # board.js, agents.js, pipeline.js and style.css are WB-03's: loaded on demand, may not exist yet
-            if Path(ref).name not in {"board.js", "agents.js", "pipeline.js", "style.css"}:
-                self.assertTrue((STATIC / Path(ref).name).is_file(), f"{ref} does not exist")
+            self.assertTrue((STATIC / Path(ref).name).is_file(), f"{ref} does not exist")
 
-    @pending_allowlist
     def test_dynamic_screens_are_in_the_allowlist(self):
         app = (STATIC / "app.js").read_text()
         for name in re.findall(r"/static/(\w+\.js)", app):
