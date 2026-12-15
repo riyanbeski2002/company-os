@@ -34,7 +34,8 @@ NULL = type(None)
 
 STATUS_KEYS = {"project": (str, NULL), "progress": str, "progress_pct": (int, NULL),
                "tasks": list, "escalations": list, "stalled": dict,
-               "early_warning": dict, "branch_moved_after_ready": dict}
+               "early_warning": dict, "branch_moved_after_ready": dict,
+               "running_workers": list, "last_activity": (str, NULL)}
 TASK_ALWAYS = {"id", "project", "status", "evidence", "criteria_met",
                "created_at", "updated_at"}
 ESCALATION_ALWAYS = {"id", "kind", "need", "blocking", "raised_by", "raised_at",

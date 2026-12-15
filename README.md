@@ -489,7 +489,8 @@ files. Explicitly **not** to check less — only to carry less.
 | `company routine define --cron "M H DOM MON DOW" --spec f.json\|JSON [--id R-NNN --reason "..."] [--enable\|--disable]` | Define or redefine recurring work: a plan spec on a UTC cron schedule (`*`, numbers, ranges, lists, `/step`). `--disable` retires it. |
 | `company routine list\|due [--now ISO]` | Every routine with its last fired slot; or which are due now (read-only). |
 | `company routine fire <R-NNN>\|--due [--now ISO]` | Turn a due slot into PLANNED tasks through the same checks as `company plan`. Once per slot; never launches a worker. |
-| `company status [--json]` | Derived state only. Never estimated. |
+| `company status [--json]` | Derived state only. Never estimated. `--json` also carries `running_workers` (started minus exited: actor, role, task, started_at) and `last_activity` (ts of the last event). |
+| `company portfolio [--json]` | Read-only, every repo in the machine registry (up to 30) as one row: state counts, blocking/open escalations, running workers, last activity, and today's *settled* spend (exited workers only). A missing, not-onboarded or unreadable repo gets a row with `error`. Writes nothing to any repo. |
 | `company report` | Executive summary: outcomes, not activity. |
 | `company escalate --kind K --need "..."` | Ask the CEO for something the PM cannot do or decide. |
 | `company resolve <ESC-id> --resolution "..."` | CEO: answer an escalation. |
