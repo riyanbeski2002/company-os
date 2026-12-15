@@ -205,10 +205,21 @@ def read_result(spec: dict, raw: str, exit_code: int | None) -> dict:
     return adapters.parse(spec, raw, exit_code)
 
 
+def resume_flag(spec: dict) -> str | None:
+    """The flag that continues an earlier session (`--resume <session_id>`), or
+    None for a harness that can't. Declared per harness as `resume_flag`; a
+    claude entry written before the field existed gets claude's own, the way
+    guard_mode() infers claude-plugin. Any other CLI declares it once its resume
+    has been checked against a live run — nothing is guessed."""
+    if spec.get("resume_flag"):
+        return spec["resume_flag"]
+    return "--resume" if spec.get("binary") == "claude" else None
+
+
 def build_command(spec: dict, *, role: str, plugin_root: Path, allowed_tools: str,
                    schema: dict | None = None, model: str | None = None,
                    effort: str | None = None, skip_permissions: bool = False,
-                   settings: dict | None = None) -> list[str]:
+                   settings: dict | None = None, resume: str | None = None) -> list[str]:
     """Fill the harness's command template.
 
     A template token that is EXACTLY a `{placeholder}` (nothing else in the
@@ -241,6 +252,10 @@ def build_command(spec: dict, *, role: str, plugin_root: Path, allowed_tools: st
     failed with a file-not-found. Fixed here, not by rewriting the template
     to avoid embedding — a harness author reaching for this is reasonable
     and the function should support it.
+
+    `resume` (a session id) continues that session through the harness's
+    `resume_flag`; a harness without one raises rather than quietly starting a
+    fresh conversation the caller believes is a continuation.
     """
     subs = {
         "role": role,
@@ -303,6 +318,12 @@ def build_command(spec: dict, *, role: str, plugin_root: Path, allowed_tools: st
                 f"refusing to launch unsandboxed. Add `settings_flag: --settings` "
                 f"to its entry in config/harness.yaml (and any .company/config "
                 f"copy of it).")
+    if resume:
+        flag = resume_flag(spec)
+        if not flag:
+            raise HarnessError(f"harness {spec.get('_name')!r} has no `resume_flag`: "
+                               f"it cannot resume session {resume!r}")
+        cmd += [flag, resume]
     # Last of all, after every appended flag: e.g. codex's `-` (read the
     # prompt from stdin), which must follow the options it terminates.
     cmd += list(spec.get("trailing_args") or [])

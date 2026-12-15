@@ -959,7 +959,7 @@ def build_command(task: dict, role: str, model: str | None = None,
                    effort: str | None = None, skip_permissions: bool = False,
                    harness_spec: dict | None = None, company_root: Path | None = None,
                    sandbox: dict | None = None,
-                   plugin_root: Path | None = None) -> list[str]:
+                   plugin_root: Path | None = None, resume: str | None = None) -> list[str]:
     """Fill the role's configured harness command template (config/harness.yaml).
 
     Model/effort come from staffing.yaml's tier policy (D11), not a default —
@@ -978,8 +978,112 @@ def build_command(task: dict, role: str, model: str | None = None,
         spec, role=role, plugin_root=plugin_root or PLUGIN_ROOT,
         allowed_tools=role_tools(role),
         schema=RESULT_SCHEMA, model=model, effort=effort,
-        skip_permissions=skip_permissions, settings=sandbox,
+        skip_permissions=skip_permissions, settings=sandbox, resume=resume,
     )
+
+
+# A run that stopped for a reason outside the work — the API failed, the login
+# lapsed, the wall clock ran out — left a conversation worth continuing. A
+# clean exit, or one that failed on its own merits, did not: that starts fresh.
+IMPLEMENTER_ROLES = frozenset({"backend-engineer", "frontend-engineer", "video-editor"})
+_AUTH_REASON = re.compile(r"auth|login|unauthori[sz]ed|credential", re.I)
+# What Claude Code prints in `result` when its login is gone (is_error true,
+# no terminal_reason of its own).
+_AUTH_TEXT = re.compile(r"invalid api key|please run /login|not logged in|"
+                        r"authentication[_ ]error|oauth token (?:has )?expired", re.I)
+_SESSION_NOT_FOUND = re.compile(r"no conversation found|session .{0,80}not found|"
+                                r"could not find .{0,20}(?:session|conversation)", re.I)
+RESUME_MESSAGE = ("Your previous run on this task was interrupted before it finished. "
+                  "Continue from where you left off; the worktree is as you left it.")
+
+
+def _auth_failed(result: dict) -> bool:
+    return bool(result.get("is_error")) and bool(_AUTH_TEXT.search(str(result.get("text") or "")))
+
+
+def interruption(exit_data: dict) -> str | None:
+    """Why a WORKER_EXITED's run was cut short (`api_error`, `timed_out`,
+    `auth_failure`), or None if it was not."""
+    if exit_data.get("timed_out"):
+        return "timed_out"
+    reason = str(exit_data.get("terminal_reason") or "")
+    if reason == "api_error":
+        return "api_error"
+    if exit_data.get("auth_failure") or _AUTH_REASON.search(reason):
+        return "auth_failure"
+    return None
+
+
+def interrupted_session(events: list[dict], company_root: Path, task_id: str,
+                        role: str) -> tuple[str, str] | None:
+    """(session_id, reason) when this task's latest exit by `role` was an
+    interruption that left a session to resume, else None. A role is read off
+    the WORKER_STARTED that opened each actor's run (WORKER_EXITED carries none);
+    a session missing from the exit is read from the actor's session_id file."""
+    roles: dict[str, str] = {}
+    last = None
+    for ev in events:
+        if ev.get("task") != task_id:
+            continue
+        if ev.get("event") == "WORKER_STARTED":
+            roles[ev.get("actor")] = (ev.get("data") or {}).get("role")
+        elif ev.get("event") == "WORKER_EXITED" and roles.get(ev.get("actor")) == role:
+            last = ev
+    reason = interruption(last.get("data") or {}) if last else None
+    if not reason:
+        return None
+    session_id = (last["data"] or {}).get("session_id")
+    if not session_id:
+        path = company_root / "state" / "workers" / last["actor"] / "session_id"
+        session_id = path.read_text().strip() if path.exists() else None
+    return (session_id, reason) if session_id else None
+
+
+def resume_decision(events: list[dict], company_root: Path, spec: dict, task_id: str,
+                    role: str, *, fresh: bool, resume: str | None) -> tuple[str | None, str | None]:
+    """(session to resume or None, resume_reason for WORKER_STARTED).
+
+    A gate never resumes: a verdict is only worth something from a reviewer
+    that has not already formed its view of this diff, so even an explicit
+    --resume is refused. An implementer resumes its interrupted run unless told
+    --fresh or the harness cannot. resume_reason names why it resumed, or why
+    an interrupted run was not resumed; None when there was nothing to resume."""
+    if fresh and resume:
+        raise WorkerError("--fresh and --resume are opposites; pass one")
+    if role in GATE_VERDICT_EVENTS:
+        if resume:
+            raise WorkerError(f"{role} is a gate: a gate always starts a fresh conversation, "
+                              f"it never resumes one")
+        return None, None
+    can_resume = bool(harness.resume_flag(spec))
+    if resume:
+        if not can_resume:
+            raise WorkerError(f"harness {spec['_name']!r} has no resume support, so it cannot "
+                              f"resume session {resume!r}")
+        return resume, "explicit"
+    if role not in IMPLEMENTER_ROLES:
+        return None, None
+    found = interrupted_session(events, company_root, task_id, role)
+    if not found:
+        return None, None
+    if fresh:
+        return None, "fresh_flag"
+    if not can_resume:
+        return None, "harness_unsupported"
+    return found
+
+
+def _resume_failed(resumed_from: str | None, exit_code: int | None, *logs: Path) -> bool:
+    """Did a resumed launch die because the harness has no such session?"""
+    if not resumed_from or not exit_code:
+        return False
+    for path in logs:
+        try:
+            if _SESSION_NOT_FOUND.search(path.read_text(errors="replace")[-4000:]):
+                return True
+        except OSError:
+            pass
+    return False
 
 
 CLAIM_STALE_AFTER_S = 7200  # comfortably above any real launch timeout — a
@@ -1463,8 +1567,16 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
            role: str, actor: str, timeout: int = 1800,
            model_override: str | None = None, effort_override: str | None = None,
            override_reason: str | None = None, skip_permissions: bool = False,
-           review_sha: str | None = None) -> dict:
+           review_sha: str | None = None, fresh: bool = False,
+           resume: str | None = None) -> dict:
     """Run one Tier-2 worker to completion. Returns a result record.
+
+    An implementer whose latest run on this task was interrupted (API error,
+    lost login, wall-clock timeout) and left a session resumes it, from the
+    same worktree, with `override_reason` (the --why) as its next message —
+    the conversation already holds the packet. `fresh` forces a new one;
+    `resume` names a session explicitly; a resume the harness cannot find
+    falls back to a fresh launch (see resume_decision). A gate never resumes.
 
     For a gate role, `review_sha` is the branch SHA the packet's diff was
     taken at (cli reads it once, branch_sha); read here if not given.
@@ -1503,6 +1615,9 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
         )
     harness_spec = _guarded_spec(company_root, role, project=task.get("project", ""),
                                  actor=actor, task=task["id"])
+    resumed_from, resume_reason = resume_decision(
+        EventLog(company_root).read(), company_root, harness_spec, task["id"], role,
+        fresh=fresh, resume=resume)
     if not claim_task(company_root, task["id"], actor):
         busy = live_worker_on(company_root, task["id"]) or "another worker"
         raise WorkerError(
@@ -1549,6 +1664,7 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
                       "harness": harness_spec["_name"],
                       "guards": harness_spec["_guards"],
                       "provider": harness_spec["_provider"]["_name"],
+                      "resumed_from": resumed_from, "resume_reason": resume_reason,
                       **(rendered.started_data if rendered else {})}
         if model_override or effort_override or skip_permissions:
             event_data["policy_override"] = {
@@ -1577,51 +1693,69 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
                         allowed_tools=role_tools(role), plugin_root=plugin_root,
                         extra_env=services and services["inject"])
         env["COMPANY_OUTBOX"] = str(box)
-        argv = build_command(task, role, model=policy.get("model"), effort=policy.get("effort"),
-                             skip_permissions=skip_permissions, harness_spec=harness_spec,
-                             sandbox=sandbox, plugin_root=plugin_root)
         if rendered:
-            env, argv = rendered.env(env), rendered.wrap(argv)
+            env = rendered.env(env)
+
+        def argv_for(session_id):
+            argv = build_command(task, role, model=policy.get("model"), effort=policy.get("effort"),
+                                 skip_permissions=skip_permissions, harness_spec=harness_spec,
+                                 sandbox=sandbox, plugin_root=plugin_root, resume=session_id)
+            return rendered.wrap(argv) if rendered else argv
+
+        def run_once(argv, message):
+            """One harness process to its exit: (proc, timed_out)."""
+            with open(out_path, "w") as out, open(err_path, "w") as err:
+                proc = subprocess.Popen(
+                    argv,
+                    cwd=str(wt),
+                    env=env,
+                    stdin=subprocess.PIPE, stdout=out, stderr=err, text=True,
+                    start_new_session=True,
+                )
+                (state / "pid").write_text(str(proc.pid))
+                (state / "started_task").write_text(task["id"])
+                if services:
+                    services["proc"] = proc
+                # The pid + started_task markers above are now on disk, which is
+                # what live_worker_on's ongoing liveness check relies on — the
+                # claim's only job was covering the window before this point, so
+                # it can be released now rather than held for the worker's whole
+                # runtime (the `finally` below covers the failure paths too).
+                release_claim(company_root, task["id"])
+                try:
+                    # The packet is the worker's entire context. Closing stdin
+                    # matters: a process with an inherited open stdin blocks
+                    # forever waiting for EOF instead of running the prompt.
+                    proc.communicate(input=message, timeout=timeout)
+                    timed_out = False
+                except subprocess.TimeoutExpired:
+                    # SIGTERM, not SIGKILL: it aborts the turn cleanly, tears down
+                    # the child process tree, and still runs SessionEnd hooks
+                    # (exit 143).
+                    proc.send_signal(signal.SIGTERM)
+                    try:
+                        proc.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    timed_out = True
+                finally:
+                    _reap_group(proc)
+                    if rendered:
+                        rendered.reap()
+            return proc, timed_out
 
         started = time.monotonic()
-        with open(out_path, "w") as out, open(err_path, "w") as err:
-            proc = subprocess.Popen(
-                argv,
-                cwd=str(wt),
-                env=env,
-                stdin=subprocess.PIPE, stdout=out, stderr=err, text=True,
-                start_new_session=True,
-            )
-            (state / "pid").write_text(str(proc.pid))
-            (state / "started_task").write_text(task["id"])
-            if services:
-                services["proc"] = proc
-            # The pid + started_task markers above are now on disk, which is
-            # what live_worker_on's ongoing liveness check relies on — the
-            # claim's only job was covering the window before this point, so
-            # it can be released now rather than held for the worker's whole
-            # runtime (the `finally` below covers the failure paths too).
-            release_claim(company_root, task["id"])
-            try:
-                # The packet is the worker's entire context. Closing stdin
-                # matters: a process with an inherited open stdin blocks
-                # forever waiting for EOF instead of running the prompt.
-                proc.communicate(input=worker_input, timeout=timeout)
-                timed_out = False
-            except subprocess.TimeoutExpired:
-                # SIGTERM, not SIGKILL: it aborts the turn cleanly, tears down
-                # the child process tree, and still runs SessionEnd hooks
-                # (exit 143).
-                proc.send_signal(signal.SIGTERM)
-                try:
-                    proc.wait(timeout=30)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                timed_out = True
-            finally:
-                _reap_group(proc)
-                if rendered:
-                    rendered.reap()
+        resume_fallback = None
+        proc, timed_out = run_once(argv_for(resumed_from),
+                                   (override_reason or RESUME_MESSAGE) if resumed_from
+                                   else worker_input)
+        if not timed_out and _resume_failed(resumed_from, proc.returncode, err_path, out_path):
+            # The harness has no such session (pruned, another machine): the
+            # work still needs doing, so start the conversation the packet is for.
+            print(f"company: cannot resume session {resumed_from} ({task['id']}, {role}): "
+                  f"session not found; launching a fresh conversation", file=sys.stderr)
+            resume_fallback = resumed_from
+            proc, timed_out = run_once(argv_for(None), worker_input)
 
         # Before WORKER_EXITED: once the exit is visible a relaunch may start
         # its own `up` under the same VERIFY_ID, and our `down` must not kill
@@ -1642,6 +1776,10 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
                   "elapsed_s": elapsed, "session_id": session_id,
                   "is_error": result.get("is_error"),
                   "terminal_reason": result.get("terminal_reason"),
+                  # A lost login has no terminal_reason of its own; this is
+                  # what a later `company run` reads to resume the session.
+                  "auth_failure": _auth_failed(result),
+                  **({"resume_fallback": resume_fallback} if resume_fallback else {}),
                   # On a Claude subscription no dollars are charged for these
                   # runs; what is actually consumed is tokens against the
                   # plan's limits. `cost_usd` is the harness's own estimate
@@ -1686,6 +1824,7 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
             "is_error": result.get("is_error"),
             "structured_output": result.get("structured_output"),
             "stdout": str(out_path), "stderr": str(err_path),
+            **({"resume_fallback": resume_fallback} if resume_fallback else {}),
         }
     finally:
         # Covers every early-exit path above (ensure_worktree raising, etc.)
