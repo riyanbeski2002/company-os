@@ -34,7 +34,8 @@ LOOPBACK = "127.0.0.1"
 SAFETY_S = 30        # a repo is re-read at least this often, changed or not
 PARALLEL = 3         # repos read at once
 MAX_BODY = 16 * 1024
-CSP = "default-src 'self'; script-src 'self'"
+CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'none'"
+_ESC_ID = re.compile(r"ESC-[0-9]+")  # what escalations.py issues; `fullmatch`, never `match`
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 # The only files /static/ serves: exactly the files shipped in static/. A new one is
 # added here, and tests/test_webcc_e2e.py fails if this and the folder disagree.
@@ -191,6 +192,8 @@ class CommandCenter(ThreadingHTTPServer):
             return self._resolve(**fields, dry_run=False)
 
     def _resolve(self, repo_id: str, esc_id: str, option: str, dry_run: bool) -> dict:
+        if not _ESC_ID.fullmatch(esc_id):
+            raise Refusal(422, "esc_id must look like ESC-<digits>")
         entry = self.store.entries().get(repo_id)
         if entry is None:
             raise Refusal(404, "no such repo")
@@ -201,16 +204,17 @@ class CommandCenter(ThreadingHTTPServer):
         esc = next((e for e in escs if e.get("id") == esc_id), None)
         if esc is None:
             raise Refusal(404, "no such open escalation in that repo")
-        if option not in (esc.get("options") or []):
+        if option not in (esc.get("options") or []) or option.startswith("-"):
             raise Refusal(422, "option is not one of that escalation's options")
         action = self.cli.resolve(esc_id, option, repo=entry["path"])
         if "refusal" in action:
             raise Refusal(409, action["refusal"])
+        # `--` ends the flags, so a log-supplied id can never be read as one
+        argv = ["resolve", "--resolution", option, "--", esc_id]
         if dry_run:
-            return {"argv": [sys.executable, str(backend.CLI), *action["argv"]],
-                    "cwd": action["repo"]}
+            return {"argv": [sys.executable, str(backend.CLI), *argv], "cwd": action["repo"]}
         try:
-            result = self.cli.execute(action["argv"], repo=action["repo"])
+            result = self.cli.execute(argv, repo=action["repo"])
         except OSError as exc:
             return {"ok": False, "exit": 1, "last_line": str(exc)}
         exit_code = result["exit_code"]
@@ -229,6 +233,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
         super().end_headers()
 
     def _send(self, status: int, body: bytes, content_type: str, extra: dict | None = None):

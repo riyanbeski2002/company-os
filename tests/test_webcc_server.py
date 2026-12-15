@@ -183,7 +183,9 @@ class Guards(Base):
             _, resp, _ = self.request(method, path, host="localhost:1" if path == "/" else None)
             self.assertEqual(resp.getheader("Cache-Control"), "no-store", (method, path))
             self.assertEqual(resp.getheader("Content-Security-Policy"),
-                             "default-src 'self'; script-src 'self'", (method, path))
+                             "default-src 'self'; script-src 'self'; frame-ancestors 'none'",
+                             (method, path))
+            self.assertEqual(resp.getheader("X-Frame-Options"), "DENY", (method, path))
             self.assertFalse([k for k, _ in resp.getheaders()
                               if k.lower().startswith("access-control-")], (method, path))
 
@@ -353,49 +355,49 @@ class Pipeline(Base):
 class Resolve(Base):
     def setUp(self):
         super().setUp()
-        self.alpha = self.repo("alpha", [raised(1, "E-1")])
-        self.beta = self.repo("beta", [raised(1, "E-1", options=("yes", "no")),
-                                       raised(2, "E-2", options=())])
+        self.alpha = self.repo("alpha", [raised(1, "ESC-1")])
+        self.beta = self.repo("beta", [raised(1, "ESC-1", options=("yes", "no")),
+                                       raised(2, "ESC-2", options=())])
         self.start()
 
-    def body(self, repo=None, esc="E-1", option="approve", **extra):
+    def body(self, repo=None, esc="ESC-1", option="approve", **extra):
         return {"repo_id": server.repo_id(repo or self.alpha), "esc_id": esc, "option": option,
                 **extra}
 
     def test_dry_run_returns_the_argv_and_cwd_and_runs_nothing(self):
         status, _, out = self.post(self.body(dry_run=True))
         self.assertEqual(status, 200)
-        self.assertEqual(out, {"argv": [sys.executable, str(backend.CLI), "resolve", "E-1",
-                                        "--resolution", "approve"], "cwd": str(self.alpha)})
+        self.assertEqual(out, {"argv": [sys.executable, str(backend.CLI), "resolve",
+                                        "--resolution", "approve", "--", "ESC-1"], "cwd": str(self.alpha)})
         self.assertEqual(self.stub.calls, [])
 
     def test_run_uses_that_repos_cwd_and_company_root(self):
         status, _, out = self.post(self.body(self.beta, option="no"))
         self.assertEqual((status, out), (200, {"ok": True, "exit": 0, "last_line": '{"ok": true}'}))
         (cmd, kw), = self.stub.calls
-        self.assertEqual(cmd, [sys.executable, str(backend.CLI), "resolve", "E-1",
-                               "--resolution", "no"])
+        self.assertEqual(cmd, [sys.executable, str(backend.CLI), "resolve",
+                               "--resolution", "no", "--", "ESC-1"])
         self.assertEqual(Path(kw["cwd"]), self.beta)
         self.assertEqual(kw["env"]["COMPANY_ROOT"], str(self.beta / ".company"))
         self.assertIs(kw["stdin"], subprocess.DEVNULL)  # a list, never a shell
         self.assertNotIn("shell", kw)
 
     def test_a_failing_verb_is_ok_false_with_the_last_stderr_line(self):
-        self.stub.result = (1, "", "warning\nerror: no open escalation 'E-1'\n")
+        self.stub.result = (1, "", "warning\nerror: no open escalation 'ESC-1'\n")
         status, _, out = self.post(self.body())
         self.assertEqual((status, out), (200, {"ok": False, "exit": 1,
-                                               "last_line": "error: no open escalation 'E-1'"}))
+                                               "last_line": "error: no open escalation 'ESC-1'"}))
 
     def test_unknown_repo_esc_or_option_is_refused_and_runs_nothing(self):
         cases = [
             (self.body() | {"repo_id": "0" * 12}, 404),
             (self.body() | {"repo_id": str(self.alpha)}, 404),     # a path is not an id
-            (self.body(esc="E-9"), 404),
-            (self.body(esc="E-2"), 404),                           # beta's, not alpha's
+            (self.body(esc="ESC-9"), 404),
+            (self.body(esc="ESC-2"), 404),                           # beta's, not alpha's
             (self.body(option="maybe"), 422),
             (self.body(option="Approve"), 422),
             (self.body(option="approve --force"), 422),
-            (self.body(self.beta, esc="E-2", option="anything"), 422),  # no options at all
+            (self.body(self.beta, esc="ESC-2", option="anything"), 422),  # no options at all
             ({"repo_id": server.repo_id(self.alpha)}, 400),
             (self.body() | {"option": 1}, 400),
             (self.body() | {"esc_id": ""}, 400),
@@ -407,6 +409,27 @@ class Resolve(Base):
                 payload = body if isinstance(body, list) else {"dry_run": dry, **body}
                 self.assertEqual(self.post(payload)[0], want, payload)
         self.assertEqual(self.stub.calls, [])
+
+    def test_a_forged_id_or_option_is_never_an_argv_flag(self):
+        """A log is data an agent wrote: an id like '-h' or an option like '--evil' that
+        the item itself lists is refused, not run and not reported as a success."""
+        hostile = self.repo("hostile", [
+            raised(1, "-h", options=("approve",)), raised(2, "ESC-3", options=("--evil", "ok")),
+            raised(3, "ESC-4x", options=("ok",)), raised(4, "ESC-5\n", options=("ok",))])
+        cases = [self.body(hostile, esc="-h", option="approve"),
+                 self.body(hostile, esc="ESC-3", option="--evil"),
+                 self.body(hostile, esc="ESC-4x", option="ok"),
+                 self.body(hostile, esc="ESC-5\n", option="ok"),
+                 self.body(esc="--help"), self.body(esc="ESC-"), self.body(option="--evil")]
+        for body in cases:
+            for dry in (True, False):
+                status, _, out = self.post({**body, "dry_run": dry})
+                self.assertIn(status, (404, 422), body)
+                self.assertNotIn("ok", out, body)
+                self.assertNotIn("argv", out, body)
+        self.assertEqual(self.stub.calls, [])
+        status, _, out = self.post(self.body(hostile, esc="ESC-3", option="ok", dry_run=True))
+        self.assertEqual((status, out["argv"][-4:]), (200, ["--resolution", "ok", "--", "ESC-3"]))
 
     def test_origin_must_be_the_servers_own(self):
         port = self.srv.port
