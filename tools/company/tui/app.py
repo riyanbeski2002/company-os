@@ -9,6 +9,7 @@ shown and every refresh_s seconds while it is.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from textual import on
 from textual.app import App, ComposeResult
@@ -26,6 +27,8 @@ BANNER = "FREE TIER: prompts may be logged or used for training"
 FREE_TIER_ELIGIBILITY = "free-tier consent for this repo"
 HOME_SCREEN = "status"
 PROJECTS_SCREEN = "projects"
+COMMAND_CENTER_SCREEN = "command_center"
+HOME_REPOS = 2  # onboarded repos from which the Command Center is the first screen
 
 
 def is_free_tier(engine: dict) -> bool:
@@ -40,14 +43,17 @@ class CompanyApp(App):
     BINDINGS = [Binding("q", "quit", "Quit"),
                 Binding("p", "start_pm", "Start PM"),
                 Binding("P", "show_projects", "Projects"),
+                Binding("C", "show_command_center", "Command Center"),
                 *(Binding(str(n), f"show({n - 1})", show=False) for n in range(1, 10))]
 
     def __init__(self, backend, refresh_s: float = 5):
         super().__init__()
         self.backend = backend
         self.refresh_s = max(0.1, refresh_s)
-        # Status is the home screen and key 1; the rest keep discovery order.
-        self.found = sorted(screens.discover(), key=lambda s: s["key"] != HOME_SCREEN)
+        # Status is key 1 and the rest keep discovery order, with the Command
+        # Center last so that every number key means what it always did.
+        self.found = sorted(screens.discover(), key=lambda s: (
+            s["key"] != HOME_SCREEN, s["key"] == COMMAND_CENTER_SCREEN))
         self.views = [s["factory"](backend) for s in self.found]
         for screen, view in zip(self.found, self.views):
             view.id = f"screen-{screen['key']}"
@@ -59,13 +65,24 @@ class CompanyApp(App):
         self.first = self._first_screen()
 
     def _first_screen(self) -> int:
-        """Status, as ever, unless the app was opened outside any onboarded repo
-        and there are recent ones to go to."""
+        """The Command Center once there are two or more onboarded repos to look
+        over (the one the app is in counts, as it joins the list on mount). Else
+        Status, as ever, unless the app was opened outside any onboarded repo and
+        there are recent ones to go to."""
         keys = [s["key"] for s in self.found]
-        if (PROJECTS_SCREEN in keys and self.recents is not None
-                and recent.repo_root(self.backend.cwd) is None and self.recents.read()):
-            return keys.index(PROJECTS_SCREEN)
+        if self.recents is not None:
+            if COMMAND_CENTER_SCREEN in keys and self._onboarded_repos() >= HOME_REPOS:
+                return keys.index(COMMAND_CENTER_SCREEN)
+            if (PROJECTS_SCREEN in keys and recent.repo_root(self.backend.cwd) is None
+                    and self.recents.read()):
+                return keys.index(PROJECTS_SCREEN)
         return 0
+
+    def _onboarded_repos(self) -> int:
+        paths = {str(Path(e["path"]).resolve()) for e in self.recents.entries()
+                 if e["onboarded"]}
+        here = recent.repo_root(self.backend.cwd)
+        return len(paths | ({str(here)} if here is not None else set()))
 
     def compose(self) -> ComposeResult:
         yield Static(id="header", markup=False)
@@ -79,6 +96,10 @@ class CompanyApp(App):
     def on_mount(self) -> None:
         self.theme = "ansi-dark"  # the terminal's own colours: light or dark
         self.query_one("#banner").display = False
+        # 16 columns (app.tcss) hold every title but "Command Center": widen for
+        # the longest, and no more, so the other screens keep their room.
+        self.query_one("#sidebar").styles.width = max(
+            16, 1 + max(map(len, self._menu(self.first)), default=0))
         self._draw_header()
         if self.views:
             self.action_show(self.first)
@@ -105,10 +126,16 @@ class CompanyApp(App):
         self.call_after_refresh(self._focus_into, view)
         self._refresh_view(view)
 
-    def action_show_projects(self) -> None:
+    def _show_screen(self, key: str) -> None:
         for index, screen in enumerate(self.found):
-            if screen["key"] == PROJECTS_SCREEN:
+            if screen["key"] == key:
                 self.action_show(index)
+
+    def action_show_projects(self) -> None:
+        self._show_screen(PROJECTS_SCREEN)
+
+    def action_show_command_center(self) -> None:
+        self._show_screen(COMMAND_CENTER_SCREEN)
 
     def _focus_into(self, view) -> None:
         if len(self.screen_stack) > 1 or not view.display:
@@ -170,9 +197,7 @@ class CompanyApp(App):
                 view.draw()
         self._draw_header()
         self._read_engine()
-        for index, screen in enumerate(self.found):
-            if screen["key"] == HOME_SCREEN:
-                self.action_show(index)
+        self._show_screen(HOME_SCREEN)
 
     def _read_engine(self) -> None:
         if not self._reading_engine:
