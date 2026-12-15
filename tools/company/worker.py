@@ -157,7 +157,10 @@ RESULT_SCHEMA = {
                 "findings": {"type": "array", "items": {"type": "string"}},
                 "criteria_met": {"type": "array", "items": {"type": "string"}},
             },
-            "required": ["task", "verdict"],
+            # findings required per entry: a group's top-level findings are
+            # not read, so a pass whose citations sat there was lost (resolve-os
+            # ACCTV2, 13 GATE_NO_VERDICTs).
+            "required": ["task", "verdict", "findings"],
         }},
     },
     "required": ["summary", "blocked"],

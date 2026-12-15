@@ -94,6 +94,7 @@ A pass without one is not recorded; it becomes GATE_NO_VERDICT. A fail never
 needs a citation.
 In a gate group, answer every task instead, one entry each:
 `"task_verdicts": [{"task": "<TASK_ID>", "verdict": "pass" | "fail", "findings": [...]}]`.
+The evidence goes inside each entry: a group's top-level fields are not read.
 Run inline (no launcher), end your reply with the same verdict for the PM; it
 does not count toward DONE until a launched gate gives it.
 

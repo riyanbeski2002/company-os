@@ -226,6 +226,15 @@ class TestRenderGroup(unittest.TestCase):
         self.assertIn("task_verdicts", body)
         self.assertNotIn(f"company event {tasks[0]['id']}", body)
         self.assertIn("independent judgment per task", body)
+        # resolve-os ACCTV2: passes whose citations sat at the top level were
+        # GATE_NO_VERDICT 13 times. The packet says where evidence goes.
+        self.assertIn('"criteria_met": [...]', body)
+        self.assertIn("INSIDE each task's entry", body)
+
+    def test_the_schema_requires_findings_in_every_group_entry(self):
+        import worker
+        item = worker.RESULT_SCHEMA["properties"]["task_verdicts"]["items"]
+        self.assertIn("findings", item["required"])
 
 class TestPerRoleGroupWorktrees(GitRepoCase):
     """2026-09-09: the three gate roles used to share one `_gate-group-<id>`

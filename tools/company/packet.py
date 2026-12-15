@@ -380,12 +380,14 @@ def render_group(tasks: list[dict], *, group_id: str, why: str,
     # The Evidence Rule, stated where the verdict shape is: a verdict with
     # nothing cited is recorded as no verdict at all.
     verdict_lines = "\n".join(
-        f'    {{"task": "{t["id"]}", "verdict": "pass"|"fail", "findings": [...]}}'
+        f'    {{"task": "{t["id"]}", "verdict": "pass"|"fail", "findings": [...], "criteria_met": [...]}}'
         for t in tasks)
     evidence_rule = (
         "  Evidence rule: review and security findings cite path:line. A qa\n"
         "  verdict also lists criteria_met and a command with its exit code.\n"
-        "  An uncited pass is recorded as no verdict.\n")
+        "  The evidence goes INSIDE each task's entry: in a group, top-level\n"
+        "  findings and criteria_met are not read. An uncited pass is recorded\n"
+        "  as no verdict.\n")
 
     diff_section = ""
     if diff_summary:

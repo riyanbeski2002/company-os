@@ -100,7 +100,8 @@ finding citing either a `path:line` or a command with its exit code (e.g.
 A pass without both is not recorded; it becomes GATE_NO_VERDICT. A fail never
 needs evidence.
 In a gate group, answer every task instead, one entry each:
-`"task_verdicts": [{"task": "<TASK_ID>", "verdict": "pass" | "fail", "findings": [...]}]`.
+`"task_verdicts": [{"task": "<TASK_ID>", "verdict": "pass" | "fail", "findings": [...], "criteria_met": [...]}]`.
+The evidence goes inside each entry: a group's top-level fields are not read.
 Run inline (no launcher), end your reply with the same verdict for the PM; it
 does not count toward DONE until a launched gate gives it.
 
