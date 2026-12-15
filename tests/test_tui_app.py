@@ -379,6 +379,18 @@ class Shell(AppTest):
         self.assertEqual(len(self.rows(app, "status")), 3)
         self.assertIn("engine: claude", self.painted(app))
 
+    async def test_an_engine_read_finishing_after_teardown_touches_no_widget(self):
+        # W-75: the read's thread can finish just as the app closes; the worker
+        # then resumed on a torn-down screen (NoMatches / IndexError) and the
+        # run failed at random. It must leave quietly instead.
+        app = make_app(Fake())
+        async with app.run_test(size=SIZE) as pilot:
+            await self.settle(pilot)
+        self.assertFalse(app.is_running)
+        app._reading_engine = True
+        await app._load_engine()  # raises on a closed app unless it exits early
+        self.assertFalse(app._reading_engine)
+
     async def test_a_slow_read_neither_blocks_the_ui_nor_doubles(self):
         backend = Fake()
         backend.gate = threading.Event()

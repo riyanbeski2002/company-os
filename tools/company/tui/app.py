@@ -204,13 +204,16 @@ class CompanyApp(App):
         try:
             self.engine = await asyncio.to_thread(self.backend.engine)
             self.engine_error = None
+            if not self.is_running:  # the read ended as the app closed: no screen left
+                return
             # Only a successful read changes the banner: a failed one keeps it.
             self.query_one_main("#banner").display = is_free_tier(self.engine)
         except Exception as exc:  # CLIError, or anything else: never fatal
             self.engine_error = str(exc) or type(exc).__name__
         finally:
             self._reading_engine = False
-        self._draw_header()
+        if self.is_running:
+            self._draw_header()
 
     # --- the PM --------------------------------------------------------------
 
