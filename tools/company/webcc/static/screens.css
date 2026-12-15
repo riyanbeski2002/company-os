@@ -1,0 +1,62 @@
+/* Board, Agents and Pipeline. Extends base.css; adds no colours of its own.
+   Red (--danger) only for blocking and stalled work, amber (--warn) for stale,
+   cycle and missing labels, grey for what is not onboarded or not readable. */
+
+.bad { color: var(--danger); font-weight: 600; }
+.hot .path { color: var(--muted); }
+
+/* Board: a plain table, rows separated by a hairline */
+.grid { width: 100%; border-collapse: collapse; margin-top: 12px; }
+.grid th, .grid td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); }
+.grid thead th { color: var(--muted); font-weight: 400; padding-top: 4px; }
+.grid tbody th { font-weight: 400; }
+.grid .meta { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 13px; }
+.grid .path { overflow-wrap: anywhere; }
+.grid tr.dim { color: var(--muted); }
+.grid tr.grey td { color: var(--muted); }
+.grid tr.grey td.bad { color: var(--muted); font-weight: 400; }
+.grid .bad { white-space: nowrap; }
+.linkish { font: inherit; font-weight: 600; color: var(--accent); background: none; border: 0; padding: 0;
+  cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+.grid tr.dim .linkish { color: var(--muted); }
+
+/* Agents: a list; the name line, then one meta line */
+.agents .item { align-items: start; }
+.agents .who { overflow-wrap: anywhere; }
+.agents .flag { align-self: start; }
+.agents .meta { column-gap: 14px; }
+
+/* Pipeline */
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 0 12px -14px; }
+.switch { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.switch select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--muted);
+  border-radius: 4px; padding: 4px 6px; min-height: 32px; }
+.tree { margin-top: 8px; }
+.tree.grey { color: var(--muted); }
+.colhead, .tree .row { display: grid; grid-template-columns: minmax(0, 1fr) 120px minmax(120px, 220px); gap: 0 12px; }
+.colhead { color: var(--muted); border-bottom: 1px solid var(--line); padding: 4px 0; }
+.nodes { list-style: none; margin: 0; padding: 0; }
+.nodes .nodes { padding-left: 22px; }
+.node { border-bottom: 1px solid var(--line); }
+.node .node { border-bottom: 0; }
+.nodes .nodes .node { border-top: 1px solid var(--line); }
+.node details > summary { list-style: none; cursor: pointer; padding: 6px 0; }
+.node details > summary::-webkit-details-marker { display: none; }
+.node details[open] > summary .label { text-decoration: underline; text-underline-offset: 2px; }
+.row .label { overflow-wrap: anywhere; }
+.row .gates { display: flex; flex-wrap: wrap; gap: 0 10px; }
+.node.note { padding: 6px 0; }
+.node .facts { margin: 0 0 8px; }
+.donefold { margin-top: 8px; }
+.donefold .nodes { color: var(--muted); }
+.node > .donefold { margin: 0 0 6px; }
+
+@media (max-width: 640px) {
+  .grid thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .grid tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .grid th, .grid td { display: inline-block; border: 0; padding: 0 12px 0 0; }
+  .grid tbody th { display: block; padding-bottom: 4px; }
+  .colhead { display: none; }
+  .tree .row { grid-template-columns: 1fr auto; }
+  .tree .row .gates { grid-column: 1 / -1; }
+}
