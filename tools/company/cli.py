@@ -1027,6 +1027,12 @@ def cmd_run(args):
     # addressed to the actor by name ("backend-engineer-231") only matches
     # if that name exists before the lookup runs.
     actor = args.actor or f"{args.role}-{task['id'].split('-')[-1]}"
+    try:
+        worker_mod.check_actor(actor)
+        if args.resume:
+            worker_mod.check_session_id(args.resume)
+    except worker_mod.WorkerError as exc:
+        die(str(exc), 2)
 
     # find_handoff/handoff_text (packet.py) already had the mechanism to
     # embed a handoff's actual content into the packet — nothing here ever
@@ -1101,6 +1107,10 @@ def cmd_run(args):
             argv += ["--model", args.model]
         if args.effort:
             argv += ["--effort", args.effort]
+        if args.fresh:
+            argv += ["--fresh"]
+        if args.resume:
+            argv += ["--resume", args.resume]
 
         state = root / "state" / "workers" / actor
         proc = _spawn_detached(argv, state, task["project"])
@@ -1128,7 +1138,8 @@ def cmd_run(args):
         result = worker_mod.launch(repo, root, task, body, args.role, actor,
                                    timeout=args.timeout,
                                    model_override=args.model, effort_override=args.effort,
-                                   override_reason=args.why, review_sha=review_sha)
+                                   override_reason=args.why, review_sha=review_sha,
+                                   fresh=args.fresh, resume=args.resume)
     except worker_mod.WorkerError as exc:
         slots.release(slot)
         die(str(exc), 1)
@@ -2896,6 +2907,12 @@ def build_parser():
     rn.add_argument("--env-fixed", metavar="TEXT",
                     help="relaunch past a stop-the-line refusal (two environment failures "
                          "in a row): say what was fixed")
+    rn.add_argument("--fresh", action="store_true",
+                    help="start a new conversation even if the last run was interrupted "
+                         "(an implementer otherwise resumes it)")
+    rn.add_argument("--resume", metavar="SESSION_ID",
+                    help="resume this session (a UUID) instead of the interrupted one; "
+                         "implementer roles only")
     rn.add_argument("--dry-run", action="store_true",
                     help="render and measure the packet without launching")
     rn.set_defaults(fn=cmd_run)
