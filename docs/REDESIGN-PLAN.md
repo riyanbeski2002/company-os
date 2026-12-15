@@ -1,6 +1,6 @@
 # Company OS: redesign plan
 
-*19 Nov 2026. From `verification/batch-1..4.md`, `MASTER-TRACKER.md` (T-IDs), `FIRST-PRINCIPLES-REVIEW.md` (P2-#n Part 2, N# Part 3, R# Part 4).*
+*19 Nov 2026. From `archive/verification/batch-1..4.md`, `MASTER-TRACKER.md` (T-IDs), `FIRST-PRINCIPLES-REVIEW.md` (P2-#n Part 2, N# Part 3, R# Part 4).*
 
 ---
 
