@@ -71,6 +71,18 @@ def summary(entry, **more):
             "last_activity": None, "settled_spend_today": 0.0, "error": None, **more}
 
 
+def agent(name, role="implementer", task="T-1", **more):
+    """An AgentCard as portfolio.agent_cards builds it (repo is set by the fake)."""
+    return {"name": name, "role": role, "repo": "", "task": task, "task_title": f"Title of {task}",
+            "phase": "working", "elapsed_s": 300, "usd": None, "flag": None, **more}
+
+
+def node(ident, status="READY", deps=(), gates=None, title=None):
+    """A PipelineNode: gates is {gate: satisfied}."""
+    return {"id": ident, "title": title or f"Title of {ident}", "status": status,
+            "gates": gates if gates is not None else {}, "deps": list(deps)}
+
+
 # --- the pure parts --------------------------------------------------------------
 
 @unittest.skipIf(not HAS_TEXTUAL, SKIP)
@@ -116,6 +128,106 @@ class Pure(unittest.TestCase):
         self.assertEqual(cc.labels([("/w/finos/app", "app"), ("/w/ht/app", "app"),
                                     ("/w/ht/api", "api")]),
                          {"/w/finos/app": "finos/app", "/w/ht/app": "ht/app", "/w/ht/api": "api"})
+
+
+    def test_elapsed_reads_as_seconds_minutes_then_hours(self):
+        self.assertEqual([cc.elapsed(x) for x in (0, 45, 60, 725, 3600, 3900, 90000)],
+                         ["0s", "45s", "1m", "12m", "1h00m", "1h05m", "25h00m"])
+        self.assertEqual([cc.elapsed(x) for x in (None, "x", True)], ["?", "?", "?"])
+
+    def test_stuck_agents_sort_first_then_early_then_longest_running(self):
+        cards = [agent("a", elapsed_s=10), agent("b", flag="EARLY", elapsed_s=5),
+                 agent("c", elapsed_s=900), agent("d", flag="STUCK", elapsed_s=1),
+                 agent("e", flag="STUCK", elapsed_s=50)]
+        self.assertEqual([c["name"] for c in cc.sort_agents(cards)], ["e", "d", "b", "c", "a"])
+
+    def test_node_gates_use_the_status_screens_marks(self):
+        self.assertEqual(cc.node_gates(node("T-1", gates={"review": True, "qa": False,
+                                                          "security": False})), "R✓ Q○ S○")
+        self.assertEqual(cc.node_gates(node("T-1")), "-")
+
+    def shape(self, nodes, show_done=True):
+        rows, hidden = cc.pipeline_tree(nodes, show_done)
+        return [(r["id"], r["depth"], r["missing"], r["cycle"]) for r in rows], hidden
+
+    def test_the_tree_puts_each_task_under_what_it_waits_on_in_natural_order(self):
+        rows, hidden = self.shape([node("T-10", deps=["T-2"]), node("T-2", deps=["T-1"]),
+                                   node("T-1"), node("T-3", deps=["T-1"]), node("T-9")])
+        self.assertEqual(rows, [("T-1", 0, False, False), ("T-2", 1, False, False),
+                                ("T-10", 2, False, False), ("T-3", 1, False, False),
+                                ("T-9", 0, False, False)])
+        self.assertEqual(hidden, 0)
+
+    def test_a_task_with_two_dependencies_is_drawn_once(self):
+        rows, _ = self.shape([node("T-1"), node("T-2"), node("T-3", deps=["T-1", "T-2"])])
+        self.assertEqual([r[0] for r in rows], ["T-1", "T-3", "T-2"])
+
+    def test_a_missing_dependency_is_a_marked_root_with_its_dependents_under_it(self):
+        rows, _ = self.shape([node("T-1", deps=["T-99"]), node("T-2", deps=["T-1"])])
+        self.assertEqual(rows, [("T-99", 0, True, False), ("T-1", 1, False, False),
+                                ("T-2", 2, False, False)])
+
+    def test_cycles_are_marked_every_task_appears_once_and_nothing_raises(self):
+        rows, _ = self.shape([node("T-1", deps=["T-2"]), node("T-2", deps=["T-1"]),
+                              node("T-3", deps=["T-2"]), node("T-4", deps=["T-4"]),
+                              node("T-5")])
+        self.assertEqual(sorted(r[0] for r in rows), ["T-1", "T-2", "T-3", "T-4", "T-5"])
+        self.assertEqual({r[0] for r in rows if r[3]}, {"T-1", "T-2", "T-4"})  # T-3 only hangs off it
+
+    def test_a_cycle_that_also_has_a_root_dependency_is_still_marked(self):
+        rows, _ = self.shape([node("T-0"), node("T-1", deps=["T-0", "T-2"]),
+                              node("T-2", deps=["T-1"])])
+        self.assertEqual(rows, [("T-0", 0, False, False), ("T-1", 1, False, True),
+                                ("T-2", 2, False, True)])
+
+    def test_bad_nodes_never_crash_the_tree(self):
+        rows, _ = cc.pipeline_tree([{"id": "T-1"}, {"id": None}, {"id": 7, "deps": [None, 1]},
+                                    {"id": "T-2", "deps": ["T-1"], "status": None}], True)
+        self.assertEqual({r["id"] for r in rows}, {"T-1", "T-2", "7", "1"})
+
+    def test_done_subtrees_collapse_but_a_done_task_with_open_work_under_it_stays(self):
+        nodes = [node("T-1", "DONE"), node("T-2", "MERGED", deps=["T-1"]),
+                 node("T-3", "DONE"), node("T-4", "IN_PROGRESS", deps=["T-3"]),
+                 node("T-5", "READY")]
+        rows, hidden = self.shape(nodes, show_done=False)
+        self.assertEqual([r[0] for r in rows], ["T-3", "T-4", "T-5"])
+        self.assertEqual(hidden, 2)
+        rows, hidden = self.shape(nodes, show_done=True)
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(hidden, 0)
+
+    def test_a_missing_dependency_stays_while_something_open_waits_on_it(self):
+        rows, _ = self.shape([node("T-1", "DONE", deps=["T-99"]),
+                              node("T-2", "READY", deps=["T-99"])], show_done=False)
+        self.assertEqual([r[0] for r in rows], ["T-99", "T-2"])
+        rows, hidden = self.shape([node("T-1", "DONE", deps=["T-99"])], show_done=False)
+        self.assertEqual((rows, hidden), ([], 1))
+
+    @unittest.skipIf(not HAS_PORTFOLIO, "portfolio.py (TD-01) is not in this tree")
+    def test_read_views_folds_a_real_log_into_cards_and_nodes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve() / "r"
+            (repo / ".company" / "events").mkdir(parents=True)
+            base = {"project": "p", "ts": NOW_TS, "actor": "company-pm"}
+            events = [
+                {**base, "seq": 1, "event": "TASK_CREATED", "task": "T-1",
+                 "data": {"title": "schema"}},
+                {**base, "seq": 2, "event": "TASK_CREATED", "task": "T-2",
+                 "data": {"title": "api", "depends_on": ["T-1", "T-9"]}},
+                {**base, "seq": 3, "event": "WORKER_STARTED", "task": "T-2",
+                 "actor": "frontend-engineer-02",
+                 "data": {"role": "frontend-engineer", "branch": "task/02-x",
+                          "worktree": "/w/T-2"}}]
+            (repo / ".company" / "events" / "events.jsonl").write_text(
+                "".join(json.dumps(e) + "\n" for e in events))
+            views = cc.read_views(recent.describe(str(repo)))
+        (card,) = views["agents"]
+        self.assertEqual((card["role"], card["task"], card["phase"], card["usd"]),
+                         ("frontend-engineer", "T-2", "working", None))
+        self.assertEqual(card["actor"], "frontend-engineer-02")
+        self.assertEqual(card["started"]["branch"], "task/02-x")
+        self.assertEqual({n["id"]: n["deps"] for n in views["nodes"]},
+                         {"T-1": [], "T-2": ["T-1", "T-9"]})
 
 
 # --- the backend's part: run in the item's repo ---------------------------------
@@ -257,8 +369,11 @@ if HAS_TEXTUAL:
                 return {"entry": entry, "escalations": [],
                         "summary": summary(entry, onboarded=False, error=error,
                                            counts_by_state={})}
-            fields = {k: v for k, v in answer.items() if k != "escalations"}
+            fields = {k: v for k, v in answer.items()
+                      if k not in ("escalations", "agents", "nodes")}
             return {"entry": entry, "escalations": list(answer.get("escalations", [])),
+                    "agents": list(answer.get("agents", [])),
+                    "nodes": list(answer.get("nodes", [])),
                     "summary": summary(entry, **fields)}
 
         def execute(self, argv, repo=None):  # the real one, not the shell fake's canned
@@ -320,7 +435,8 @@ class Screen(Scratch, unittest.IsolatedAsyncioTestCase):
                                         "settled_spend_today": 12.4, "escalations": [esc("ESC-1", blocking=True)]}),
                 ("ht", True, False, {"last_activity": ago(5 * 3600)})]
         _, app, _ = await self.start(spec)
-        self.assertEqual(self.part(app, ".tabs").split(), ["[Board]", "Inbox", "(1)"])
+        self.assertEqual(self.part(app, ".tabs").split(),
+                         ["[Board]", "Inbox", "(1)", "Agents", "(0)", "Pipeline"])
         columns = [str(c.label) for c in self.view(app).query_one(DataTable).columns.values()]
         self.assertEqual(columns, ["Repo", "Workers", "Tasks", "Blocking", "Last activity",
                                    "Today $", "Flag"])
@@ -454,18 +570,289 @@ class Screen(Scratch, unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(app.screen, NoticeScreen)
         self.assertIn("Cannot switch to", app.screen.text)
 
+    # --- agents ----------------------------------------------------------------------
+
+    async def goto(self, pilot, app, tab):
+        for _ in range(4):
+            if self.tab_on_show(app) == tab:
+                return
+            await self.press(pilot, "right_square_bracket")
+        self.fail(f"no {tab} tab")
+
+    def cell_styles(self, app, row):
+        table = self.view(app).query_one(DataTable)
+        return [str(c.style) for c in table.get_row_at(row)]
+
+    def columns(self, app):
+        return [str(c.label) for c in self.view(app).query_one(DataTable).columns.values()]
+
+    async def test_no_agents_names_the_idle_repos(self):
+        _, app, pilot = await self.start([("a", True, False, {}), ("b", True, False, {}),
+                                          ("raw", False, False, {})])
+        await self.goto(pilot, app, "Agents")
+        self.assertEqual(self.rows(app), [])
+        self.assertEqual(self.part(app, ".state"), "No agents running. Idle repos: a, b")
+        self.assertIn("0 agents · 0 stuck · 0 early", self.part(app, ".summary"))
+
+    async def test_one_agent_is_one_line_with_a_dash_for_spend(self):
+        _, app, pilot = await self.start([("a", True, False, {"running_workers": 1, "agents": [
+            agent("Mira", task="T-7", task_title="Build the tabs", elapsed_s=725)]})])
+        await self.goto(pilot, app, "Agents")
+        self.assertEqual(self.columns(app),
+                         ["Agent", "Repo", "Task", "Phase", "Elapsed", "$", "Title"])
+        self.assertEqual(self.rows(app), [["Mira · implementer", "a", "T-7", "working", "12m",
+                                           "$ —", "Build the tabs"]])
+        self.assertIn("1 agent · 0 stuck · 0 early", self.part(app, ".summary"))
+        self.assertEqual(self.part(app, ".state"), "")
+
+    async def test_many_agents_stuck_first_then_early_in_their_colours(self):
+        spec = [("a", True, False, {"agents": [
+                    agent("Ada", task="T-1", elapsed_s=900),
+                    agent("Grace", "code-reviewer", task="T-2", phase="reviewing", elapsed_s=10,
+                          flag="STUCK")]}),
+                ("b", True, False, {"agents": [
+                    agent("Linus", task="T-3", elapsed_s=5, flag="EARLY"),
+                    agent("Alan", task="T-4", elapsed_s=3000)]})]
+        _, app, pilot = await self.start(spec)
+        await self.goto(pilot, app, "Agents")
+        self.assertEqual(self.columns(app)[:3], ["Flag", "Agent", "Repo"])
+        self.assertEqual([(r[0], r[1], r[2]) for r in self.rows(app)],
+                         [("STUCK", "Grace · code-reviewer", "a"),
+                          ("EARLY", "Linus · implementer", "b"),
+                          ("", "Alan · implementer", "b"), ("", "Ada · implementer", "a")])
+        self.assertEqual(self.rows(app)[0][4], "reviewing")
+        self.assertEqual(self.cell_styles(app, 0)[:3], ["bold red", "bold red", ""])
+        self.assertEqual(self.cell_styles(app, 1)[:3], ["bold magenta", "bold magenta", ""])
+        self.assertEqual(self.cell_styles(app, 2)[:2], ["", ""])
+        self.assertIn("4 agents · 1 stuck · 1 early", self.part(app, ".summary"))
+        self.assertIn("Agents (4)", self.part(app, ".tabs"))
+
+    async def test_narrow_keeps_one_line_per_agent_and_drops_the_spend_column(self):
+        spec = [("a", True, False, {"agents": [
+                    agent("Ada", task="T-1", elapsed_s=900, task_title="x" * 80),
+                    agent("Grace", task="T-2", flag="STUCK")]})]
+        _, app, pilot = await self.start(spec, size=(80, 24))
+        await self.goto(pilot, app, "Agents")
+        self.assertEqual(self.columns(app),
+                         ["Flag", "Agent", "Repo", "Task", "Phase", "Elapsed", "Title"])
+        self.assertNotIn("$", self.columns(app))
+        painted = self.painted(app)
+        self.assertRegex(painted, r"STUCK +Grace · implementer +a +T-2 +working +5m")
+        self.assertRegex(painted, r"Ada · implementer +a +T-1 +working +15m")
+        self.assertEqual(self.view(app).query_one(DataTable).row_count, 2)
+
+    async def test_the_flag_column_is_left_out_when_no_agent_has_one(self):
+        _, app, pilot = await self.start([("a", True, False, {"agents": [agent("Ada")]})])
+        await self.goto(pilot, app, "Agents")
+        self.assertNotIn("Flag", self.columns(app))
+
+    async def test_enter_opens_a_read_only_detail_with_the_worker_started_data(self):
+        started = {"role": "implementer", "branch": "task/03-x", "worktree": "/w/T-3",
+                   "tier": 2, "launch": {"harness": "claude"}}
+        backend_, app, pilot = await self.start([("a", True, False, {"agents": [
+            agent("Ada", task="T-3", flag="STUCK", started=started)]})])
+        await self.goto(pilot, app, "Agents")
+        await self.press(pilot, "enter")
+        self.assertIsInstance(app.screen, status.DetailScreen)
+        body = str(app.screen.query_one("#detail-body", Static).render())
+        for want in ("repo: " + str(self.tmp / "a"), "task: T-3 Title of T-3", "branch: task/03-x",
+                     "worktree: /w/T-3", "flag: STUCK", "spend: $ —", "WORKER_STARTED data:",
+                     "tier: 2", "harness: claude", "derived"):
+            self.assertIn(want, body)
+        self.assertIn("read-only", str(app.screen.query_one(".hint", Static).render()))
+        await self.press(pilot, "escape")
+        self.assertNotIsInstance(app.screen, status.DetailScreen)
+
+    async def test_there_is_no_kill_key_and_nothing_runs(self):
+        backend_, app, pilot = await self.start([("a", True, False, {"agents": [agent("Ada")]})])
+        await self.goto(pilot, app, "Agents")
+        for key in ("x", "k", "K", "delete"):
+            await self.press(pilot, key)
+        self.assertEqual(backend_.run_log, [])
+        self.assertEqual(self.tab_on_show(app), "Agents")
+        bound = " ".join(str(b.action) + str(b.description)
+                         for b in type(self.view(app)).BINDINGS).lower()
+        self.assertNotIn("kill", bound)
+        self.assertNotIn("stop", bound)
+
+    async def test_agent_text_is_untrusted_and_shown_as_escapes(self):
+        _, app, pilot = await self.start([("a", True, False, {"agents": [
+            agent("Ada\x1b[2J", task_title="evil\x07title")]})])
+        await self.goto(pilot, app, "Agents")
+        row = self.rows(app)[0]
+        self.assertIn("\\x1b", row[0])
+        self.assertIn("\\x07", row[-1])
+
+    async def test_an_unreadable_repo_is_a_banner_on_agents_and_the_others_still_show(self):
+        _, app, pilot = await self.start([("good", True, False, {"agents": [agent("Ada")]}),
+                                          ("broken", True, False, OSError("denied"))])
+        await self.goto(pilot, app, "Agents")
+        self.assertEqual(len(self.rows(app)), 1)
+        self.assertIn("broken unreadable: OSError: denied", self.part(app, ".problems"))
+
+    # --- pipeline ----------------------------------------------------------------------
+
+    def pipeline_spec(self):
+        return [("a", True, False, {"nodes": [
+                    node("T-1", "DONE", gates={"review": True, "qa": True, "security": True}),
+                    node("T-4", "BLOCKED", deps=["T-2"]),
+                    node("T-2", "IN_PROGRESS", deps=["T-1"],
+                         gates={"review": False, "qa": False, "security": False}),
+                    node("T-3", "READY", deps=["T-1"])]}),
+                ("b", True, False, {"nodes": [node("B-1", "READY")]})]
+
+    async def test_the_pipeline_is_an_indented_tree_with_a_gate_column(self):
+        _, app, pilot = await self.start(self.pipeline_spec())
+        await self.goto(pilot, app, "Pipeline")
+        self.assertEqual(self.columns(app), ["Task", "Status", "Gates", "Needs", "Title"])
+        self.assertEqual(self.rows(app), [
+            ["T-1", "DONE", "R✓ Q✓ S✓", "-", "Title of T-1"],
+            ["  T-2", "IN_PROGRESS", "R○ Q○ S○", "T-1", "Title of T-2"],
+            ["    T-4", "BLOCKED", "-", "T-2", "Title of T-4"],
+            ["  T-3", "READY", "-", "T-1", "Title of T-3"]])
+        self.assertEqual(self.cell_styles(app, 0)[0], "dim")
+        self.assertEqual(self.cell_styles(app, 2)[0], "bold red")
+        self.assertIn("a (1/2) · 4 tasks", self.part(app, ".summary"))
+
+    async def test_the_pipeline_follows_the_boards_selected_repo(self):
+        _, app, pilot = await self.start(self.pipeline_spec())
+        await self.press(pilot, "down")  # the Board's second row
+        selected = self.view(app).selected_key()
+        self.assertEqual(selected, str(self.tmp / "b"))
+        await self.goto(pilot, app, "Pipeline")
+        self.assertEqual([r[0] for r in self.rows(app)], ["B-1"])
+        self.assertIn("b (2/2) · 1 tasks", self.part(app, ".summary"))
+
+    async def test_without_a_pick_the_pipeline_shows_the_apps_repo(self):
+        spec = [("a", True, False, {"nodes": [node("A-1")]}),
+                ("app", True, False, {"nodes": [node("APP-1")]})]
+        _, app, pilot = await self.start(spec)
+        view = self.view(app)
+        view.pipeline_repo = None
+        self.assertEqual(view._pipeline_path(), str(self.tmp / "app"))
+
+    async def test_n_and_N_move_between_repos_and_wrap(self):
+        _, app, pilot = await self.start(self.pipeline_spec())
+        await self.goto(pilot, app, "Pipeline")
+        await self.press(pilot, "n")
+        self.assertEqual([r[0] for r in self.rows(app)], ["B-1"])
+        await self.press(pilot, "n")
+        self.assertIn("a (1/2)", self.part(app, ".summary"))
+        await self.press(pilot, "N")
+        self.assertIn("b (2/2)", self.part(app, ".summary"))
+
+    async def test_d_shows_and_hides_done_tasks(self):
+        spec = [("a", True, False, {"nodes": [node("T-1", "DONE"), node("T-2", "MERGED"),
+                                              node("T-3", "READY")]})]
+        _, app, pilot = await self.start(spec)
+        await self.goto(pilot, app, "Pipeline")
+        self.assertEqual([r[0] for r in self.rows(app)], ["T-3"])
+        self.assertIn("2 done hidden (d shows)", self.part(app, ".summary"))
+        await self.press(pilot, "d")
+        self.assertEqual([r[0] for r in self.rows(app)], ["T-1", "T-2", "T-3"])
+        self.assertIn("done shown (d hides)", self.part(app, ".summary"))
+        await self.press(pilot, "d")
+        self.assertEqual([r[0] for r in self.rows(app)], ["T-3"])
+
+    async def test_all_done_says_so_and_how_to_see_them(self):
+        _, app, pilot = await self.start([("a", True, False, {"nodes": [node("T-1", "DONE")]})])
+        await self.goto(pilot, app, "Pipeline")
+        self.assertEqual(self.rows(app), [])
+        self.assertEqual(self.part(app, ".state"), "All 1 tasks in a are done. d shows them.")
+
+    async def test_a_missing_dependency_is_a_marked_node(self):
+        spec = [("a", True, False, {"nodes": [node("T-1", deps=["T-99"]),
+                                              node("T-2", deps=["T-1"])]})]
+        _, app, pilot = await self.start(spec)
+        await self.goto(pilot, app, "Pipeline")
+        rows = self.rows(app)
+        self.assertEqual([r[0] for r in rows], ["? T-99 (missing)", "  T-1", "    T-2"])
+        self.assertEqual(rows[0][1:3], ["-", "-"])
+        self.assertEqual(self.cell_styles(app, 0)[0], "yellow")
+        await self.press(pilot, "enter")  # on the marked node
+        body = str(app.screen.query_one("#detail-body", Static).render())
+        self.assertIn("is no task of this repo", body)
+        self.assertIn("Needed by: T-1", body)
+
+    async def test_a_cycle_is_marked_and_never_crashes(self):
+        spec = [("a", True, False, {"nodes": [node("T-1", deps=["T-2"]),
+                                              node("T-2", deps=["T-1"]),
+                                              node("T-3", deps=["T-3"]), node("T-5")]})]
+        _, app, pilot = await self.start(spec)
+        await self.goto(pilot, app, "Pipeline")
+        rows = self.rows(app)
+        self.assertEqual(sorted(r[0].strip() for r in rows),
+                         ["T-5", "↺ T-1 (cycle)", "↺ T-2 (cycle)", "↺ T-3 (cycle)"])
+        self.assertEqual(self.cell_styles(app, [r[0].strip() for r in rows].index("↺ T-1 (cycle)"))[0],
+                         "bold red")
+        await self.press(pilot, "down", "enter")
+        self.assertIsInstance(app.screen, status.DetailScreen)
+
+    async def test_enter_on_a_task_shows_its_dependencies_and_gates(self):
+        _, app, pilot = await self.start(self.pipeline_spec())
+        await self.goto(pilot, app, "Pipeline")
+        await self.press(pilot, "down", "enter")  # T-2
+        self.assertEqual(app.screen.heading, "Task T-2")
+        body = str(app.screen.query_one("#detail-body", Static).render())
+        for want in ("status: IN_PROGRESS", "depends on: T-1", "review: not yet"):
+            self.assertIn(want, body)
+
+    async def test_an_empty_repo_has_no_tasks_yet(self):
+        _, app, pilot = await self.start([("a", True, False, {})])
+        await self.goto(pilot, app, "Pipeline")
+        self.assertEqual(self.part(app, ".state"), "No tasks yet.")
+
+    async def test_an_unreadable_repo_gets_the_banner_and_a_reason(self):
+        _, app, pilot = await self.start([("broken", True, False, OSError("denied"))])
+        await self.goto(pilot, app, "Pipeline")
+        self.assertEqual(self.part(app, ".state"), "Cannot read broken: OSError: denied")
+        self.assertIn("broken unreadable: OSError: denied", self.part(app, ".problems"))
+
+    async def test_a_repo_that_goes_stale_keeps_its_last_tree(self):
+        backend_, app, pilot = await self.start(
+            [("flaky", True, False, {"nodes": [node("T-1")]})])
+        await self.goto(pilot, app, "Pipeline")
+        backend_.answers_for[str(self.tmp / "flaky")] = OSError("gone")
+        app.refresh_all()
+        await self.settle(pilot)
+        self.assertEqual([r[0] for r in self.rows(app)], ["T-1"])
+        self.assertIn("flaky unreadable", self.part(app, ".problems"))
+
+    async def test_narrow_pipeline_drops_needs_and_shortens_status(self):
+        spec = [("a", True, False, {"nodes": [node("T-1", "IMPLEMENTATION_READY"),
+                                              node("T-2", "SECURITY_REVIEW", deps=["T-1"])]})]
+        _, app, pilot = await self.start(spec, size=(80, 24))
+        await self.goto(pilot, app, "Pipeline")
+        self.assertEqual(self.columns(app), ["Task", "Status", "Gates", "Title"])
+        self.assertEqual([r[:2] for r in self.rows(app)],
+                         [["T-1", "IMPL_READY"], ["  T-2", "SEC_REVIEW"]])
+
+    async def test_the_pipeline_keys_do_nothing_on_the_other_tabs(self):
+        _, app, pilot = await self.start(self.pipeline_spec())
+        await self.press(pilot, "d", "n", "N")  # on the Board
+        self.assertEqual(self.tab_on_show(app), "Board")
+        self.assertFalse(self.view(app).show_done)
+        self.assertEqual(len(self.rows(app)), 2)
+
     # --- tabs and refresh ------------------------------------------------------------
+
+    def tab_on_show(self, app) -> str:
+        return self.part(app, ".tabs").split("[")[1].split("]")[0].split()[0]
 
     async def test_tab_and_brackets_switch_tabs_and_wrap(self):
         _, app, pilot = await self.start([("a", True, False, {})])
-        for keys in (("tab",), ("right_square_bracket",), ("left_square_bracket",),
-                     ("shift+tab",)):
-            await self.press(pilot, "tab")
-            self.assertTrue(self.part(app, ".tabs").lstrip().startswith("Board"), keys)
-            await self.press(pilot, *keys)
-            self.assertIn("[Board]", self.part(app, ".tabs"))
-        await self.press(pilot, "left_square_bracket")
-        self.assertIn("[Inbox", self.part(app, ".tabs"))
+        order = ["Board", "Inbox", "Agents", "Pipeline"]
+        for forward, backward in (("tab", "shift+tab"),
+                                  ("right_square_bracket", "left_square_bracket")):
+            seen = [self.tab_on_show(app)]
+            for _ in range(4):  # forward all the way round, and the fourth wraps to Board
+                await self.press(pilot, forward)
+                seen.append(self.tab_on_show(app))
+            self.assertEqual(seen, [*order, "Board"])
+            await self.press(pilot, backward)  # backward from Board wraps to Pipeline
+            self.assertEqual(self.tab_on_show(app), "Pipeline")
+            await self.press(pilot, forward)
+            self.assertEqual(self.tab_on_show(app), "Board")
 
     async def test_only_the_visible_tab_is_read(self):
         backend_, app, pilot = await self.start([("a", True, False, {})])
