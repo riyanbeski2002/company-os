@@ -35,6 +35,7 @@ import pathrules
 import providers
 import sandboxrun
 import staffing
+import worktree_deps
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 
@@ -350,6 +351,7 @@ def ensure_worktree(repo: Path, company_root: Path, task: dict) -> tuple[Path, s
                 f"{wt} exists but is not a git worktree — a worker launched there "
                 f"would operate on the main checkout. Inspect it; `company cleanup "
                 f"--dry-run` reports it.")
+        worktree_deps.provision_worktree(repo, company_root, wt)  # a reused one may lack node_modules
         return wt, branch  # preserved from a previous run, by design
 
     base = task.get("base") or _default_base(repo)
@@ -367,6 +369,7 @@ def ensure_worktree(repo: Path, company_root: Path, task: dict) -> tuple[Path, s
 
     _copy_worktree_includes(repo, wt)
     _link_loaded_skills(repo, wt)
+    worktree_deps.provision_worktree(repo, company_root, wt)
     return wt, branch
 
 

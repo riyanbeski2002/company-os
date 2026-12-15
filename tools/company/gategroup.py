@@ -23,6 +23,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import worktree_deps
+
 
 class GroupMergeConflict(RuntimeError):
     def __init__(self, task_id: str, detail: str):
@@ -85,6 +87,8 @@ def build_group_review(repo: Path, company_root: Path, group_id: str,
     r = _git(repo, "worktree", "add", str(wt), "-b", branch, base)
     if r.returncode != 0:
         raise RuntimeError(f"could not create the group review worktree: {r.stderr.strip()}")
+
+    worktree_deps.provision_worktree(repo, company_root, wt)
 
     for task in tasks:
         branch_to_merge = task.get("branch")
