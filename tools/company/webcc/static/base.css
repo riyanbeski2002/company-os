@@ -1,6 +1,6 @@
 /* Shell and Needs-you styles. One neutral palette, one accent (the primary button
    and focus ring), red only for blocking and failures. Text contrast on white:
-   body 16:1, muted 7:1, danger 6.5:1, warn 6.6:1, accent 6.7:1 (all above AA). */
+   body 17.4:1, muted 7.0:1, danger 6.5:1, warn 6.8:1, accent 6.7:1 (AA needs 4.5). */
 :root {
   --text: #1a1a1a; --muted: #595959; --line: #d9d9d9; --bg: #fff;
   --accent: #1d4ed8; --danger: #b3261e; --warn: #8a4b00;

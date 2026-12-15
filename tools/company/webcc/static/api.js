@@ -67,7 +67,7 @@ export async function resolve(repoId, escId, option, dryRun) {
 }
 
 // Builds an element. Every string child goes in as a text node, so worker text can
-// never become markup; there is no innerHTML anywhere in this client.
+// never become markup; nothing in this client parses a string as markup.
 // h("button", {class: "x", onclick: fn, disabled: true}, "Label", otherNode)
 export function h(tag, props, ...children) {
   const node = document.createElement(tag);
