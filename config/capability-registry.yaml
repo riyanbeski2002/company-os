@@ -149,6 +149,18 @@ entries:
     approved_by: riyan
     approved_at: "2026-08-17"
     checked_at: "2026-08-17"
+  - id: rindig-icm-architect
+    type: skill
+    purpose: "ICM (Interpretable Context Methodology): folder structure as agent context — catalogs (AGENTS.md), shelves, numbered sequences, and the 'walk test' (a memoryless agent can orient from files alone). Use to give big repos (finos, resolve-os) a navigable context map so sessions stop losing track, and for non-code playbooks. Restructure mode PROPOSES a migration map; migrate only with Riyan's approval and the owning session's agreement. Never replaces .company/events.jsonl as task state. viz.py's HTML loads cytoscape/marked from a CDN in the browser; the scripts make no network calls. Installed globally: ~/.claude/skills/icm-architect -> local_path."
+    trust_tier: T2
+    source: "https://github.com/RinDig/icm-architect"
+    local_path: "external/icm-architect"
+    pinned_commit: "8bc2f5610d3843b3ffa31a142effe6b6337fef3c"
+    license: "MIT"
+    approved_by: riyan
+    approved_at: "2026-12-15"
+    approval_ref: "ESC-036"
+    checked_at: "2026-12-15"
   - id: obra-superpowers
     type: skill
     purpose: "Confirmed as the actual upstream source of the superpowers:* plugin already installed here (Jesse Vincent / Prime Radiant). Reference only — nothing to adopt, it's already in use."
