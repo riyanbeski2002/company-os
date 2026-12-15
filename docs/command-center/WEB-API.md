@@ -84,6 +84,51 @@ last read (reads run 3 at a time), and re-reads the registry on every request.
 Cycles and missing dependencies are possible: label them, never crash.
 **404** for an unknown id; **409** `{"error"}` when the repo's log cannot be read.
 
+## `GET /api/history?days=N`
+
+Time series across every registry repo, folded from each repo's trusted
+`events.jsonl` (`tools/company/history.py`). `days` is a whole number 1..90, default
+14; anything else is **400**. Same `Host` rule, `no-store` and ETag handling as
+`/api/portfolio` (the ETag hashes the payload without `generated_at`, so it also
+changes while a worker runs: its open span grows).
+
+```
+{
+  "days":        [{"date": "2026-12-15", "repo": "company-os", "done": 6, "started": 9,
+                   "gate_pass": 14, "gate_fail": 4, "spend_settled": 12.80,
+                   "worker_minutes": 412.5, "repo_id": "..."}],
+  "transitions": [{"task": "TF-06", "from": "IN_PROGRESS", "to": "IMPLEMENTATION_READY",
+                   "at": "2026-12-15T13:02:10Z", "repo": "company-os", "repo_id": "..."}],
+  "workers":     [{"actor": "backend-engineer-06", "role": "backend-engineer", "task": "TF-06",
+                   "start": "2026-12-15T12:40:00Z", "end": "2026-12-15T12:52:31Z", "usd": 0.34,
+                   "repo": "company-os", "repo_id": "..."}],
+  "repos":       [{"id": "...", "repo": "company-os", "error": null}],
+  "generated_at": "2026-12-15T12:00:00Z"
+}
+```
+
+- **days**: one row per UTC date per readable repo for the last N days, today included,
+  zeros filled in; sorted by date, then repo. A date is the UTC date of the event's `ts`.
+  `done` / `started` are distinct tasks that moved to `DONE` / `IN_PROGRESS` that day.
+  `gate_pass` / `gate_fail` count `REVIEW|QA|SECURITY_REVIEW` `_PASSED` / `_FAILED` events.
+  `spend_settled` is USD, summed from `cost_usd_estimate` on `WORKER_EXITED` only
+  (settled when a worker exits, never live). `worker_minutes` is span time falling on that
+  date, a running span counting up to now.
+- **transitions**: every task status change in the window, oldest first. `from` is
+  `DRAFT` for a task's first event.
+- **workers**: one span per worker launch that ended in the window or is still running,
+  by start. `end` and `usd` are null while the worker runs (and `usd` also when its exit
+  carried no cost). A launch that was replaced by a relaunch under the same actor id ends
+  at the relaunch.
+- Each item carries `repo` (the folder name, display only) and **web** `repo_id` (as in
+  `/api/portfolio`). The shapes in the first three lists are the design brief's, plus
+  those two fields.
+- **repos**: one entry per registry repo, `error` null or a one-line reason (not
+  onboarded, folder missing, log unreadable or corrupt). A failing repo contributes
+  nothing to the lists above and never fails the request.
+- Untrusted events (a PM-signed event without a valid signature) and malformed ones (not
+  an object, no parseable `ts`, wrong field types) are skipped.
+
 ## `POST /api/resolve`
 
 Headers: `Content-Type: application/json`, `Origin: http://127.0.0.1:<port>` (the
