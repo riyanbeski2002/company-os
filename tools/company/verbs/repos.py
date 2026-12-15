@@ -17,7 +17,7 @@ def cmd_repos(args):
         roots = [str(r) for r in recent.default_roots()]
         if args.json:
             emit(roots)
-        print("\n".join(roots) if roots else "no roots: set repo_roots in machine.yaml")
+        print("\n".join(map(recent.clean, roots)) if roots else "no roots: set repo_roots in machine.yaml")
     elif action == "list":
         entries = recents.entries()
         if args.json:
@@ -25,9 +25,9 @@ def cmd_repos(args):
         for e in entries:
             state = ("missing" if e["missing"] else "onboarded" if e["onboarded"]
                      else "not onboarded")
-            print(f"{e['name']:24} {state:14} {e['path']}")
+            print(f"{recent.clean(e['name']):24} {state:14} {recent.clean(e['path'])}")
         if recents.problem:
-            print(f"warning: {recents.problem}")
+            print(f"warning: {recent.clean(recents.problem)}")
     else:
         if not args.path:
             die(f"repos {action} needs a PATH")
@@ -38,7 +38,7 @@ def cmd_repos(args):
             recents.add(path)
         else:
             recents.remove(str(path))
-        print(f"{'added' if action == 'add' else 'hidden'}: {path.resolve()}")
+        print(f"{'added' if action == 'add' else 'hidden'}: {recent.clean(path.resolve())}")
     raise SystemExit(0)
 
 

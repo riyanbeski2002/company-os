@@ -234,6 +234,49 @@ class Cli(Scratch):
                               capture_output=True, text=True, env=env)
         self.assertEqual([r["repo"] for r in json.loads(proc.stdout)], [str(a)])
 
+    def test_names_with_control_characters_never_reach_the_terminal(self):
+        evil = self.repo("ev\x1b[31mil\nname")
+        for args in ((), ("list",), ("add", str(evil)), ("hide", str(evil))):
+            out = self.run_cli(*args).stdout
+            self.assertNotIn("\x1b", out, args)
+            self.assertEqual(len([l for l in out.splitlines() if "name" in l]), 1, args)
+        self.assertIn("ev\\x1b[31mil\\nname", self.run_cli("add", str(evil)).stdout)
+        self.assertEqual(recent.clean("a\tb\u202ec"), "a\\tb\\u202ec")
+
+
+class SymlinkedLog(Scratch):
+    def test_a_symlinked_event_log_is_not_read(self):
+        repo = self.repo("a")
+        real = self.tmp / "elsewhere.jsonl"
+        real.write_text("")
+        (repo / ".company" / "events" / "events.jsonl").symlink_to(real)
+        row = portfolio.repo_summary(recent.describe(str(repo)))
+        self.assertIn("symlink", row["error"])
+        self.assertEqual(row["counts_by_state"], {})
+
+
+class HiddenIsCaseInsensitive(Scratch):
+    def test_a_hidden_repo_matches_by_inode_not_spelling(self):
+        a = self.repo("App")
+        alias = self.root / "app"
+        if not alias.exists():
+            self.skipTest("case-sensitive filesystem")
+        reg = self.registry()
+        reg.remove(str(alias))
+        self.assertEqual(self.paths(reg), [])
+        reg.add(str(alias))
+        self.assertEqual(self.paths(reg), [str(alias.resolve())])
+        reg.remove(str(a))
+        reg.remove(str(alias))
+        self.assertEqual(len(reg.hidden()), 1)
+
+    def test_same_matches_an_existing_folder_by_inode(self):
+        a = self.repo("a")
+        link = self.tmp / "link"
+        link.symlink_to(a)  # one folder under two spellings, as a case alias is
+        self.assertTrue(recent._same(str(a), str(link)))
+        self.assertFalse(recent._same(str(a), str(self.tmp / "gone")))
+
 
 if __name__ == "__main__":
     unittest.main()

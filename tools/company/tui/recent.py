@@ -17,12 +17,25 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import machine
 
 MAX = 30
 DEFAULT_ROOT = "~/dev"
+
+
+# Control (newline and tab too: one entry is one line) and bidirectional-override
+# characters; status.clean, which imports textual and so cannot serve the CLI,
+# leaves newline and tab for line() to collapse.
+_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def clean(value) -> str:
+    """A repo's name or path is whatever its folder is called: show control
+    characters as visible escapes so none reaches or rearranges the terminal."""
+    return _UNSAFE.sub(lambda m: repr(m.group())[1:-1], str(value))
 
 
 def repo_root(start) -> Path | None:
@@ -81,6 +94,21 @@ def _resolved(path) -> str:
     return str(Path(path).resolve())
 
 
+def _same(a: str, b: str) -> bool:
+    """The same folder: equal strings, or (when both exist) the same inode, so a
+    case-insensitive filesystem's ~/Dev/App and ~/dev/app match."""
+    if a == b:
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _has(paths, path: str) -> bool:
+    return any(_same(p, path) for p in paths)
+
+
 class Recents:
     """`problem` is why the last read gave nothing ('' when it did): a bad file
     reads as an empty list, and is set aside on the next write rather than
@@ -129,12 +157,12 @@ class Recents:
         are not hidden. One entry per resolved path."""
         projects, hidden = self._load()
         roots = default_roots() if self.roots is None else self.roots
-        seen, paths = set(), []
+        seen, paths = [], []
         for p in projects:
-            if (key := _resolved(p)) not in seen:
-                seen.add(key)
+            if not _has(seen, key := _resolved(p)):
+                seen.append(key)
                 paths.append(p)
-        paths += [p for p in discover(roots) if p not in seen and p not in hidden]
+        paths += [p for p in discover(roots) if not _has(seen, p) and not _has(hidden, p)]
         return [describe(p) for p in paths]
 
     def _write(self, projects: list[str], hidden: list[str] | None = None) -> None:
@@ -156,10 +184,10 @@ class Recents:
         is left alone."""
         path = _resolved(path)
         projects, hidden = self._load()
-        if path in projects and path not in hidden and not bump:
+        if path in projects and not _has(hidden, path) and not bump:
             return
         self._write([path, *(p for p in projects if p != path)],
-                    [h for h in hidden if h != path])
+                    [h for h in hidden if not _same(h, path)])
 
     def remove(self, path: str) -> None:
         """Take the repo off the recents and hide it, so discovery does not bring
@@ -167,5 +195,5 @@ class Recents:
         key = _resolved(path)
         projects, hidden = self._load()
         rest = [p for p in projects if p not in (path, key)]
-        if rest != projects or key not in hidden:
-            self._write(rest, hidden if key in hidden else [*hidden, key])
+        if rest != projects or not _has(hidden, key):
+            self._write(rest, hidden if _has(hidden, key) else [*hidden, key])

@@ -137,9 +137,12 @@ def _fold(root: Path) -> dict:
 def digest(root) -> dict:
     """One repo's folded state: tasks, open escalations, running workers, last
     activity, spend per day. Re-folded only when events.jsonl's (mtime, size)
-    changed; raises OSError / ValueError for a log that cannot be read."""
+    changed; raises OSError / ValueError for a log that cannot be read (or is a
+    symlink)."""
     root = Path(root)
     path = EventLog(root).path
+    if path.is_symlink():  # a repo's log is its own file; a link could point anywhere
+        raise OSError(f"{path} is a symlink; refusing to read it")
     stat = path.stat()
     sig = (stat.st_mtime_ns, stat.st_size)
     hit = _cache.get(str(path))
