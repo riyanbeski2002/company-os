@@ -14,7 +14,7 @@ from pathlib import Path
 
 import machine
 
-MAX = 10
+MAX = 30
 
 
 def repo_root(start) -> Path | None:

@@ -1345,6 +1345,7 @@ def _escalations(root: Path, project: str | None = None) -> list[dict]:
 
 
 def cmd_status(args):
+    import portfolio
     import render
     import escalations as esc_mod
 
@@ -1382,7 +1383,9 @@ def cmd_status(args):
               "progress_pct": render.project_progress_pct(tasks),
               "tasks": tasks, "escalations": _escalations(root, project),
               "stalled": stalls, "early_warning": early_warning,
-              "branch_moved_after_ready": moved})
+              "branch_moved_after_ready": moved,
+              "running_workers": portfolio.running_workers(events, project),
+              "last_activity": portfolio.last_activity(events)})
     print(render.status(project or "all projects", tasks, _escalations(root, project), stalls,
                         gate_key=_gate_key(root)))
     if early_warning:
