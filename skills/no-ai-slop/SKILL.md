@@ -43,6 +43,17 @@ intentional work. Riyan's standard (Dec 2026).
 - Before handoff, run the **audit**: list every tell present on each screen.
   Two or more on a screen = not done.
 
+## Avoiding tells is the floor, not the design
+
+A screen with no tells and no direction is still bad: the web command center
+shipped as plain tables and was rated -5/10 (Dec 2026). Every UI spec also states:
+- **A direction**: a named, real reference (product or genre) and what to take from it.
+- **The data made visible**: the 3-5 questions the user comes with, each answered by a
+  chart, gauge, timeline or graph built on real data, not by a table to read.
+- **Identity**: how the product and its actors (agents, users, repos) look and feel,
+  so it is recognisable, not generic.
+The user picks the direction before the build starts.
+
 ## What to do instead
 
 **Hierarchy follows the order of operations.** Order the screen by what the user
