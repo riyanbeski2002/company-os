@@ -174,6 +174,29 @@ def ensure_integration_worktree(repo: Path, company_root: Path, base: str = "mai
     return wt
 
 
+def bring_integration_up_to_main(repo: Path, wt: Path, base: str = "main") -> str:
+    """Fast-forward the integration branch (checked out in `wt`) to `base`.
+
+    Phase A, 28 Nov (W-74): main moved on (a doc commit, a hotfix) while
+    integration stayed at an older merge, and a task branch cut from the new
+    main was refused for main's own files: against the stale integration they
+    look like the task's change. When integration is an ancestor of main the
+    move loses nothing, so it is made first. Returns "current", "fast-forwarded",
+    "diverged" (integration has merges main lacks: left as it is, the caller's
+    behaviour is unchanged) or "no main"/"fast-forward failed: ..." (also left)."""
+    if _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}",
+            cwd=wt).returncode != 0:
+        return f"no {base}"
+    if _git(repo, "merge-base", "--is-ancestor", base, "HEAD", cwd=wt).returncode == 0:
+        return "current"  # integration already has everything main has
+    if _git(repo, "merge-base", "--is-ancestor", "HEAD", base, cwd=wt).returncode != 0:
+        return "diverged"
+    r = _git(repo, "merge", "--ff-only", base, cwd=wt)
+    if r.returncode != 0:
+        return f"fast-forward failed: {r.stderr.strip()[:200]}"
+    return "fast-forwarded"
+
+
 def _split_links(links: list[dict]) -> tuple[list[dict], list[dict]]:
     """(directory links to refuse, file links to warn about)."""
     return ([e for e in links if e["kind"] == "dir"],
@@ -231,6 +254,10 @@ def integrate(repo: Path, company_root: Path, task: dict, test_command: str,
     if refused:
         return _refuse_links(log, result, task, actor, refused, task_wt)
     result["warnings"] = warnings
+
+    # Integration first catches up with main (W-74), so the ownership check
+    # below sees only what this task changes, never main's own files.
+    result["integration_vs_main"] = bring_integration_up_to_main(repo, wt)
 
     # Ownership is enforced on what would actually merge, before merging it.
     # Not bypassable with --force: guard_paths.py has no override either, and

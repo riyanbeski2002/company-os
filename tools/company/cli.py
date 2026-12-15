@@ -350,6 +350,7 @@ def cmd_task_advance(args):
         gate_roles = {g: spec["actor_role"]
                      for g, spec in staffing.load_config(root, "quality-gates.yaml")["gates"].items()}
         reasons = taskstate.check_done(task, base, gate_roles, _gate_key(root))
+        reasons += taskstate.check_merged(task)
         if not task.get("created_signed"):
             # Same rule as integrate: the gates check_done just enforced are
             # only as good as the task definition they came from (ESC-002 c).
