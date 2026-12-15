@@ -96,10 +96,6 @@ class CompanyApp(App):
     def on_mount(self) -> None:
         self.theme = "ansi-dark"  # the terminal's own colours: light or dark
         self.query_one("#banner").display = False
-        # 16 columns (app.tcss) hold every title but "Command Center": widen for
-        # the longest, and no more, so the other screens keep their room.
-        self.query_one("#sidebar").styles.width = max(
-            16, 1 + max(map(len, self._menu(self.first)), default=0))
         self._draw_header()
         if self.views:
             self.action_show(self.first)

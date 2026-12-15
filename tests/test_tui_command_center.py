@@ -633,7 +633,7 @@ class Screen(Scratch, unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=WIDE) as pilot:
             await self.settle(pilot)
             self.assertEqual(app.query_one(ContentSwitcher).current, "screen-command_center")
-            self.assertIn("▶ 3 Command Center", self.painted(app))
+            self.assertIn("▶ 3 Command", self.painted(app))
 
     async def test_two_recents_outside_any_repo_open_on_it_too(self):
         app, _ = self.first(["a", "b"], in_repo=False)

@@ -469,4 +469,4 @@ class CommandCenterView(DataView):
         self.refresh_data(changed=True)
 
 
-SCREEN = {"key": "command_center", "title": "Command Center", "factory": CommandCenterView}
+SCREEN = {"key": "command_center", "title": "Command", "factory": CommandCenterView}
