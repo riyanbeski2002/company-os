@@ -23,6 +23,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import worktree_deps
+
 
 class GroupMergeConflict(RuntimeError):
     def __init__(self, task_id: str, detail: str):
@@ -97,6 +99,8 @@ def build_group_review(repo: Path, company_root: Path, group_id: str,
             _git(repo, "merge", "--abort", cwd=wt)
             raise GroupMergeConflict(task["id"], merge.stderr.strip()[:500])
 
+    # after the merges: a task that changed a lockfile must not get the base's node_modules
+    worktree_deps.provision_worktree(repo, company_root, wt)
     return wt
 
 
