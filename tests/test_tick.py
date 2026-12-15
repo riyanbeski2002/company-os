@@ -49,7 +49,7 @@ def make_repo(parent: Path, *rel, git=True) -> Path:
 
 
 def events_of(repo: Path, name: str):
-    return [e for e in EventLog(repo / ".company").read() if e["event"] == name]
+    return [e for e in EventLog(repo / ".company").read() if e.get("event") == name]
 
 
 class Base(unittest.TestCase):
@@ -125,6 +125,32 @@ class RunTests(Base):
         self.assertIn("corrupt", bad["error"])
         self.assertTrue(good["ok"])
         self.assertEqual(len(events_of(self.b, "TICK_RAN")), 1)
+
+    def test_an_event_without_ts_is_skipped_and_the_rest_still_run(self):
+        """W-66 (growfin: KeyError 'ts'): one malformed event must not fail the repo."""
+        started = {"ts": day(1), "event": "WORKER_STARTED", "actor": "w", "project": "p"}
+        bad = [{"event": "WORKER_STARTED", "actor": "w", "project": "p"},
+               {"ts": "yesterday", "event": "MERGED", "actor": "pm", "project": "p"},
+               {"ts": day(1), "actor": "pm", "project": "p"},
+               {"ts": None, "event": "MERGED", "actor": "pm", "project": "p"}]
+        with open(self.a / ".company" / "events" / "events.jsonl", "w") as fh:
+            for e in (bad[0], started, *bad[1:]):
+                fh.write(json.dumps(e) + "\n")
+        out = tick.run([self.a, self.b], now=NOW, backup_dest=self.dest)
+        self.assertEqual(out["failed"], 0)
+        a, b = out["repos"]
+        self.assertTrue(a["ok"])
+        self.assertEqual(a["skipped_events"], 4)
+        self.assertEqual(b["skipped_events"], 0)
+        self.assertEqual(len(events_of(self.a, "TICK_RAN")), 1)
+        self.assertEqual(len(events_of(self.b, "TICK_RAN")), 1)
+
+    def test_skipped_events_reach_the_verb_output(self):
+        with open(self.a / ".company" / "events" / "events.jsonl", "w") as fh:
+            fh.write(json.dumps({"event": "MERGED", "actor": "pm", "project": "p"}) + "\n")
+        code, out, _ = VerbTests.run_verb(self, "--scan", str(self.dev), "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("1 malformed event(s) skipped", out)
 
     def test_dry_run_writes_nothing(self):
         out = tick.run([self.a], now=NOW, dry_run=True, backup_dest=self.dest)
@@ -221,6 +247,27 @@ class VerbTests(Base):
         report = json.loads(out)
         self.assertEqual([r["repo"] for r in report["repos"]], [str(repo)])
         self.assertEqual(events_of(repo, "TICK_RAN"), [])
+
+    def test_install_launchd_dry_run_prints_the_plist_and_writes_nothing(self):
+        """W-65: --dry-run with --install-launchd must not create the plist, the
+        agents dir or the logs dir."""
+        agents = self.tmp / "agents"
+        code, out, _ = self.run_verb("--install-launchd", "--dry-run", "--interval-s", "3600",
+                                     "--launch-agents-dir", str(agents))
+        self.assertEqual(code, 0)
+        plist = agents / "com.company-os.tick.plist"
+        self.assertFalse(agents.exists())
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertIn(f"would write {plist}", out)
+        self.assertIn("<key>StartInterval</key>", out)
+        self.assertIn("com.company-os.tick", out)
+
+    def test_install_systemd_dry_run_writes_nothing(self):
+        units = self.tmp / "units"
+        code, out, _ = self.run_verb("--install-systemd", "--dry-run", "--units-dir", str(units))
+        self.assertEqual(code, 0)
+        self.assertFalse(units.exists())
+        self.assertIn("would write", out)
 
     def test_install_launchd_writes_only_the_plist_in_the_given_dir(self):
         agents = self.tmp / "agents"

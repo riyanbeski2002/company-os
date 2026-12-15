@@ -17,29 +17,35 @@ UNIT = "company-os-tick"
 BIN = Path(__file__).resolve().parents[3] / "bin" / "company"
 
 
-def install_launchd(interval_s: int, agents_dir: Path | None) -> Path:
+def install_launchd(interval_s: int, agents_dir: Path | None,
+                    dry_run: bool = False) -> tuple[Path, bytes]:
+    """Write the plist (nothing at all under `dry_run`); returns its path and content."""
     agents_dir = Path(agents_dir) if agents_dir else Path.home() / "Library" / "LaunchAgents"
     logs = Path.home() / ".company" / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    agents_dir.mkdir(parents=True, exist_ok=True)
     plist = agents_dir / f"{LABEL}.plist"
-    plist.write_bytes(services.launchd_plist(
+    content = services.launchd_plist(
         LABEL, [str(BIN), "tick"], start_interval_s=interval_s,
-        stdout_path=logs / "tick.out.log", stderr_path=logs / "tick.err.log"))
-    return plist
+        stdout_path=logs / "tick.out.log", stderr_path=logs / "tick.err.log")
+    if not dry_run:
+        logs.mkdir(parents=True, exist_ok=True)
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        plist.write_bytes(content)
+    return plist, content
 
 
-def install_systemd(interval_s: int, units_dir: Path | None) -> tuple[Path, Path]:
+def install_systemd(interval_s: int, units_dir: Path | None,
+                    dry_run: bool = False) -> tuple[Path, Path, dict]:
     if services.is_wsl2() and not services.has_systemd():
         die("this WSL2 has no systemd running, so a user unit would never fire; "
             "schedule the tick with cron instead: `company tick --print-cron`")
     units_dir = Path(units_dir) if units_dir else Path.home() / ".config" / "systemd" / "user"
-    units_dir.mkdir(parents=True, exist_ok=True)
     units = services.systemd_user_unit(UNIT, [str(BIN), "tick"], timer_interval_s=interval_s)
     service, timer = units_dir / f"{UNIT}.service", units_dir / f"{UNIT}.timer"
-    service.write_text(units["service"], encoding="utf-8")
-    timer.write_text(units["timer"], encoding="utf-8")
-    return service, timer
+    if not dry_run:
+        units_dir.mkdir(parents=True, exist_ok=True)
+        service.write_text(units["service"], encoding="utf-8")
+        timer.write_text(units["timer"], encoding="utf-8")
+    return service, timer, units
 
 
 def cron_schedule(interval_s: int) -> tuple[str, str]:
@@ -59,6 +65,8 @@ def _line(r: dict) -> str:
              f"{len(r['never_started'])} never started" if r["never_started"] else "",
              "cfo-advisor due" if r["cfo_advisor_due"] else ""]
     c = r["cleanup"]
+    if r.get("skipped_events"):
+        flags.append(f"{r['skipped_events']} malformed event(s) skipped")
     return (f"{r['repo']}: backup {'written' if r['backup']['written'] else 'unchanged'}, "
             f"worktrees removed {c['removed']} blocked {c['blocked']}"
             + "".join(f", {f}" for f in flags if f))
@@ -68,9 +76,11 @@ def cmd_tick(args):
     if sum(map(bool, (args.install_launchd, args.install_systemd, args.print_cron))) > 1:
         die("choose one of --install-launchd, --install-systemd, --print-cron", 2)
     if args.install_systemd:
-        service, timer = install_systemd(args.interval_s, args.units_dir)
-        print(f"wrote {service}\nwrote {timer}\nactivate it with:\n"
-              f"  {services.activation_command('systemd', timer.name)}")
+        service, timer, units = install_systemd(args.interval_s, args.units_dir, args.dry_run)
+        verb = "would write" if args.dry_run else "wrote"
+        shown = (lambda text: f"{text}\n") if args.dry_run else (lambda text: "")
+        print(f"{verb} {service}\n{shown(units['service'])}{verb} {timer}\n{shown(units['timer'])}"
+              f"activate it with:\n  {services.activation_command('systemd', timer.name)}")
         return
     if args.print_cron:
         minute, hour = cron_schedule(args.interval_s)
@@ -80,8 +90,10 @@ def cmd_tick(args):
               f"  {services.activation_command('cron', line)}")
         return
     if args.install_launchd:
-        plist = install_launchd(args.interval_s, args.launch_agents_dir)
-        print(f"wrote {plist}\nload it with:\n"
+        plist, content = install_launchd(args.interval_s, args.launch_agents_dir, args.dry_run)
+        verb = "would write" if args.dry_run else "wrote"
+        shown = f"{content.decode('utf-8')}\n" if args.dry_run else ""
+        print(f"{verb} {plist}\n{shown}load it with:\n"
               f"  {services.activation_command('launchd', plist)}")
         return
     result = tick.run(tick.discover(args.scan), dry_run=args.dry_run)
@@ -100,7 +112,8 @@ def register(subparsers):
         "tick", help="back up, sweep worktrees and report what is due, across all repos")
     p.add_argument("--scan", action="append", metavar="DIR",
                    help=f"directory to scan for onboarded repos (repeatable; default {tick.DEFAULT_SCAN})")
-    p.add_argument("--dry-run", action="store_true", help="change nothing, backup included")
+    p.add_argument("--dry-run", action="store_true", help="change nothing, backup included; with --install-launchd/-systemd, "
+                        "print the file(s) that would be written and write none")
     p.add_argument("--json", action="store_true")
     p.add_argument("--install-launchd", action="store_true",
                    help="write the launchd plist and print the launchctl line (never runs it)")

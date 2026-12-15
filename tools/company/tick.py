@@ -10,7 +10,8 @@ spends money: a due routine is a task for the PM to decide on, not for a
 timer to fire.
 
 One repo failing (a torn log, a vanished checkout) is reported and the rest
-still run. Each repo that completed gets one TICK_RAN, with its counts, in
+still run; one malformed event (no `ts`, say) is skipped and counted in that
+repo's result, never fatal to the repo. Each repo that completed gets one TICK_RAN, with its counts, in
 its own log; `dry_run` changes nothing anywhere, backup included.
 """
 
@@ -84,6 +85,16 @@ def _ts(raw: str) -> float:
     return dt.datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
 
 
+def _usable(e) -> bool:
+    """An event the report folds can rely on: an object with a string `event`
+    and a `ts` that parses. Valid JSON of any other shape is skipped, not fatal."""
+    try:
+        _ts(e["ts"])
+        return isinstance(e["event"], str)
+    except (TypeError, KeyError, ValueError, AttributeError):
+        return False
+
+
 def never_started(company_root: Path, events: list[dict], now: dt.datetime) -> list[dict]:
     """Detached launches (state/workers/<actor>/detached.json) older than 15
     minutes with no WORKER_STARTED by that actor since: the supervisor was
@@ -132,8 +143,10 @@ def cfo_advisor_due(events: list[dict], now: dt.datetime) -> bool:
 def _tick_repo(repo: Path, now: dt.datetime, dry_run: bool, backup_dest) -> dict:
     company_root = repo / ".company"
     log = EventLog(company_root)
-    events = log.read()
-    report: dict = {"repo": str(repo), "ok": True, "dry_run": dry_run}
+    read = log.read()
+    events = [e for e in read if _usable(e)]
+    report: dict = {"repo": str(repo), "ok": True, "dry_run": dry_run,
+                    "skipped_events": len(read) - len(events)}
 
     if dry_run:
         report["backup"] = {"written": False, "skipped": "dry run"}
