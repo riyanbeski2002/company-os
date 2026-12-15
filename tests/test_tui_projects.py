@@ -28,6 +28,11 @@ if HAS_TEXTUAL:
     from tui.screens.projects import ProjectsView, RemoveScreen
     from tui.screens.setup import NoticeScreen
 
+# Wide enough for a macOS $TMPDIR path (/var/folders/.../T/tmpXXXX/name, ~75
+# chars) in the path column: at 100 columns it was cut with an ellipsis and
+# these tests failed on any machine whose temp dir is long.
+WIDE = (200, 24)
+
 
 class Scratch(unittest.TestCase):
     def setUp(self):
@@ -230,7 +235,7 @@ class TheScreen(Scratch, unittest.IsolatedAsyncioTestCase):
         for path in repos:
             self.recents.add(path)
         fake = Fake(cwd, self.recents)
-        async with CompanyApp(fake, refresh_s=3600).run_test(size=(100, 24)) as pilot:
+        async with CompanyApp(fake, refresh_s=3600).run_test(size=WIDE) as pilot:
             await settle(pilot)
             yield pilot, fake
 
@@ -272,7 +277,7 @@ class TheScreen(Scratch, unittest.IsolatedAsyncioTestCase):
     async def test_a_backend_with_no_recents_opens_on_status(self):
         fake = Fake(self.repo("o", onboarded=False), None)
         del fake.recents
-        async with CompanyApp(fake, refresh_s=3600).run_test(size=(100, 24)) as pilot:
+        async with CompanyApp(fake, refresh_s=3600).run_test(size=WIDE) as pilot:
             await settle(pilot)
             self.assertEqual(self.shown(pilot), "status")
 
