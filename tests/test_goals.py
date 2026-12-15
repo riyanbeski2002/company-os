@@ -625,6 +625,12 @@ class TestRealLogReplaysUnchanged(unittest.TestCase):
         for tid, task in tasks.items():
             if predates_goals:
                 self.assertNotIn("goal", task, tid)
+            # Only settled tasks: a live task's view lags its newest events
+            # (a worker's events land before the next rebuild), so comparing it
+            # failed every commit made while a worker ran. Settled views are
+            # stable and still catch a fold change that rewrites history.
+            if task.get("status") not in taskstate.TERMINAL_STATUSES:
+                continue
             self.assertEqual(canonical(task), (self.root / "tasks" / f"{tid}.json").read_text(
                 encoding="utf-8"), tid)
 
