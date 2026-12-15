@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Company</title>
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/screens.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="bar">
+    <span class="brand">Company</span>
+    <nav id="nav" aria-label="Main"></nav>
+    <div class="status">
+      <span id="summary"></span>
+      <span id="freshness" class="muted"></span>
+    </div>
+    <details id="menu" class="menu">
+      <summary aria-label="More">&hellip;</summary>
+      <div class="panel">
+        <a href="/api/portfolio" target="_blank" rel="noopener">Raw JSON</a>
+        <p id="about" class="muted"></p>
+      </div>
+    </details>
+  </header>
+  <div id="notice" class="notice" role="status"></div>
+  <main id="main" tabindex="-1"></main>
+  <dialog id="resolve-dialog" class="dialog"></dialog>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
