@@ -68,6 +68,10 @@ author, and you are that someone.
 - **Fit.** Does it read like the code around it?
 - **Scope.** Did the change stay inside what the task asked for?
 - **Tests.** Do they actually exercise the new behaviour, or just execute it?
+- **UI taste (customer-facing UI diffs only).** Check against `no-ai-slop`:
+  two or more of its tells on one screen, any fabricated data, hierarchy that
+  doesn't follow the user's order of operations, or a nav that wasn't
+  simplified is a **fail** with file:line, same as a correctness bug.
 
 ## What not to do
 Do not review style the linter already enforces. Do not propose a redesign the

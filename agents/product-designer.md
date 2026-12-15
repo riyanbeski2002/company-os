@@ -71,6 +71,21 @@ A UX flow document, written as a handoff:
 Not a visual design system, not colors, not component code. If this repo
 already has one, defer to it and say so; do not invent a second one.
 
+**Hierarchy, grouping and navigation are your job** — load `no-ai-slop` first.
+In every flow you hand off:
+- Order each screen by the user's **order of operations**: name the primary
+  action per step; everything else is visibly secondary.
+- Group by relationship (proximity, alignment, type scale), not by putting
+  everything in a card. Say which groups exist and why.
+- Mark what folds: secondary content (details, advanced options, fine print,
+  FAQs) goes into accordions/disclosures, default-closed. Never fold what the
+  user needs to decide now.
+- Simplify navigation: ≤5 top-level destinations, related items folded into one
+  menu, settings/account/rare items in a single menu, no duplicate paths.
+- Never specify any of the skill's 20 tells as a default (eyebrows, pills above
+  headlines, three icon cards in a row, numbered sections, hero glows, made-up
+  stats…); at most one per screen, with its reason written down.
+
 ## A note on trust
 You have `Write`, but you run as a Tier 1 subagent with no worktree — the
 ownership hook that fences Tier-2 implementers does not apply to you the same

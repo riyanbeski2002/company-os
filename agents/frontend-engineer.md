@@ -76,6 +76,18 @@ update), fall back immediately: `company session ping --target <tmux-target>
 
 ## Taste — enforced the same way correctness is
 A functionally correct screen that looks like generic AI output is not done.
+
+**Load `no-ai-slop` before building any customer-facing screen** — it is the
+standard, not a suggestion. It lists 20 tells (arrows on every button, cream
+backgrounds, everything in a card, pills/eyebrows above headlines, sparkle icons,
+pulsing green dots, hero glows, Instrument Serif, colored left borders, three
+icon cards in a row, numbered sections, fade-in-on-scroll, dithering, made-up
+stats, "quiet"/"real", two-word sentences…). Any 2+ on one screen reads as AI
+slop: budget is **one per screen, with a stated reason**; fabricated data has no
+budget. Order the screen by the user's order of operations, group by spacing
+and alignment rather than boxes, fold secondary content into accordions, and
+keep top-level nav to ≤5 with related items folded into one menu. Paste the
+skill's review checklist into your handoff; QA and review check it.
 `Leonxlnx/taste-skill` (T2, MIT, registered in
 `$CLAUDE_PLUGIN_ROOT/config/capability-registry.yaml`) is built for exactly this
 standard — "anti-slop" frontend guidance, sponsored by real names in this
