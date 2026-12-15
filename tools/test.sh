@@ -31,4 +31,12 @@ SCRATCH=$(python3 -c "import tempfile; print(tempfile.mkdtemp(prefix=\"company-t
 trap 'rm -rf "$SCRATCH"' EXIT
 mkdir -p "$SCRATCH/.company/events"
 export COMPANY_ROOT="$SCRATCH/.company"
+# --smoke: what setup's self-check runs (about 30s): the event log, task
+# state, the CLI's JSON, engines, the dependency manifest and onboarding. The
+# full suite (2,400+ tests, 6-10 minutes) is for changing Company OS, not
+# installing it: setup runs it only with --full-self-test.
+if [ "${1:-}" = "--smoke" ]; then
+  exec python3 -m unittest -q tests.test_eventlog tests.test_taskstate \
+    tests.test_cli_json_contract tests.test_engines tests.test_deps_manifest tests.test_onboard
+fi
 python3 -m unittest discover -q tests "$@"

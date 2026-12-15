@@ -815,7 +815,7 @@ class Setup:
         company = str(ROOT / "bin" / "company")
         if self.dry:
             print("\nwould self-check: company --help, company engine status"
-                  + ("" if self.args.skip_self_test else ", the test suite"))
+                  + ("" if self.args.skip_self_test else ", the smoke tests"))
             return ""
         print("\nSelf-check")
         problems = release_problems()
@@ -835,7 +835,8 @@ class Setup:
         if self.args.skip_self_test:
             print("  tests     skipped (--skip-self-test)")
             return status
-        print("  tests     running (a few minutes) ...", flush=True)
+        print("  tests     running the full suite (6-10 minutes) ..." if self.args.full_self_test
+              else "  tests     running the smoke set (about 30 seconds) ...", flush=True)
         result = self.run_suite()
         output = (result.stderr or "") + (result.stdout or "")
         if result.returncode != 0:
@@ -857,7 +858,9 @@ class Setup:
                 # test.sh's `python3` is the venv's: the suite runs where the CLI does.
                 env["PATH"] = os.pathsep.join([str(pyvenv.python_path().parent),
                                                env.get("PATH", "")])
-            return self.captured(["sh", str(ROOT / "tools" / "test.sh")], env=env)
+            argv = ["sh", str(ROOT / "tools" / "test.sh")]
+            return self.captured(argv if self.args.full_self_test else argv + ["--smoke"],
+                                 env=env)
 
     def captured(self, argv: list[str], **kwargs):
         try:
@@ -1087,6 +1090,8 @@ def parser() -> argparse.ArgumentParser:
                    help=f"free: FreeLLMAPI's port (default {DEFAULT_PORT})")
     p.add_argument("--skip-self-test", action="store_true",
                    help="don't run the test suite in the self-check")
+    p.add_argument("--full-self-test", action="store_true",
+                   help="run the full test suite (6-10 minutes), not the smoke set")
     p.add_argument("--resumed", action="store_true", help=argparse.SUPPRESS)  # set by setup
     p.add_argument("--dry-run", action="store_true", help="print every change; write nothing")
     p.add_argument("--release-check", action="store_true",

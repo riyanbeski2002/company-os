@@ -102,7 +102,7 @@ class Base(unittest.TestCase):
 
     def fake_run(self, argv, **kwargs):
         self.calls.append(list(argv))
-        code = self.test_exit if argv[-1].endswith("test.sh") else 0
+        code = self.test_exit if "test.sh" in " ".join(argv) else 0
         out = STATUS if argv[-2:] == ["engine", "status"] else ""
         return subprocess.CompletedProcess(argv, code, out, "FAIL: x\n" if code else "")
 
@@ -149,7 +149,7 @@ class TestEachEngine(Base):
         self.assertEqual(rc, f'\nexport PATH="{ROOT}/bin:$PATH"  # company-os\n')
         company = str(ROOT / "bin" / "company")
         self.assertEqual(self.calls[-3:], [[company, "--help"], [company, "engine", "status"],
-                                           ["sh", str(ROOT / "tools" / "test.sh")]])
+                                           ["sh", str(ROOT / "tools" / "test.sh"), "--smoke"]])
         self.assertIn("company pm", self.out)
         self.assertIn("launchable:  no\n  - harness 'opencode' has guards none", self.out)
         self.assertIn("guards_verified", self.out)
@@ -301,7 +301,7 @@ class TestEachEngine(Base):
         seen = []
 
         def run(argv, **kwargs):
-            if argv[-1].endswith("test.sh"):
+            if "test.sh" in " ".join(argv):
                 env = kwargs["env"]
                 seen.append(env)
                 self.assertEqual(list(Path(env["HOME"]).iterdir()), [])
@@ -317,7 +317,12 @@ class TestEachEngine(Base):
 
     def test_skip_self_test(self):
         self.assertEqual(self.unattended("codex", "--skip-self-test"), 0, self.err)
-        self.assertNotIn(["sh", str(ROOT / "tools" / "test.sh")], self.calls)
+        self.assertFalse(any("test.sh" in " ".join(c) for c in self.calls))
+
+    def test_full_self_test_runs_the_whole_suite(self):
+        self.assertEqual(self.unattended("codex", "--full-self-test"), 0, self.err)
+        self.assertIn(["sh", str(ROOT / "tools" / "test.sh")], self.calls)
+        self.assertIn("full suite", self.out)
 
     def test_release_build_is_refused_by_the_self_check(self):
         license_path = self.base / "LICENSE"
