@@ -991,7 +991,7 @@ def resolve_advisor(policy_cfg: dict, role: str, model: str | None, harness_spec
     than a failed launch, when it is asked of a gate, when the harness has no
     advisor flag, or when it is not at least as capable as the worker's model."""
     if override:
-        advisor = None if override == "off" else override
+        advisor = None if override == "off" else staffing.valid_advisor_model(override, "--advisor")
     else:
         advisor = staffing.advisor_for(policy_cfg, role)
     if not advisor or not harness.advisor_flag(harness_spec):

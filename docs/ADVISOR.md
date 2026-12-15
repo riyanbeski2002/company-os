@@ -32,6 +32,12 @@ advisor:
 
 `staffing.advisor_for(config, role)` reads it.
 
+The model is validated wherever it enters (the staffing.yaml copy and
+`company run --advisor`): only an alias (`fable`, `opus`, `sonnet`, `haiku`) or
+a model id matching `^claude-[a-z0-9.-]+$` is accepted. Anything else — a
+leading `-`, spaces, a non-string — is dropped with a stderr note and the
+launch continues without an advisor; it never fails the launch.
+
 ## Turning it off
 
 - Per repo: `advisor: null` in that repo's `.company/config/staffing.yaml`. A

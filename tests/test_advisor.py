@@ -46,6 +46,45 @@ class TestAdvisorFor(unittest.TestCase):
         self.assertIsNone(staffing.advisor_for(cfg, "backend-engineer"))
 
 
+BAD_MODELS = ("--dangerously-skip-permissions", "-opus", "opus extra", "opus\n", "", " opus",
+              "claude-Opus", "claude-", "gpt-5", ["opus"], 7, True, {"a": 1})
+
+
+def _stderr_of(fn):
+    with mock.patch("sys.stderr") as err:
+        result = fn()
+    return result, "".join(c.args[0] for c in err.write.call_args_list)
+
+
+class TestModelValidation(unittest.TestCase):
+    def test_known_aliases_and_model_ids_are_accepted_silently(self):
+        for model in ("fable", "opus", "sonnet", "haiku", "claude-opus-4-7", "claude-sonnet-5-5",
+                      "claude-opus-4.7"):
+            got, err = _stderr_of(lambda: staffing.valid_advisor_model(model, "t"))
+            self.assertEqual((got, err), (model, ""), model)
+
+    def test_anything_else_is_dropped_with_a_note_and_never_raises(self):
+        for model in BAD_MODELS:
+            got, err = _stderr_of(lambda: staffing.valid_advisor_model(model, "somewhere"))
+            self.assertIsNone(got, model)
+            self.assertIn("somewhere", err)
+
+    def test_staffing_yaml_value_is_validated(self):
+        for model in BAD_MODELS:
+            cfg = {"advisor": {"model": model, "roles": ["backend-engineer"]}}
+            got, err = _stderr_of(lambda: staffing.advisor_for(cfg, "backend-engineer"))
+            self.assertIsNone(got, model)
+            self.assertIn("advisor", err)
+
+    def test_malformed_advisor_block_never_raises(self):
+        for block in ("opus", ["opus"], 3, {"model": "opus", "roles": "backend-engineer"},
+                      {"model": "opus", "roles": 5}, {"roles": ["backend-engineer"]}):
+            self.assertIsNone(staffing.advisor_for({"advisor": block}, "backend-engineer"), block)
+
+    def test_pairing_check_tolerates_a_non_string(self):
+        self.assertIsNone(staffing.advisor_pairing_problem(["opus"], "opus"))
+
+
 class TestPairing(unittest.TestCase):
     def test_valid_pairings(self):
         for worker_model, advisor in (("sonnet", "opus"), ("opus", "opus"), ("sonnet", "sonnet"),
@@ -160,6 +199,28 @@ class TestLaunch(FakeHarnessCase):
                 self.assertIsNone(started["advisor"])
                 written = "".join(c.args[0] for c in err.write.call_args_list)
                 self.assertIn("advisor", written)
+
+    def test_invalid_override_is_dropped_and_launch_continues(self):
+        for model in ("--bad-flag", "opus extra", "gpt-5"):
+            with self.subTest(model=model):
+                with mock.patch("sys.stderr") as err:
+                    argv, started = self._launch("backend-engineer", "be-1", advisor_override=model)
+                self.assertNotIn("--advisor", argv)
+                self.assertNotIn(model, argv)
+                self.assertIsNone(started["advisor"])
+                written = "".join(c.args[0] for c in err.write.call_args_list)
+                self.assertIn("--advisor", written)
+
+    def test_invalid_repo_copy_value_is_dropped_and_launch_continues(self):
+        for model in ("[a]", "-x", "a b"):
+            with self.subTest(model=model):
+                self._write_repo_staffing(
+                    f"advisor: {{model: {model if model != 'a b' else chr(34) + model + chr(34)}, "
+                    "roles: [backend-engineer]}\n")
+                with mock.patch("sys.stderr"):
+                    argv, started = self._launch("backend-engineer", "be-1")
+                self.assertNotIn("--advisor", argv)
+                self.assertIsNone(started["advisor"])
 
     def test_harness_without_an_advisor_flag_records_null(self):
         self._harness()

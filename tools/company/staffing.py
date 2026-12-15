@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 from pathlib import Path
 
 import pathrules
@@ -327,10 +328,29 @@ GATE_ROLES = frozenset({"code-reviewer", "qa-engineer", "security-reviewer"})
 _MODEL_RANK = {"haiku": 1, "sonnet": 2, "opus": 3}
 
 
+# What an advisor model may be: a known alias or a `claude-…` model id. The
+# value ends up as an argv element of the launch, so anything else — a leading
+# `-` the CLI would read as a flag, spaces, a non-string — never reaches it.
+ADVISOR_ALIASES = frozenset({"fable", "opus", "sonnet", "haiku"})
+_ADVISOR_MODEL_ID = re.compile(r"claude-[a-z0-9.-]+")
+
+
+def valid_advisor_model(value: object, source: str) -> str | None:
+    """`value` if it is an acceptable advisor model, else None with a stderr
+    note naming `source` (where it came from): the launch carries on without an
+    advisor rather than failing. Never raises, whatever `value` is."""
+    if isinstance(value, str) and (value in ADVISOR_ALIASES or _ADVISOR_MODEL_ID.fullmatch(value)):
+        return value
+    print(f"company: ignoring advisor model {value!r} from {source}: expected one of "
+          f"{', '.join(sorted(ADVISOR_ALIASES))} or a model id like claude-opus-4-7", file=sys.stderr)
+    return None
+
+
 def _model_family(model: str | None) -> str | None:
     """sonnet/opus/haiku out of an alias (`opus[1m]`) or a full id
-    (`claude-opus-4-7`); None for a name this table doesn't know."""
-    lowered = (model or "").lower()
+    (`claude-opus-4-7`); None for a name this table doesn't know (or a
+    non-string)."""
+    lowered = model.lower() if isinstance(model, str) else ""
     return next((fam for fam in _MODEL_RANK if fam in lowered), None)
 
 
@@ -352,9 +372,12 @@ def advisor_for(config: dict, role: str | None) -> str | None:
         import yaml
         block = (yaml.safe_load(default.read_text(encoding="utf-8")) or {}).get("advisor") \
             if default.exists() else None
-    if not block or role not in (block.get("roles") or ()):
+    if not isinstance(block, dict):
         return None
-    return block.get("model") or None
+    roles = block.get("roles")
+    if not isinstance(roles, list) or role not in roles or block.get("model") is None:
+        return None
+    return valid_advisor_model(block["model"], "staffing.yaml advisor.model")
 
 
 def advisor_pairing_problem(worker_model: str | None, advisor_model: str) -> str | None:
