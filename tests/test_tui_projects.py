@@ -246,9 +246,14 @@ class TheScreen(Scratch, unittest.IsolatedAsyncioTestCase):
     def shown(self, pilot):
         return pilot.app.found[self.current(pilot)]["key"]
 
-    async def test_opens_on_status_inside_an_onboarded_repo_even_with_recents(self):
+    async def test_opens_on_the_command_center_with_two_onboarded_repos(self):
         here, other = self.repo("here"), self.repo("other")
         async with self.running(here, other) as (pilot, _):
+            self.assertEqual(self.shown(pilot), "command_center")
+
+    async def test_opens_on_status_inside_the_only_onboarded_repo(self):
+        here, bare = self.repo("here"), self.repo("bare", onboarded=False)
+        async with self.running(here, bare) as (pilot, _):
             self.assertEqual(self.shown(pilot), "status")
 
     async def test_opens_on_projects_outside_one_when_there_are_recents(self):
@@ -290,7 +295,7 @@ class TheScreen(Scratch, unittest.IsolatedAsyncioTestCase):
         here, other = self.repo("here"), self.repo("other")
         bare = self.repo("bare", onboarded=False)
         async with self.running(here, bare, other) as (pilot, _):
-            self.assertEqual(self.shown(pilot), "status")
+            self.assertEqual(self.shown(pilot), "command_center")
             await pilot.press("P")
             await settle(pilot)
             self.assertEqual(self.shown(pilot), "projects")

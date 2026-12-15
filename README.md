@@ -489,7 +489,8 @@ files. Explicitly **not** to check less — only to carry less.
 | `company routine define --cron "M H DOM MON DOW" --spec f.json\|JSON [--id R-NNN --reason "..."] [--enable\|--disable]` | Define or redefine recurring work: a plan spec on a UTC cron schedule (`*`, numbers, ranges, lists, `/step`). `--disable` retires it. |
 | `company routine list\|due [--now ISO]` | Every routine with its last fired slot; or which are due now (read-only). |
 | `company routine fire <R-NNN>\|--due [--now ISO]` | Turn a due slot into PLANNED tasks through the same checks as `company plan`. Once per slot; never launches a worker. |
-| `company status [--json]` | Derived state only. Never estimated. |
+| `company status [--json]` | Derived state only. Never estimated. `--json` also carries `running_workers` (started minus exited: actor, role, task, started_at) and `last_activity` (ts of the last event). |
+| `company portfolio [--json]` | Read-only, every repo in the machine registry (up to 30) as one row: state counts, blocking/open escalations, running workers, last activity, and today's *settled* spend (exited workers only). A missing, not-onboarded or unreadable repo gets a row with `error`. Writes nothing to any repo. |
 | `company report` | Executive summary: outcomes, not activity. |
 | `company escalate --kind K --need "..."` | Ask the CEO for something the PM cannot do or decide. |
 | `company resolve <ESC-id> --resolution "..."` | CEO: answer an escalation. |
@@ -504,6 +505,33 @@ Workers only ever see two of these: `event` and `handoff`.
 
 Exit codes: `0` ok · `1` usage/environment · `2` missing evidence · `3`
 Evidence Rule refusal · `4` replay mismatch.
+
+### The Command Center (terminal app)
+
+`company tui` opens on the **Command Center** when the machine's repo list
+(`~/.company/recent.json`) holds two or more onboarded repos (the one you are in
+counts); with fewer it opens as before. `C` opens it from any screen, and it is
+the last entry in the sidebar, so the number keys keep their screens. `Tab`, `[`
+and `]` switch its tabs; `R` reads again.
+
+| Tab | Shows | Keys |
+|---|---|---|
+| **Board** | One row per repo: workers, tasks by state (R review · IP in progress · Rdy ready · Done · Blk blocked), blocking escalations, last activity, *settled* spend today (workers that have exited; a live worker's spend is not known) | `Enter` makes it the app's repo, as on Projects |
+| **Inbox** | Every open escalation across repos, blocking first, then oldest | `Enter` opens it (need, options, commands), `r` resolves it |
+
+Resolving from the Inbox is the Escalations screen's flow (type the resolution,
+confirm the exact command, run `company resolve`), run in **that item's repo**:
+its folder as the working directory and its `.company/` as `COMPANY_ROOT`, never
+the repo the app is in. The confirmation names the repo path above the command,
+and nothing runs if the repo has no `.company/`. This is the only action; the
+screen writes nothing else.
+
+Each repo is read on its own, three at a time, off the UI thread, and only while
+the screen is on show; rows appear at once and fill in as reads land (`reading
+2/4 repos`). A repo that is missing, not onboarded or unreadable stays on the
+board with its reason (an unreadable one keeps its last good numbers, marked
+`stale`), and its escalations stay in the Inbox under a banner naming it.
+`company portfolio --json` prints the same per-repo rows for other tools.
 
 ## Execution tiers
 
