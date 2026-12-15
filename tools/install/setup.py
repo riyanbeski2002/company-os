@@ -38,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import warnings
 from pathlib import Path
@@ -546,7 +547,9 @@ class Setup:
             elif not shutil.which(argv[0]):
                 print(f"    not offered: {argv[0]} is not on PATH")
             elif self.confirm("    Run this command?"):
-                self.must_run(argv, description)
+                with download_progress(getattr(module, "download_dir", lambda _h: None)(
+                        Path.home())):
+                    self.must_run(argv, description)
                 found = module.detect()
                 if not found["installed"]:
                     print(f"  {engine} is not on this shell's PATH yet: open a new shell")
@@ -915,6 +918,43 @@ class Setup:
         self.add_to_path()
         self.wire(engine)
         self.finish(choice, engine, self.self_check())
+
+
+class download_progress:
+    """While a vendor installer that prints nothing downloads into `folder`, say
+    every `every` seconds how much has arrived, so a slow download does not look
+    like a hang. No folder: does nothing."""
+
+    def __init__(self, folder: Path | None, every: float = 15.0, out=print):
+        self.folder, self.every, self.out = folder, every, out
+        self.stop = threading.Event()
+        self.thread = None
+
+    def size(self) -> int:
+        try:
+            return sum(f.stat().st_size for f in self.folder.iterdir() if f.is_file())
+        except OSError:
+            return 0
+
+    def tick(self, start: float) -> None:
+        while not self.stop.wait(self.every):
+            mb = self.size() / 1e6
+            if mb:
+                self.out(f"    downloading: {mb:.0f} MB so far ({time.monotonic() - start:.0f}s)",
+                         flush=True)
+
+    def __enter__(self):
+        if self.folder is not None:
+            self.thread = threading.Thread(target=self.tick, args=(time.monotonic(),),
+                                           daemon=True)
+            self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        if self.thread is not None:
+            self.thread.join()
+        return False
 
 
 def onboard(run, dry: bool) -> int:

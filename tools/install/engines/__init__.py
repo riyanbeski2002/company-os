@@ -39,7 +39,8 @@ _OPENCODE_DOCS = "https://opencode.ai/docs/"
 _CODEX_DOCS = "https://github.com/openai/codex#installing-and-running-codex-cli"
 _AGY_PAGE = "https://antigravity.google/download"
 
-_CLAUDE = ("Claude Code, vendor installer", ["sh", "-c", "curl -fsSL https://claude.ai/install.sh | bash"],
+_CLAUDE = ("Claude Code, vendor installer (downloads about 330 MB: minutes on a slow link)",
+           ["sh", "-c", "curl -fsSL https://claude.ai/install.sh | bash"],
            _CLAUDE_DOCS)
 _OPENCODE = ("opencode, vendor installer", ["sh", "-c", "curl -fsSL https://opencode.ai/install | bash"],
              _OPENCODE_DOCS)

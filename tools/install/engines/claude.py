@@ -51,6 +51,13 @@ def install_commands(platform: str) -> list:
     return engines.commands("claude", platform)
 
 
+def download_dir(home: Path) -> Path:
+    """Where the vendor installer puts its download (about 330 MB, with no
+    output of its own until it finishes): setup reports its size meanwhile.
+    install.sh uses $HOME/.claude/downloads whatever CLAUDE_CONFIG_DIR says."""
+    return Path(home) / ".claude" / "downloads"
+
+
 def config_dir(home: Path) -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(home) / ".claude")
 
