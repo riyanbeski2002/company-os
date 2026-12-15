@@ -105,6 +105,9 @@ def load_config(company_root: Path) -> dict:
             cfg = yaml.safe_load(text) or {}
             break
     validate(cfg)
+    # so consent, engine status and the launch screen see the flag too
+    if cfg.get("providers"):
+        cfg["providers"] = {n: _inherit_free_tier(s or {}) for n, s in cfg["providers"].items()}
     return cfg
 
 
@@ -240,11 +243,21 @@ def _is_this_machine(host: str) -> bool:
     return ip.is_loopback or ip.is_unspecified
 
 
+def _inherit_free_tier(spec: dict) -> dict:
+    """W-70: a repo cannot shed a machine-declared free_tier flag. A provider
+    with the key_ref and base_url of a machine free-tier endpoint is free_tier
+    too, so launching it still needs this repo's FREE_TIER_CONSENT."""
+    if spec.get("auth") == "env" and not spec.get("free_tier") \
+            and _machine_declares(spec, free_tier=True):
+        return {**spec, "free_tier": True}
+    return spec
+
+
 def resolve(cfg: dict, role: str | None) -> dict:
     name = (cfg.get("roles") or {}).get(role) or cfg.get("default") or NATIVE
     if name == NATIVE:
         return {"_name": NATIVE, "auth": NATIVE}
-    return {**cfg["providers"][name], "_name": name}
+    return {**_inherit_free_tier(cfg["providers"][name]), "_name": name}
 
 
 def project_classification(company_root: Path) -> str:
@@ -300,6 +313,7 @@ def check_eligibility(spec: dict, company_root: Path) -> None:
     Never falls back to another provider."""
     if spec["_name"] == NATIVE:
         return
+    spec = _inherit_free_tier(spec)
     if spec.get("free_tier"):
         key = gatesig.load_key(company_root)
         if not key:
@@ -345,10 +359,11 @@ def native_problems(harness_spec: dict, environ, workdir: Path, home_dir: Path) 
     return problems
 
 
-def _machine_declares(spec: dict) -> bool:
+def _machine_declares(spec: dict, *, free_tier: bool = False) -> bool:
     """Whether the machine layer's providers.yaml itself sends this key_ref to
-    this base_url. The URL is compared as written (bar a trailing slash), so
-    nothing a repo writes can merely parse like the same endpoint."""
+    this base_url (with `free_tier`, only via a free_tier declaration). The URL
+    is compared as written (bar a trailing slash), so nothing a repo writes can
+    merely parse like the same endpoint."""
     import yaml
     path = machine.home() / "config" / "providers.yaml"
 
@@ -358,7 +373,9 @@ def _machine_declares(spec: dict) -> bool:
     try:
         cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         declared = (cfg.get("providers") or {}).values()
-        return any(endpoint(s or {}) == endpoint(spec) for s in declared)
+        return any(endpoint(s or {}) == endpoint(spec)
+                   and (not free_tier or (s or {}).get("free_tier") is True)
+                   for s in declared)
     except FileNotFoundError:
         return False
     except (OSError, ValueError, AttributeError, yaml.YAMLError) as exc:
