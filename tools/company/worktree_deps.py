@@ -52,6 +52,27 @@ def package_dirs(repo: Path) -> list[tuple[Path, list[str]]]:
     return sorted(found)
 
 
+def _inside(path: Path, root: Path) -> bool:
+    """True when `path`, symlinks resolved, is `root` or lies within it."""
+    try:
+        Path(os.path.realpath(path)).relative_to(os.path.realpath(root))
+    except ValueError:
+        return False
+    return True
+
+
+def _lock_problem(main_lock: Path, wt_lock: Path, name: str) -> str | None:
+    """Why the worktree's lockfile cannot vouch for the main checkout's, or None.
+    A symlinked lockfile is never read: it may point outside the worktree."""
+    if wt_lock.is_symlink():
+        return f"{name} in the worktree is a symlink"
+    if not wt_lock.is_file():
+        return f"{name} is missing in the worktree"
+    if wt_lock.read_bytes() != main_lock.read_bytes():
+        return f"{name} differs from the main checkout's"
+    return None
+
+
 def provision(repo: Path, wt: Path, copy=clone_tree) -> list[dict]:
     """Clone each package dir's `node_modules` from `repo` into `wt` when the
     worktree has the same lockfile(s), byte for byte, and no `node_modules`
@@ -62,21 +83,26 @@ def provision(repo: Path, wt: Path, copy=clone_tree) -> list[dict]:
     for rel, locks in package_dirs(repo):
         record = {"dir": rel.as_posix(), "action": "skipped"}
         records.append(record)
-        if (wt / rel / "node_modules").exists():
+        target = wt / rel / "node_modules"
+        if not _inside(wt / rel, wt):  # the task branch can commit a symlinked dir
+            record["reason"] = "path escapes the worktree"
+            continue
+        if target.is_symlink():
+            record["reason"] = "node_modules in the worktree is a symlink"
+            continue
+        if os.path.lexists(target):
             record["reason"] = _ALREADY_PRESENT
             continue
-        bad = next((f"{name} differs from the main checkout's" if (wt / rel / name).is_file()
-                    else f"{name} is missing in the worktree"
-                    for name in locks
-                    if not (wt / rel / name).is_file()
-                    or (wt / rel / name).read_bytes() != (repo / rel / name).read_bytes()), None)
+        bad = next(filter(None, (_lock_problem(repo / rel / name, wt / rel / name, name)
+                                 for name in locks)), None)
         if bad:
             record["reason"] = bad
             continue
         try:
-            copy(repo / rel / "node_modules", wt / rel / "node_modules")
+            copy(repo / rel / "node_modules", target)
         except Exception as exc:  # a half-made copy would pass for an install
-            shutil.rmtree(wt / rel / "node_modules", ignore_errors=True)
+            if _inside(target, wt) and not target.is_symlink():
+                shutil.rmtree(target, ignore_errors=True)
             record["reason"] = f"clone failed: {exc}"
             continue
         record.update(action="cloned", reason=f"{', '.join(locks)} identical")

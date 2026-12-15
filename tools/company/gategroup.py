@@ -88,8 +88,6 @@ def build_group_review(repo: Path, company_root: Path, group_id: str,
     if r.returncode != 0:
         raise RuntimeError(f"could not create the group review worktree: {r.stderr.strip()}")
 
-    worktree_deps.provision_worktree(repo, company_root, wt)
-
     for task in tasks:
         branch_to_merge = task.get("branch")
         if not branch_to_merge:
@@ -101,6 +99,8 @@ def build_group_review(repo: Path, company_root: Path, group_id: str,
             _git(repo, "merge", "--abort", cwd=wt)
             raise GroupMergeConflict(task["id"], merge.stderr.strip()[:500])
 
+    # after the merges: a task that changed a lockfile must not get the base's node_modules
+    worktree_deps.provision_worktree(repo, company_root, wt)
     return wt
 
 

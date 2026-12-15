@@ -141,6 +141,57 @@ class WorktreeDepsTests(unittest.TestCase):
         self.assertIn("clone failed", rec["reason"])
         self.assertFalse((self.wt / "node_modules").exists())
 
+    def test_symlinked_package_dir_pointing_outside_writes_nothing_outside(self):
+        self._install("app")
+        outside = Path(self._tmp.name) / "outside"
+        _write(outside / "package-lock.json", "lock-v1\n")  # would pass the lock compare
+        self._commit_and_add_worktree()
+        _git(self.wt, "rm", "-rq", "app")
+        (self.wt / "app").symlink_to(outside)
+        recs = worktree_deps.provision(self.repo, self.wt)
+        self.assertEqual(self._by_dir(recs)["app"]["action"], "skipped")
+        self.assertEqual(self._by_dir(recs)["app"]["reason"], "path escapes the worktree")
+        self.assertFalse((outside / "node_modules").exists())
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), ["package-lock.json"])
+
+    def test_dangling_node_modules_symlink_is_skipped(self):
+        self._install()
+        self._commit_and_add_worktree()
+        outside = Path(self._tmp.name) / "nowhere"
+        (self.wt / "node_modules").symlink_to(outside)
+        (rec,) = worktree_deps.provision(self.repo, self.wt)
+        self.assertEqual(rec["action"], "skipped")
+        self.assertIn("symlink", rec["reason"])
+        self.assertTrue((self.wt / "node_modules").is_symlink())
+        self.assertFalse(outside.exists())
+
+    def test_symlinked_lockfile_is_not_followed(self):
+        self._install()
+        self._commit_and_add_worktree()
+        target = Path(self._tmp.name) / "elsewhere-lock"
+        target.write_text("lock-v1\n")  # same bytes: only the symlink check can refuse it
+        (self.wt / "package-lock.json").unlink()
+        (self.wt / "package-lock.json").symlink_to(target)
+        (rec,) = worktree_deps.provision(self.repo, self.wt)
+        self.assertEqual(rec["action"], "skipped")
+        self.assertIn("package-lock.json", rec["reason"])
+        self.assertIn("symlink", rec["reason"])
+        self.assertFalse((self.wt / "node_modules").exists())
+
+    def test_failed_clone_does_not_delete_through_a_symlink(self):
+        self._install()
+        self._commit_and_add_worktree()
+        victim = Path(self._tmp.name) / "victim"
+        _write(victim / "keep.txt", "x\n")
+
+        def boom(src, dst):  # leaves a symlink where the clone should be
+            dst.symlink_to(victim)
+            raise OSError("boom")
+
+        (rec,) = worktree_deps.provision(self.repo, self.wt, copy=boom)
+        self.assertIn("clone failed", rec["reason"])
+        self.assertTrue((victim / "keep.txt").is_file())
+
     def test_provision_worktree_reports_and_never_raises(self):
         self._install()
         self._install("pkg", text="lock-a\n")
@@ -186,6 +237,18 @@ class WorktreeDepsTests(unittest.TestCase):
         _git(self.repo, "commit", "-q", "-m", "init")
         wt = gategroup.build_group_review(self.repo, self.root, "g", [], "main", role="qa")
         self.assertTrue((wt / "node_modules/dep/index.js").is_file())
+
+    def test_group_review_skips_clone_when_a_merged_task_changes_the_lockfile(self):
+        self._install()
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "init")
+        _git(self.repo, "checkout", "-q", "-b", "task/lock")
+        _write(self.repo / "package-lock.json", "lock-v2\n")
+        _git(self.repo, "commit", "-qam", "bump")
+        _git(self.repo, "checkout", "-q", "main")
+        wt = gategroup.build_group_review(self.repo, self.root, "g",
+                                          [{"id": "T", "branch": "task/lock"}], "main", role="qa")
+        self.assertFalse((wt / "node_modules").exists())
 
 
 if __name__ == "__main__":
