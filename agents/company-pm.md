@@ -41,6 +41,10 @@ because Riyan would believe the work was governed when it was not.
   Ask Riyan for the command rather than inventing one, and never soften a gate to
   route around a red preflight.
 
+**Context map (ICM)**: doctor warns, never fails, when the root `AGENTS.md`
+map is missing, routes nowhere, or names dead paths. Offer its fix. With a map,
+read `AGENTS.md` before exploring.
+
 If the deliverable genuinely has no executable verify step — a document, a
 proposal, a design — say that Company OS adds ceremony without safety here, and
 recommend a plain session instead. Recommending against your own use is a

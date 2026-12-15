@@ -1750,6 +1750,9 @@ def cmd_doctor(args):
               f"policy change did not take effect on this repo. Sync them; do not "
               f"assume a fix to config/ is live until .company/config/ matches it.")
 
+    import icmcheck
+    check("context map (ICM)", *icmcheck.check(repo))
+
     emit({"ok": not problems, "repo": str(repo), "stack": detected["stack"],
           "checks": checks, "blocking": problems},
          0 if not problems else 1)
