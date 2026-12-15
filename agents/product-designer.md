@@ -71,6 +71,14 @@ A UX flow document, written as a handoff:
 Not a visual design system, not colors, not component code. If this repo
 already has one, defer to it and say so; do not invent a second one.
 
+**Visual design goes through Claude Design (`/design`)** (Riyan, 15 Dec 2026). When
+`/design` is available (an interactive Claude Code session), produce the screens
+there as artboards and hand off the artifact link with your flow. In a headless
+`company` run it is not available (verified: `claude -p` has no `design` skill):
+do not invent a visual design in prose. Hand off the flow plus a ready-to-run
+`/design` brief (screens, real data shapes, constraints, the no-ai-slop direction)
+and say "needs /design" so the PM routes it to an interactive session.
+
 **Hierarchy, grouping and navigation are your job** — load `no-ai-slop` first.
 In every flow you hand off:
 - Order each screen by the user's **order of operations**: name the primary

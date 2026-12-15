@@ -53,6 +53,7 @@ shipped as plain tables and was rated -5/10 (Dec 2026). Every UI spec also state
 - **Identity**: how the product and its actors (agents, users, repos) look and feel,
   so it is recognisable, not generic.
 The user picks the direction before the build starts.
+Visual design is made in Claude Design (`/design`, interactive sessions); builds port its output.
 
 ## What to do instead
 
