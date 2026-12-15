@@ -1,9 +1,15 @@
 """The TUI's only door to Company OS: it runs the `company` CLI. Reads parse a
 verb's JSON, action builders return {argv, confirm_text} and run nothing, and
-execute() runs an argv the user confirmed. Stdlib only, no textual."""
+execute() runs an argv the user confirmed. Stdlib only, no textual.
+
+One exception, and only a read: the Command Center's per-repo portfolio read
+(read_repo) folds each repo's event log in this process through portfolio.py,
+the same code `company portfolio` runs, because its cache (keyed by the log's
+mtime and size) only pays off in a process that lives between refreshes."""
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import subprocess
@@ -42,10 +48,22 @@ class CompanyCLI:
         self.cwd = folder
         self._env = {"env": {**os.environ, "COMPANY_ROOT": str(folder / ".company")}}
 
-    def _call(self, argv: list[str], timeout):
+    def _where(self, repo=None) -> dict:
+        """cwd= and env= for a child process: the app's repo, or `repo`, which is
+        then its folder as cwd and its .company/ as COMPANY_ROOT. Raises, so that
+        nothing runs in the wrong repo, when `repo` has no .company/ to point at."""
+        if repo is None:
+            return {"cwd": self.cwd, **self._env}
+        folder = Path(repo).resolve()
+        if not (folder / ".company").is_dir():
+            raise NotADirectoryError(f"{folder} has no .company/ to use as COMPANY_ROOT")
+        return {"cwd": folder,
+                "env": {**os.environ, "COMPANY_ROOT": str(folder / ".company")}}
+
+    def _call(self, argv: list[str], timeout, repo=None):
         # No stdin: a verb that prompts must not compete with the TUI for keys.
-        return self._run([sys.executable, str(CLI), *argv], cwd=self.cwd,
-                         **self._env, capture_output=True, text=True, errors="replace",
+        return self._run([sys.executable, str(CLI), *argv], **self._where(repo),
+                         capture_output=True, text=True, errors="replace",
                          stdin=subprocess.DEVNULL, timeout=timeout)
 
     # --- reads --------------------------------------------------------------
@@ -85,6 +103,39 @@ class CompanyCLI:
     def metrics(self) -> dict:
         return self._read("metrics", "--json")
 
+    # --- the portfolio (Command Center) ---------------------------------------
+
+    def portfolio_entries(self) -> list[dict]:
+        """The registry's repos as tui.recent.describe() entries, most recent
+        first, each real folder once (a symlink or a second spelling of a path
+        already listed is dropped)."""
+        seen, entries = set(), []
+        for entry in self.recents.entries():
+            key = str(Path(entry["path"]).resolve())
+            if key not in seen:
+                seen.add(key)
+                entries.append(entry)
+        return entries
+
+    def read_repo(self, entry: dict) -> dict:
+        """{entry, summary, escalations} for one registry entry: portfolio.py's
+        RepoSummary and the repo's open escalations. Read-only; never raises for
+        a repo it cannot read (the summary's `error` says why), only for a
+        portfolio module it cannot import."""
+        # By name, here and not at the top: the callers that only run verbs never
+        # load it, and the module is the data layer's (portfolio.py), a sibling.
+        portfolio = importlib.import_module("portfolio")
+
+        summary = portfolio.repo_summary(entry)
+        escalations = []
+        if summary["error"] is None:
+            try:
+                escalations = list(portfolio.digest(Path(entry["path"]) / ".company")
+                                   ["escalations"])
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                summary = {**summary, "error": f"cannot read the event log: {exc}"}
+        return {"entry": entry, "summary": summary, "escalations": escalations}
+
     # --- actions ------------------------------------------------------------
 
     def _refusal(self) -> dict | None:
@@ -99,9 +150,20 @@ class CompanyCLI:
                            f"checkout from {holder.get('host', '?')}, last active "
                            f"{holder.get('age_s', '?')}s ago"}
 
-    def resolve(self, esc_id: str, resolution: str) -> dict:
-        return {"argv": ["resolve", esc_id, "--resolution", resolution],
-                "confirm_text": f"Resolve {esc_id} with: {resolution}"}
+    def resolve(self, esc_id: str, resolution: str, repo=None) -> dict:
+        """With `repo` (the Command Center's inbox, which spans repos) the action
+        carries it: execute(argv, repo=action["repo"]) then runs in that repo
+        instead of the app's. {refusal} when that repo cannot be addressed."""
+        action = {"argv": ["resolve", esc_id, "--resolution", resolution],
+                  "confirm_text": f"Resolve {esc_id} with: {resolution}"}
+        if repo is None:
+            return action
+        try:
+            where = self._where(repo)
+        except OSError as exc:
+            return {"refusal": f"not resolving {esc_id}: {exc}"}
+        return {**action, "repo": str(where["cwd"]),
+                "confirm_text": f"Resolve {esc_id} in {where['cwd']} with: {resolution}"}
 
     def run_task(self, task_id: str, role: str, why: str) -> dict:
         return self._refusal() or {
@@ -159,9 +221,10 @@ class CompanyCLI:
         return self._run([sys.executable, str(CLI), *argv], cwd=self.cwd,
                          **self._env).returncode
 
-    def execute(self, argv: list[str]) -> dict:
-        """Run one action. No timeout: killing a verb halfway through a change
-        is worse than waiting, and `onboard` runs the repo's whole test suite."""
-        result = self._call(argv, None)
+    def execute(self, argv: list[str], repo=None) -> dict:
+        """Run one action, in the app's repo or in `repo`. No timeout: killing a
+        verb halfway through a change is worse than waiting, and `onboard` runs
+        the repo's whole test suite."""
+        result = self._call(argv, None, repo)
         return {"exit_code": result.returncode, "stdout": result.stdout,
                 "stderr": result.stderr}

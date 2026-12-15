@@ -506,6 +506,33 @@ Workers only ever see two of these: `event` and `handoff`.
 Exit codes: `0` ok · `1` usage/environment · `2` missing evidence · `3`
 Evidence Rule refusal · `4` replay mismatch.
 
+### The Command Center (terminal app)
+
+`company tui` opens on the **Command Center** when the machine's repo list
+(`~/.company/recent.json`) holds two or more onboarded repos (the one you are in
+counts); with fewer it opens as before. `C` opens it from any screen, and it is
+the last entry in the sidebar, so the number keys keep their screens. `Tab`, `[`
+and `]` switch its tabs; `R` reads again.
+
+| Tab | Shows | Keys |
+|---|---|---|
+| **Board** | One row per repo: workers, tasks by state (R review · IP in progress · Rdy ready · Done · Blk blocked), blocking escalations, last activity, *settled* spend today (workers that have exited; a live worker's spend is not known) | `Enter` makes it the app's repo, as on Projects |
+| **Inbox** | Every open escalation across repos, blocking first, then oldest | `Enter` opens it (need, options, commands), `r` resolves it |
+
+Resolving from the Inbox is the Escalations screen's flow (type the resolution,
+confirm the exact command, run `company resolve`), run in **that item's repo**:
+its folder as the working directory and its `.company/` as `COMPANY_ROOT`, never
+the repo the app is in. The confirmation names the repo path above the command,
+and nothing runs if the repo has no `.company/`. This is the only action; the
+screen writes nothing else.
+
+Each repo is read on its own, three at a time, off the UI thread, and only while
+the screen is on show; rows appear at once and fill in as reads land (`reading
+2/4 repos`). A repo that is missing, not onboarded or unreadable stays on the
+board with its reason (an unreadable one keeps its last good numbers, marked
+`stale`), and its escalations stay in the Inbox under a banner naming it.
+`company portfolio --json` prints the same per-repo rows for other tools.
+
 ## Execution tiers
 
 Pick the cheapest that works. Tier inflation is the main failure mode.

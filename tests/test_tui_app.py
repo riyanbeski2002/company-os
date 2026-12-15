@@ -32,7 +32,7 @@ if textual:
     from tui import app as tui_app
     from tui import screens
     from tui.backend import CLIError, CompanyCLI
-    from tui.screens import escalations, status
+    from tui.screens import command_center, escalations, status
 
 SKIP = "textual is not importable: run under <machine home>/tui-venv"
 SIZE = (80, 24)
@@ -86,6 +86,9 @@ def status_data():
         "stalled": {"T-1": "worker is gone"},
         "early_warning": {"T-2": "no event in 30h"},
         "branch_moved_after_ready": {},
+        # TD-01's additions (running workers, last event): the Command Center's
+        "running_workers": [],
+        "last_activity": "2026-01-01T00:00:00Z",
     }
 
 
@@ -238,6 +241,7 @@ class Shell(AppTest):
         found = {s["key"]: s["factory"] for s in screens.discover()}
         self.assertIs(found["status"], status.StatusView)
         self.assertIs(found["escalations"], escalations.EscalationsView)
+        self.assertIs(found["command_center"], command_center.CommandCenterView)
 
     async def test_number_keys_and_sidebar_switch_screens(self):
         _, app, pilot = await self.start()
@@ -326,7 +330,10 @@ class Shell(AppTest):
         gateway = max(printed("verbs/engine.py", "_gateway"), key=len)
         self.assertEqual(set(FREE["freellmapi"]), set(gateway))
         [shown] = printed("cli.py", "cmd_status")
-        self.assertEqual(set(status_data()), set(shown))
+        # The two keys TD-01 added to `status --json` may not be in this tree yet.
+        added = {"running_workers", "last_activity"}
+        self.assertEqual(set(status_data()) - added, set(shown) - added)
+        self.assertLessEqual(set(shown) & added, set(status_data()))
 
     async def test_cli_error_renders_inline_and_recovers(self):
         backend = Fake()
