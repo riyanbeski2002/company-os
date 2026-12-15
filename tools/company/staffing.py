@@ -317,6 +317,59 @@ def model_policy(config: dict, tier: int, gated: bool, role: str | None = None) 
     return base
 
 
+# Roles whose verdict must be an independent judgment: they never launch with
+# an advisor, whatever `advisor.roles` lists.
+GATE_ROLES = frozenset({"code-reviewer", "qa-engineer", "security-reviewer"})
+
+# Capability rank of a model family, for the "advisor must rank at or above the
+# worker" rule (https://code.claude.com/docs/en/advisor). Haiku is rank 1 but
+# cannot advise at all.
+_MODEL_RANK = {"haiku": 1, "sonnet": 2, "opus": 3}
+
+
+def _model_family(model: str | None) -> str | None:
+    """sonnet/opus/haiku out of an alias (`opus[1m]`) or a full id
+    (`claude-opus-4-7`); None for a name this table doesn't know."""
+    lowered = (model or "").lower()
+    return next((fam for fam in _MODEL_RANK if fam in lowered), None)
+
+
+def advisor_for(config: dict, role: str | None) -> str | None:
+    """The advisor model this role launches with (ESC-039), or None.
+
+    Only roles listed under `advisor.roles` get one, and a gate role never does
+    even if listed: a verdict is only worth something as an independent
+    judgment. A repo's .company/config/staffing.yaml copy replaces the plugin's
+    whole file and most copies predate this block, so a copy that doesn't
+    mention `advisor` inherits the plugin default's; a repo turns it off with
+    `advisor: null` (or `{}`)."""
+    if role is None or role in GATE_ROLES:
+        return None
+    if "advisor" in (config or {}):
+        block = config["advisor"]
+    else:
+        default = PLUGIN_CONFIG / "staffing.yaml"
+        import yaml
+        block = (yaml.safe_load(default.read_text(encoding="utf-8")) or {}).get("advisor") \
+            if default.exists() else None
+    if not block or role not in (block.get("roles") or ()):
+        return None
+    return block.get("model") or None
+
+
+def advisor_pairing_problem(worker_model: str | None, advisor_model: str) -> str | None:
+    """Why `advisor_model` cannot advise `worker_model`, or None if it can.
+    A name outside sonnet/opus/haiku can't be ranked, so it is let through —
+    the CLI is the authority on those."""
+    advisor = _model_family(advisor_model)
+    if advisor == "haiku":
+        return "haiku cannot advise"
+    worker = _model_family(worker_model)
+    if advisor and worker and _MODEL_RANK[advisor] < _MODEL_RANK[worker]:
+        return f"{advisor_model} ranks below the {worker_model} worker; an advisor must rank at or above it"
+    return None
+
+
 # Events that mean a build attempt on a task did not meet the bar. A gate's
 # own no-verdict (GATE_NO_VERDICT) is the reviewer's failure, not the
 # build's, so it is not here.
