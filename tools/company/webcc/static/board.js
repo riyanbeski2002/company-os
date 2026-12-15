@@ -118,7 +118,7 @@ function row(repo, data, stuckCount, ctx) {
     name,
     h("span", { class: "meta" },
       h("span", { class: "mono path" }, repo.repo),
-      reason && h("span", { class: kind === "unreadable" ? "bad" : "" }, reason),
+      reason && h("span", { class: kind === "unreadable" ? "bad" : false }, reason),
       kind === "not-onboarded" && h("span", null, "Run company onboard in that folder"),
       !loading && h("span", null, `read ${ageText(staleSeconds(repo, data.generated_at))} ago`),
       staleTag(repo, data.generated_at)));

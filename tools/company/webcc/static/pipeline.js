@@ -54,6 +54,8 @@ export function buildTree(nodes) {
     return ok;
   };
 
+  // "seen" counts too: a finished task shared by two tasks sits in both done folds.
+  const isDoneKid = (k) => (k.kind === "task" || k.kind === "seen") && fullyDone(k.id);
   const drawn = new Set();
   const build = (id, path) => {
     const task = byId.get(id);
@@ -65,8 +67,8 @@ export function buildTree(nodes) {
     const kids = deps(task).map((d) => build(d, path));
     path.delete(id);
     return { kind: "task", id, task,
-             children: kids.filter((k) => !(k.kind === "task" && fullyDone(k.id))),
-             doneKids: kids.filter((k) => k.kind === "task" && fullyDone(k.id)) };
+             children: kids.filter((k) => !isDoneKid(k)),
+             doneKids: kids.filter(isDoneKid) };
   };
 
   // Tasks nothing waits on are the roots; open work first, then by payload order.
@@ -149,7 +151,8 @@ export function render(root, data, ctx) {
   root.dataset.pipeline = repo.id;
   root.replaceChildren(...head, h("div", { "data-body": "" }));
   draw();
-  load(); // fetch again on every redraw: the portfolio changed, so tasks may have too
+  if (repo.onboarded) load(); // a folder that is missing or not onboarded has no log to ask for
+  // fetch again on every redraw: the portfolio changed, so tasks may have too
 }
 
 function switcher(repos, current, ctx) {
@@ -177,7 +180,7 @@ function bodyFor(repo, data, ctx, reload) {
     if (!view.nodes || gone) return out.filter(Boolean);
   }
   if (!view.nodes) {
-    if (kind !== "ok") return out;
+    if (kind !== "ok") return out; // not onboarded or missing: nothing to load
     return [h("div", { "aria-busy": "true" }, h("p", { class: "sr-only", role: "status" }, "Loading tasks"),
       h("ul", { class: "list skeleton", "aria-hidden": "true" },
         [0, 1, 2].map(() => h("li", { class: "item" }, h("span", { class: "sk wide" }), h("span", { class: "sk narrow" })))))];
@@ -219,6 +222,9 @@ function item(t, ctxt) {
   if (t.kind === "cycle") {
     return h("li", { class: "node note" }, h("span", { class: "tag" }, `${t.id} ${t.task.title || ""} (cycle)`),
       h("span", { class: "muted" }, " waits on a task that leads back here; not followed"));
+  }
+  if (t.kind === "seen" && DONE.has(t.task.status)) {
+    return h("li", { class: "node note muted" }, `${t.id} ${t.task.title || ""} (done)`);
   }
   if (t.kind === "seen") {
     return h("li", { class: "node note muted" }, `${t.id} ${t.task.title || ""} (listed above)`);
