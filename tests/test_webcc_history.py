@@ -114,6 +114,29 @@ class History(Base):
         self.assertEqual(status, 200)
         self.assertNotEqual(resp3.getheader("ETag"), etag)
 
+    def test_a_nan_or_infinite_cost_is_not_served(self):
+        # security finding: a forged cost_usd_estimate of NaN / 1e999 reached the body
+        # as a bare NaN / Infinity, which is not JSON
+        path = self.repo("alpha")
+        (path / ".company" / "events" / "events.jsonl").write_text("".join(
+            '{"seq": %d, "project": "p", "ts": "%sT01:00:00Z", "event": "WORKER_EXITED", '
+            '"actor": "w%d", "task": "T-1", "data": {"cost_usd_estimate": %s}}\n'
+            % (i, TODAY, i, cost) for i, cost in enumerate(["NaN", "1e999", "-1", "0.5"])))
+        self.start()
+        status, _, body = self.get("?days=1")
+        self.assertEqual(status, 200)
+        self.assertEqual([d["spend_settled"] for d in body["days"]], [0.5])
+        json.dumps(body, allow_nan=False)
+
+    def test_responses_refuse_to_emit_nan(self):
+        from webcc import server
+        sent = []
+        handler = server.Handler.__new__(server.Handler)
+        handler._send = lambda *args: sent.append(args)
+        with self.assertRaises(ValueError):
+            handler._json(200, {"x": float("nan")})
+        self.assertEqual(sent, [])
+
     def test_the_static_allowlist_is_untouched(self):
         from webcc import server
         self.assertNotIn("history", " ".join(server.STATIC_FILES))

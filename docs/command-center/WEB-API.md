@@ -112,13 +112,15 @@ changes while a worker runs: its open span grows).
   `done` / `started` are distinct tasks that moved to `DONE` / `IN_PROGRESS` that day.
   `gate_pass` / `gate_fail` count `REVIEW|QA|SECURITY_REVIEW` `_PASSED` / `_FAILED` events.
   `spend_settled` is USD, summed from `cost_usd_estimate` on `WORKER_EXITED` only
-  (settled when a worker exits, never live). `worker_minutes` is span time falling on that
+  (settled when a worker exits, never live). A cost that is not a finite, non-negative
+  number (NaN, Infinity, `1e999`, negative) is ignored, so every number in the body is
+  plain JSON; the server never emits a bare `NaN` / `Infinity`. `worker_minutes` is span time falling on that
   date, a running span counting up to now.
 - **transitions**: every task status change in the window, oldest first. `from` is
   `DRAFT` for a task's first event.
 - **workers**: one span per worker launch that ended in the window or is still running,
   by start. `end` and `usd` are null while the worker runs (and `usd` also when its exit
-  carried no cost). A launch that was replaced by a relaunch under the same actor id ends
+  carried no usable cost). A launch that was replaced by a relaunch under the same actor id ends
   at the relaunch.
 - Each item carries `repo` (the folder name, display only) and **web** `repo_id` (as in
   `/api/portfolio`). The shapes in the first three lists are the design brief's, plus

@@ -91,6 +91,28 @@ class Buckets(Base):
         self.assertEqual(self.row("2026-12-15")["spend_settled"], 0.75)
         self.assertEqual(self.row("2026-12-14")["spend_settled"], 0.0)
 
+    def test_a_non_finite_negative_or_oversized_cost_is_not_spend(self):
+        # security finding: NaN / Infinity / 1e999 summed into spend_settled made the
+        # payload invalid JSON; a negative cost would understate spend
+        bad = ["NaN", "Infinity", "-Infinity", "1e999", "-0.5", "1" + "0" * 400]
+        self.log([ev(1, "2026-12-15T00:30:00Z", "WORKER_STARTED", "T-1", actor="w0",
+                     role="backend-engineer"),
+                  ev(2, "2026-12-15T01:00:00Z", "WORKER_EXITED", "T-1", actor="ok",
+                     cost_usd_estimate=0.25)],
+                 raw=['{"seq": %d, "project": "p", "ts": "2026-12-15T02:00:00Z", '
+                      '"event": "WORKER_EXITED", "actor": "w%d", "task": "T-1", '
+                      '"data": {"cost_usd_estimate": %s}}' % (10 + i, i, cost)
+                      for i, cost in enumerate(bad)])
+        out = self.hist()
+        self.assertEqual(self.row("2026-12-15")["spend_settled"], 0.25)
+        self.assertEqual([w["usd"] for w in out["workers"]], [None])
+        json.dumps(out, allow_nan=False)  # raises on any NaN / Infinity left in the payload
+
+    def test_settled_spend_never_overflows_to_infinity(self):
+        self.log([ev(i, "2026-12-15T01:00:00Z", "WORKER_EXITED", "T-1", actor=f"w{i}",
+                     cost_usd_estimate=sys.float_info.max) for i in (1, 2)])
+        self.assertEqual(self.row("2026-12-15")["spend_settled"], sys.float_info.max)
+
     def test_a_session_exited_twice_is_settled_once(self):
         self.log([ev(1, "2026-12-15T01:00:00Z", "WORKER_EXITED", "T-1", actor="a",
                      session_id="s", cost_usd_estimate=1.0),

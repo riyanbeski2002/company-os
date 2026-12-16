@@ -20,6 +20,8 @@ be read as one (not an object, no usable ts) is skipped, never raised on.
 
 from __future__ import annotations
 
+import math
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -36,8 +38,14 @@ _GATE_FAIL = frozenset(GATE_FAIL_EVENT.values())
 
 
 def _cost(ev: dict) -> float | None:
+    """The event's cost_usd_estimate as a float, or None unless it is a real,
+    finite, non-negative number: a NaN, Infinity (1e999 parses as one), an int
+    too big for a float or a negative cost is a forged or broken figure, not spend."""
     cost = (ev.get("data") or {}).get("cost_usd_estimate")
-    return cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) \
+            or not 0 <= cost <= sys.float_info.max:  # False for NaN
+        return None
+    return float(cost)
 
 
 def _next_status(status: str, ev: dict) -> str:
@@ -121,7 +129,7 @@ def _fold(root: Path) -> dict:
                                  "task": task, "start": at, "end": None, "usd": None}
         elif name == "WORKER_EXITED":
             cost = _cost(ev)
-            if cost is not None:
+            if cost is not None and math.isfinite(day["spend_settled"] + cost):
                 day["spend_settled"] += cost
             span = open_spans.pop(actor, None)
             if span:
