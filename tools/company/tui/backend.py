@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ from pathlib import Path
 from tui import recent
 
 CLI = Path(__file__).resolve().parents[1] / "cli.py"
+_ESC_ID = re.compile(r"ESC-\d+")  # escalations.py's ids
 
 
 class CLIError(Exception):
@@ -153,7 +155,11 @@ class CompanyCLI:
     def resolve(self, esc_id: str, resolution: str, repo=None) -> dict:
         """With `repo` (the Command Center's inbox, which spans repos) the action
         carries it: execute(argv, repo=action["repo"]) then runs in that repo
-        instead of the app's. {refusal} when that repo cannot be addressed."""
+        instead of the app's. {refusal} when that repo cannot be addressed, or when
+        `esc_id` is not an ESC-<n> id (one starting with '-' would parse as an
+        option)."""
+        if not _ESC_ID.fullmatch(esc_id):
+            return {"refusal": f"not resolving {esc_id!r}: not an ESC-<n> escalation id"}
         action = {"argv": ["resolve", esc_id, "--resolution", resolution],
                   "confirm_text": f"Resolve {esc_id} with: {resolution}"}
         if repo is None:
