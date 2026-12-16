@@ -524,6 +524,18 @@ class EvidenceRuleViolation(Exception):
     pass
 
 
+def check_merged(task: dict) -> list[str]:
+    """Reasons a branch task may not enter DONE: its work was never merged.
+
+    Apart from check_done because `company integrate` also calls that, and a
+    task is by definition not merged until integrate has run. A task with no
+    branch or worktree (tier 0/1) has nothing to merge and is never refused."""
+    if (task.get("branch") or task.get("worktree")) and not (task.get("evidence") or {}).get("merged"):
+        return ["the task's branch was never merged: no MERGED event — "
+                "run `company integrate` first, then advance to DONE"]
+    return []
+
+
 def check_done(task: dict, baseline: dict | None = None,
                gate_roles: dict[str, str] | None = None,
                gate_key: bytes | None = None) -> list[str]:
