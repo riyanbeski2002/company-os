@@ -24,8 +24,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
+import history
 import portfolio
 from eventlog import EventLog
 from tui import backend
@@ -178,6 +179,29 @@ class CommandCenter(ThreadingHTTPServer):
         except _READ_ERRORS as exc:
             raise Refusal(409, f"cannot read the event log: {exc}") from None
 
+    def history(self, days: int) -> dict:
+        """The /api/history payload: every registry repo's series merged (days by
+        date then repo, transitions by time, workers by start), each item tagged with
+        its repo_id. A repo that cannot be read adds nothing and reports `error`."""
+        repos, series = [], []
+        for rid, entry in self.store.entries().items():
+            error = None
+            if not entry["onboarded"]:
+                error = ("folder missing or no longer holds a .company/" if entry["missing"]
+                         else "not onboarded: no .company/events/")
+            else:
+                try:
+                    series.append((rid, history.history(Path(entry["path"]) / ".company", days)))
+                except _READ_ERRORS as exc:  # ValueError: a corrupt line
+                    error = f"cannot read the event log: {exc}"
+            repos.append({"id": rid, "repo": entry["name"], "error": error})
+        tagged = {key: [{**item, "repo_id": rid} for rid, h in series for item in h[key]]
+                  for key in ("days", "transitions", "workers")}
+        tagged["days"].sort(key=lambda d: (d["date"], d["repo"], d["repo_id"]))
+        tagged["transitions"].sort(key=lambda t: t["at"])
+        tagged["workers"].sort(key=lambda w: w["start"])
+        return {**tagged, "repos": repos}
+
     def resolve(self, body: dict) -> dict:
         """Validate a resolve request against the live registry, that repo's open
         escalations and the item's options; then the dry-run or the run."""
@@ -247,7 +271,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, status: int, obj, extra: dict | None = None):
-        self._send(status, json.dumps(obj).encode("utf-8"), "application/json", extra)
+        try:  # a bare NaN / Infinity is not JSON: answer 500 rather than emit one
+            body = json.dumps(obj, allow_nan=False)
+        except ValueError:
+            status, body, extra = 500, json.dumps({"error": "response holds a non-finite number"}), None
+        self._send(status, body.encode("utf-8"), "application/json", extra)
 
     def _check_host(self):
         if self.headers.get("Host") not in self.server.hosts:
@@ -301,6 +329,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/portfolio":
             return self._portfolio()
+        if path == "/api/history":
+            return self._history(urlsplit(self.path).query)
         match = _PIPELINE.match(path)
         if match:
             return self._json(200, self.server.pipeline(match.group(1)))
@@ -313,12 +343,25 @@ class Handler(BaseHTTPRequestHandler):
     def _portfolio(self):
         store = self.server.store
         snapshot = store.snapshot()
-        etag = store.etag(snapshot)
+        self._conditional(snapshot, store.etag(snapshot))
+
+    def _history(self, query: str):
+        values = parse_qs(query, keep_blank_values=True).get("days", [str(history.DEFAULT_DAYS)])
+        if len(values) != 1 or not re.fullmatch(r"[0-9]{1,3}", values[0]) \
+                or not 1 <= int(values[0]) <= history.MAX_DAYS:
+            raise Refusal(400, f"days must be a whole number from 1 to {history.MAX_DAYS}")
+        payload = self.server.history(int(values[0]))
+        # no `version` here: the ETag is a hash of what the client would see
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+        self._conditional({**payload, "generated_at": _utc_now()},
+                          f'"{self.server.store.nonce}-{digest}"')
+
+    def _conditional(self, payload: dict, etag: str):
         tags = [t.strip().removeprefix("W/") for t in
                 (self.headers.get("If-None-Match") or "").split(",")]
         if etag in tags:
             return self._send(304, b"", "application/json", {"ETag": etag})
-        self._json(200, snapshot, {"ETag": etag})
+        self._json(200, payload, {"ETag": etag})
 
     def _static(self, name: str, placeholder: bool = False):
         file = self.server.static_dir / name
