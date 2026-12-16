@@ -271,8 +271,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, status: int, obj, extra: dict | None = None):
-        # allow_nan=False: a bare NaN / Infinity is not JSON, so refuse to emit one
-        self._send(status, json.dumps(obj, allow_nan=False).encode("utf-8"), "application/json", extra)
+        try:  # a bare NaN / Infinity is not JSON: answer 500 rather than emit one
+            body = json.dumps(obj, allow_nan=False)
+        except ValueError:
+            status, body, extra = 500, json.dumps({"error": "response holds a non-finite number"}), None
+        self._send(status, body.encode("utf-8"), "application/json", extra)
 
     def _check_host(self):
         if self.headers.get("Host") not in self.server.hosts:
@@ -349,8 +352,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Refusal(400, f"days must be a whole number from 1 to {history.MAX_DAYS}")
         payload = self.server.history(int(values[0]))
         # no `version` here: the ETag is a hash of what the client would see
-        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False)
-                                .encode()).hexdigest()[:16]
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
         self._conditional({**payload, "generated_at": _utc_now()},
                           f'"{self.server.store.nonce}-{digest}"')
 

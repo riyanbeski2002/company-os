@@ -128,14 +128,24 @@ class History(Base):
         self.assertEqual([d["spend_settled"] for d in body["days"]], [0.5])
         json.dumps(body, allow_nan=False)
 
-    def test_responses_refuse_to_emit_nan(self):
+    def test_a_response_holding_nan_is_a_json_500_not_a_bare_nan(self):
+        # portfolio.py still sums a NaN cost; the server answers rather than emit it or drop
+        path = self.repo("alpha")
+        (path / ".company" / "events" / "events.jsonl").write_text(
+            '{"seq": 1, "project": "p", "ts": "%sT01:00:00Z", "event": "WORKER_EXITED", '
+            '"actor": "w", "task": "T-1", "data": {"cost_usd_estimate": NaN}}\n' % TODAY)
+        self.start()
+        status, resp, body = self.request("GET", "/api/portfolio")
+        self.assertIn(status, (200, 500))
+        self.assertEqual(resp.getheader("Content-Type"), "application/json")
+        json.dumps(body, allow_nan=False)
         from webcc import server
         sent = []
         handler = server.Handler.__new__(server.Handler)
         handler._send = lambda *args: sent.append(args)
-        with self.assertRaises(ValueError):
-            handler._json(200, {"x": float("nan")})
-        self.assertEqual(sent, [])
+        handler._json(200, {"x": float("nan")}, {"ETag": '"t"'})
+        self.assertEqual(sent, [(500, b'{"error": "response holds a non-finite number"}',
+                                 "application/json", None)])
 
     def test_the_static_allowlist_is_untouched(self):
         from webcc import server
