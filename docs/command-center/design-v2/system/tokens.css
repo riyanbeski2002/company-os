@@ -1,0 +1,227 @@
+/* Command Center — generated from tokens.json */
+:root, [data-theme="dark"] {
+  --surface-000: #0a0c0d; /* Page ground, and the only background the <body> gets. */
+  --surface-100: #0f1213; /* The queue and the dialog — the two containers you act inside. Nothing else in the app changes surface. */
+  --surface-200: #151819; /* Row hover, chip grounds, the argv block. This is how a row is separated from its neighbour, in place of a rule. */
+  --surface-300: #1d2122; /* Inputs, skeleton blocks, and the unfilled track of a flow strip. */
+  --surface-sel: #17191a; /* The keyboard-selected row — a neutral step, not a tinted one, with a 2px `accent` marker in the gutter carrying the meaning. The only tinted row on a screen. */
+  --line: #202526; /* The one hairline weight in the system: under a group heading and under a table header. Not between rows — rows are separated by height and hover. */
+  --line-strong: #646b6d; /* Borders of controls that must be seen: buttons, option chips, the flow track's edge. 3:1 on every surface. */
+  --ink: #e8ecec; /* Primary text and numerals on every surface. */
+  --ink-muted: #aeb6b8; /* Column headers, repo paths, role names, units, the second line of a row. */
+  --ink-faint: #8f9799; /* Chart ticks, 'read 4s ago', a stale row's last good numbers, every `—`. */
+  --accent: #e3b341; /* Gold: the text step of the system's one signal. Focus ring, links, the active tab's underline, the selected-row marker, EARLY, spend above the median. 9.7:1 dark and 6.7:1 light. */
+  --accent-fill: #e3b341; /* The fill step of the same gold: the primary button, and the `IN_PROGRESS` band. A fill only — 3.9:1 light, so it never carries text. */
+  --on-accent: #1c1405; /* Label on an `accent-fill` button. 9.4:1 dark, 6.7:1 light. */
+  --danger: #f3687c; /* The text step of the alarm: blocking counts, STUCK, gate fail, an unreadable repo. Always beside the word or the ✗ glyph. */
+  --danger-fill: #f3687c; /* The fill step of the alarm: the Run button and the `ESCALATED`/`BLOCKED` band. */
+  --on-danger: #2a0a10; /* Label on a `danger-fill` button. */
+  --flow-stuck: var(--danger-fill); /* Flow-strip band for ESCALATED and BLOCKED, drawn first, at the left edge where the eye starts. */
+  --flow-running: var(--accent-fill); /* Flow-strip band for IN_PROGRESS — the one moving thing, in the one signal colour. */
+  --flow-gate: #aeb6b8; /* Flow-strip band for IMPLEMENTATION_READY, drawn as a 45° hatch over this value. The hatch, not a hue, is what separates it from `flow-running`: held work looks held. */
+  --flow-shipped: #646b6d; /* Flow-strip band for MERGED and DONE. A mid neutral that recedes: finished work should not be the brightest thing on a board. */
+  --flow-backlog: var(--surface-300); /* PLANNED and READY: the unfilled remainder of the track, inside a `line-strong` hairline. A long backlog reads as a bar that never filled. */
+  --flow-abandoned: #2a2f30; /* ABANDONED. Never in the strip and never in a total; it appears as a struck-through count after the legend. */
+  --chart-grid: #171b1c; /* Gridlines, the chart baseline, and one slot tick per day so a window's width is visible even when the series is short. Horizontal only. */
+  --chart-axis: var(--ink-faint); /* Axis tick labels and a chart's units line. */
+  --chart-rule: var(--ink-faint); /* The dashed median line across a bar chart, labelled at its right end. */
+  --chart-ink: var(--ink-muted); /* The default mark: spend bars, gate passes, the 'started' line. Neutral, because most readings are not news. */
+  --chart-signal: var(--accent); /* The one mark worth looking at in a chart: a day above the median, the 'done' line. Never more than one series per chart gets it. */
+  --chart-alarm: var(--danger); /* Gate failures, and nothing else in a chart. */
+  --shadow-dialog: 0 20px 56px rgba(0,0,0,0.72), 0 0 0 1px rgba(255,255,255,0.06); /* The resolve dialog. The only shadow a person will see in normal use. */
+  --shadow-pop: 0 6px 20px rgba(0,0,0,0.6); /* The chart tooltip and the ⋯ menu. */
+}
+[data-theme="light"] {
+  --surface-000: #f4f5f4;
+  --surface-100: #ffffff;
+  --surface-200: #ecefee;
+  --surface-300: #e2e6e5;
+  --surface-sel: #e9ebea;
+  --line: #e4e8e7;
+  --line-strong: #808888;
+  --ink: #0d1011;
+  --ink-muted: #474e4d;
+  --ink-faint: #5c6463;
+  --accent: #7a5600;
+  --accent-fill: #a8780f;
+  --on-accent: #ffffff;
+  --danger: #b32741;
+  --danger-fill: #c22c49;
+  --on-danger: #ffffff;
+  --flow-stuck: var(--danger-fill);
+  --flow-running: var(--accent-fill);
+  --flow-gate: #474e4d;
+  --flow-shipped: #808888;
+  --flow-backlog: var(--surface-300);
+  --flow-abandoned: #d6dbda;
+  --chart-grid: #eaedec;
+  --chart-axis: var(--ink-faint);
+  --chart-rule: var(--ink-faint);
+  --chart-ink: var(--ink-muted);
+  --chart-signal: var(--accent);
+  --chart-alarm: var(--danger);
+  --shadow-dialog: 0 20px 56px rgba(13,16,17,0.20), 0 0 0 1px rgba(13,16,17,0.09);
+  --shadow-pop: 0 6px 20px rgba(13,16,17,0.13);
+}
+:root {
+  --space-2xs: 2px; /* The gap between flow-strip segments, and between a glyph and its word. */
+  --space-xs: 4px; /* Inside a chip; between the two lines of a row. */
+  --space-sm: 6px; /* Between an avatar and a name. */
+  --space-md: 10px; /* Between the fragments of a row's meta line, and table cell padding. */
+  --space-lg: 14px; /* Horizontal cell padding; the inset of a queue item. */
+  --space-xl: 20px; /* The grid gutter, and the padding inside the queue and the dialog. */
+  --space-2xl: 28px; /* Between one group and the next. The rhythm that replaces borders. */
+  --space-3xl: 40px; /* Between the header and the first group; the page gutter at 1600px and up. */
+  --space-4xl: 56px; /* Above an empty state's single line. */
+  --radius-xs: 2px; /* Flow-strip segments, bar ends, skeleton blocks. */
+  --radius-sm: 3px; /* Chips and tags. */
+  --radius-md: 5px; /* Buttons, inputs, option chips, the avatar tile. */
+  --radius-lg: 10px; /* The queue panel and the dialog. It appears exactly twice per screen. */
+  --radius-pill: 999px; /* The phase dot, and the product-designer avatar. */
+  --size-col: 8.333%; /* One column of the twelve the page is laid out on. Home is 7 and 5; Repos is 12 then 12. */
+  --size-gutter: 20px; /* The gap between columns, equal to `space-xl`. Every multi-column layout uses this and no other value. */
+  --size-row: 38px; /* A one-line table row. Taller than it was, because height is what separates rows now that they carry no rule. */
+  --size-row-lg: 56px; /* A two-line row: a queue item, or an agent with its task underneath. */
+  --size-control: 28px; /* Button, input and option-chip height. */
+  --size-avatar: 22px; /* The agent avatar in a row. */
+  --size-avatar-lg: 30px; /* The avatar in a detail panel. */
+  --size-strip: 8px; /* The height of a flow strip. Thinner than before: it is a reading, not a banner. */
+  --size-spark: 32px; /* The height of a throughput sparkline. */
+  --size-chart: 120px; /* The plot height of a bar chart, excluding ticks. */
+  --size-bar: 12px; /* The width of one day's bar. */
+  --size-dialog: 560px; /* The width of the resolve dialog, the only modal. */
+  --size-page: 1600px; /* Maximum content width. Past it the gutters grow and the columns do not. */
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  --text-state-line: 600 26px/32px var(--font-sans); /* The state of the portfolio in one sentence, at the top of Home. The largest text anywhere, and the only place a figure is set this big inside running words. */
+  --text-title: 600 18px/24px var(--font-sans); /* Screen title and dialog title. One per screen. */
+  --text-section: 600 10.5px/14px var(--font-sans); /* The only group heading in the system, over a `line` hairline. Uppercased by `.cc-section`. */
+  --text-body: 400 13.5px/19px var(--font-sans); /* Escalation needs, task titles, prose. The default size. */
+  --text-body-strong: 600 13.5px/19px var(--font-sans); /* The repo or agent name — the one thing in a row the eye scans for. */
+  --text-small: 400 12px/17px var(--font-sans); /* A row's second line, fold bodies, the dialog's explanation. */
+  --text-micro: 500 10.5px/14px var(--font-sans); /* Column headers, chip labels, units, chart legends. At most three micro fragments in one row — past that, something belongs on the second line. */
+  --text-figure: 500 24px/28px var(--font-mono); /* One headline number per group. Tabular numerals via `.cc-num`. */
+  --text-num: 500 12.5px/18px var(--font-mono); /* Every number in a table cell. Tabular, right-aligned, so columns compare down the page. */
+  --text-id: 500 11.5px/16px var(--font-mono); /* Task and escalation ids, actor ids, repo ids. Never wrapped. */
+  --text-code: 400 12px/18px var(--font-mono); /* The argv and cwd in the resolve dialog, and nothing else. */
+  --text-tick: 500 10px/13px var(--font-mono); /* Chart axis ticks and in-chart labels. */
+}
+.state-line {
+  font-family: var(--font-sans);
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.title {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.section {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  line-height: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 19px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body-strong {
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 19px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.small {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.micro {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  line-height: 14px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+}
+.figure {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.num {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.id {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+.code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.tick {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}

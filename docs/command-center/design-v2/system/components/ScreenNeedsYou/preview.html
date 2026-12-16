@@ -1,0 +1,63 @@
+<!-- @dsCard group="Screens" height=1060 width=1440 page subtitle="The queue and the confirm dialog" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Needs you — Command Center</title>
+<style>
+  body { margin: 0; background: var(--surface-000); color: var(--ink); font-family: var(--font-sans); }
+  .s__muted { color: var(--ink-muted); }
+  .s__faint { color: var(--ink-faint); }
+  .s__t { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .s__top { margin-top: 24px; }
+  .s__gap { margin-top: 16px; }
+  .s__tail { padding: 12px 16px 4px; margin: 0; }
+  .s__ban { margin: 0 16px 12px; }
+  .s__sheet { width: 100%; box-shadow: var(--shadow-dialog); }
+  .s__p { margin: 0 0 6px; }
+  .s__argv { display: grid; gap: 2px; }
+  .s__argv span { display: block; }
+  .s__after { margin-top: 16px; }
+</style>
+</head>
+<body>
+<div class="cc-app">
+  <header class="cc-header">
+    <span class="title">Command Center</span>
+    <nav class="cc-nav small"><button type="button" class="cc-tab">Home</button><button type="button" class="cc-tab cc-tab--on">Needs you<span class="cc-tab__count cc-num">6</span></button><button type="button" class="cc-tab">Agents</button><button type="button" class="cc-tab">Repos</button></nav>
+    <span class="cc-header__spacer"></span>
+    <span class="cc-freshness micro cc-num">read 2s ago</span>
+  </header>
+
+  <div class="cc-grid s__top">
+    <section class="cc-panel cc-panel--flush cc-span-7">
+      <div class="cc-head"><span class="title">Needs you</span><span class="cc-head__note micro">j / k to move · Enter to resolve</span></div>
+      <div class="cc-banner small s__ban"><span class="body-strong">orc-runner</span><span>unreadable: fatal: detected dubious ownership in repository</span></div>
+            <div class="cc-head"><span class="section cc-section">Blocking</span><span class="micro cc-num">6</span></div>
+      <div class="cc-item cc-item--sel" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">finos</span><span class="id">ESC-035</span><span class="cc-num" style="margin-left:auto">2h 14m</span></div><div class="cc-item__need body">Approve dropping the legacy costs table before FN-38 merges</div><div class="cc-item__more micro"><span>approval</span><span>raised by finos-pm</span><span class="id">FN-38</span></div><div class="cc-opts"><button type="button" class="cc-opt body">Approve</button><button type="button" class="cc-opt body">Hold for review</button><button type="button" class="cc-opt body">Reject</button></div></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">finos</span><span class="id">ESC-036</span><span class="cc-num" style="margin-left:auto">1h 52m</span></div><div class="cc-item__need body">FN-39 and FN-40 both touch the ranker; pick which lands first</div></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">atlas-ui</span><span class="id">ESC-041</span><span class="cc-num" style="margin-left:auto">1h 27m</span></div><div class="cc-item__need body">Two gates disagree on AU-17; pick the verdict that stands</div></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">finos</span><span class="id">ESC-039</span><span class="cc-num" style="margin-left:auto">48m</span></div><div class="cc-item__need body">Approve the schema migration on FN-40 before merge</div></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">webcc</span><span class="id">ESC-040</span><span class="cc-num" style="margin-left:auto">32m</span></div><div class="cc-item__need body">WB-09 has stalled 50 min; keep waiting or reassign</div></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">finos</span><span class="id">ESC-037</span><span class="cc-num" style="margin-left:auto">24m</span></div><div class="cc-item__need body">Which branch should FN-42 target</div></div>
+            <div class="cc-head s__gap"><span class="section cc-section">Other</span><span class="micro cc-num">12</span></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">company-os</span><span class="id">ESC-038</span><span class="cc-num" style="margin-left:auto">1h 9m</span></div><div class="cc-item__need body">Pick the web command center v2 direction</div></div>
+            <p class="small s__faint s__tail">11 more open, none blocking.</p>
+    </section>
+
+    <div class="cc-span-5">
+      <p class="micro s__faint s__p">AFTER PICKING AN OPTION — THE DRY RUN HAS RETURNED</p>
+      <div class="cc-dialog__sheet s__sheet" role="dialog" aria-modal="true" aria-labelledby="dt">
+        <div class="title" id="dt">Resolve ESC-035</div>
+        <p class="small s__faint s__p">Runs in that repo's folder, with COMPANY_ROOT set to it. One resolve runs at a time.</p>
+        <dl class="cc-kv small"><dt>Repo</dt><dd class="body-strong">finos</dd><dt>Need</dt><dd class="body">Approve dropping the legacy costs table before FN-38 merges</dd><dt>Option</dt><dd class="body">Approve</dd><dt>Folder</dt><dd class="code">/Users/User/dev/finos</dd></dl>
+        <div><div class="micro s__faint s__p">ARGV — RUN WITHOUT A SHELL</div>
+          <code class="cc-code code s__argv"><span>company</span><span>resolve</span><span>--resolution</span><span>Approve</span><span>--</span><span>ESC-035</span></code></div>
+        <div class="cc-dialog__foot"><button type="button" class="cc-btn body">Cancel</button><button type="button" class="cc-btn cc-btn--run body">Run</button></div>
+      </div>
+      <p class="small s__faint s__after">Run stays disabled until the pointer or the keyboard enters the dialog, so the click that chose the option cannot carry through to it.</p>
+    </div>
+  </div>
+</div>
+</body>
+</html>

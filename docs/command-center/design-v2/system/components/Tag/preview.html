@@ -1,0 +1,38 @@
+<!-- @dsCard group="Identity" height=290 width=720 subtitle="Flags, freshness and phase" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Tag</title>
+<style>
+  body { margin: 0; padding: 20px 24px; background: var(--surface-000); color: var(--ink); font-family: var(--font-sans); }
+  .sp { display: grid; gap: 20px; }
+  .sp__g { display: grid; gap: 10px; }
+  .sp__h { font-family: var(--font-sans); font-size: 10.5px; line-height: 14px; font-weight: 600;
+            letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted);
+            padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .sp__row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .sp__note { font-size: 12px; line-height: 17px; color: var(--ink-faint); margin: 0; }
+  .sp__col { display: grid; gap: 6px; justify-items: center; }
+  .sp__two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .sp__w { max-width: 560px; }
+</style>
+</head>
+<body>
+<div class="sp">
+  <div class="sp__g">
+    <div class="sp__h">Flags</div>
+    <div class="sp__row"><span class="cc-chip cc-chip--stuck micro">STUCK</span><span class="cc-chip cc-chip--early micro">EARLY</span><span class="cc-chip micro">BLOCKING</span><span class="small" style="color: var(--ink-faint)">Reva, 49 min on WB-09 · Pike, 3 min on LS-12</span></div>
+  <p class="sp__note">A null flag draws nothing at all. There is no green badge saying an agent is fine.</p>
+  </div>
+  <div class="sp__g">
+    <div class="sp__h">Freshness</div>
+    <div class="sp__row"><span class="cc-freshness micro cc-num">read 2s ago</span><span class="cc-chip cc-chip--stale micro">stale 8m</span><span class="cc-freshness cc-freshness--paused micro">paused</span><span class="small" style="color: var(--ink-faint)">counted on the client; a 304 does not reset it</span></div>
+  </div>
+  <div class="sp__g">
+    <div class="sp__h">Phase</div>
+    <div class="sp__row"><span class="cc-phase cc-phase--working micro">working</span><span class="cc-phase cc-phase--waiting micro">waiting</span><span class="cc-phase cc-phase--reviewing micro">reviewing</span><span class="cc-phase cc-phase--unknown micro">unknown</span><span class="small" style="color: var(--ink-faint)">derived until a WORKER_PHASE event exists</span></div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,70 @@
+<!-- @dsCard height=300 -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Cover</title>
+<style>
+  html, body { margin: 0; background: var(--surface-000); }
+  svg { display: block; }
+  .track { fill: var(--flow-backlog); stroke: var(--line-strong); stroke-width: 1; }
+  .stuck { fill: var(--flow-stuck); }
+  .running { fill: var(--flow-running); }
+  .gate { fill: url(#hatch); }
+  .shipped { fill: var(--flow-shipped); }
+  .accent { fill: var(--accent-fill); }
+  .hatchline { stroke: var(--flow-gate); stroke-width: 1.4; }
+  .plus { stroke: var(--line-strong); stroke-width: 1; fill: none; }
+  .name { fill: var(--ink); font-family: var(--font-sans); font-size: 88px; font-weight: 600; letter-spacing: -0.02em; }
+  .tag { fill: var(--ink-muted); font-family: var(--font-sans); font-size: 14px; font-weight: 400; }
+</style>
+</head>
+<body>
+<!-- blocks: three flow strips 408 x 64 on a flow-backlog track, with a 32 x 224 accent-fill slab
+     bleeding off the right edge — 29% of the cover. Two hues only: flow-stuck red and the gold of
+     accent-fill / flow-running. Awaiting-gate is the hatch, shipped and backlog are neutral.
+     arrangement: three stacked strips at unequal fill, the system's own flow strip enlarged, gap space-xl, corners radius-lg.
+     pattern: a plus grid at space-4xl pitch in line-strong, 60 units — the README's row is "precise, technical, mono,
+     a 4px grid": every figure here is set in IBM Plex Mono, tabular, on a 2/4/8 base.
+     type: IBM Plex Sans 600 at 88px, leading .95, tagline 14px in ink-muted.
+     scales: strip height 64 = 4 x space-xl(20) less a step; gaps space-xl(20); segment gaps radius-xs(2);
+     corners radius-lg(10); grid pitch space-4xl(56). -->
+<svg width="960" height="300" viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Command Center">
+  <defs>
+    <pattern id="grid" width="56" height="56" patternUnits="userSpaceOnUse" x="480" y="12">
+      <path class="plus" d="M24 28 h8 M28 24 v8"></path>
+    </pattern>
+    <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line class="hatchline" x1="0" y1="0" x2="0" y2="4"></line>
+    </pattern>
+  </defs>
+  <rect x="480" y="0" width="480" height="300" fill="url(#grid)"></rect>
+
+  <!-- a long tail of shipped work -->
+  <rect class="track" x="504" y="50" width="408" height="64" rx="10"></rect>
+  <rect class="stuck"   x="504" y="50" width="22"  height="64" rx="10"></rect>
+  <rect class="running" x="528" y="50" width="34"  height="64" rx="2"></rect>
+  <rect class="gate"    x="564" y="50" width="78"  height="64" rx="2"></rect>
+  <rect class="shipped" x="644" y="50" width="214" height="64" rx="2"></rect>
+
+  <!-- mostly backlog: the track is the bucket -->
+  <rect class="track" x="504" y="130" width="408" height="64" rx="10"></rect>
+  <rect class="running" x="504" y="130" width="46" height="64" rx="10"></rect>
+  <rect class="gate"    x="552" y="130" width="28" height="64" rx="2"></rect>
+
+  <!-- work in flight -->
+  <rect class="track" x="504" y="210" width="408" height="64" rx="10"></rect>
+  <rect class="stuck"   x="504" y="210" width="40"  height="64" rx="10"></rect>
+  <rect class="running" x="546" y="210" width="120" height="64" rx="2"></rect>
+  <rect class="gate"    x="668" y="210" width="96"  height="64" rx="2"></rect>
+  <rect class="shipped" x="766" y="210" width="58"  height="64" rx="2"></rect>
+
+  <!-- the one signal colour, bleeding off the right edge -->
+  <rect class="accent" x="928" y="50" width="32" height="224" rx="10"></rect>
+
+  <text class="name" x="48" y="152">Command</text>
+  <text class="name" x="48" y="236">Center</text>
+  <text class="tag" x="48" y="268">The one screen that runs a company of agents.</text>
+</svg>
+</body>
+</html>

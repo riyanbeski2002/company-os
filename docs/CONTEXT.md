@@ -32,6 +32,7 @@ Job: answer "which doc, is it current". Input: `git ls-files docs`. Check: every
 | `terminal-app/spec.json` | Task spec for the terminal-app phases A-C (16 tasks, per `terminal-app/BUILD-PLAN.md`). |
 | `command-center/UX-FLOW.md` | Command-center UX flow. Status unconfirmed. |
 | `command-center/WEB-FLOW.md` | Web flow; `command-center/WEB-API.md` cites it. Status unconfirmed. |
+| `command-center/design-v2/README.md` | Web v2 design from Claude Design (16 Dec): the system and screens the v2 build ports. Current. |
 
 ## History
 | Doc | What it is |

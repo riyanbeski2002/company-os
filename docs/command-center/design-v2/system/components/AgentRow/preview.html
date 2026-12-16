@@ -1,0 +1,33 @@
+<!-- @dsCard group="Tables" height=400 width=960 subtitle="Live agents, STUCK first" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>AgentRow</title>
+<style>
+  body { margin: 0; padding: 20px 24px; background: var(--surface-000); color: var(--ink); font-family: var(--font-sans); }
+  .sp { display: grid; gap: 20px; }
+  .sp__g { display: grid; gap: 10px; }
+  .sp__h { font-family: var(--font-sans); font-size: 10.5px; line-height: 14px; font-weight: 600;
+            letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted);
+            padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .sp__row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .sp__note { font-size: 12px; line-height: 17px; color: var(--ink-faint); margin: 0; }
+  .sp__col { display: grid; gap: 6px; justify-items: center; }
+  .sp__two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .sp__w { max-width: 560px; }
+  .ar { max-width: 940px; }
+  .ar__r { color: var(--ink-muted); }
+  .ar__t { display: flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 330px; }
+</style>
+</head>
+<body>
+<div class="sp">
+  <div class="sp__g">
+    <div class="sp__h">Agents — 7 running across 4 repos</div>
+    <table class="cc-table small ar"><tr><th>Agent</th><th>Phase</th><th>Repo</th><th>Task</th><th class="cc-cell--num">Elapsed</th><th class="cc-cell--num">Settled</th></tr><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--gate"><span>R</span></span><span class="body-strong">Reva</span><span class="small ar__r">code-reviewer</span><span class="cc-chip cc-chip--stuck micro">STUCK</span></div></td><td><span class="cc-phase cc-phase--reviewing micro">reviewing</span></td><td class="small">webcc</td><td><div class="ar__t"><span class="id">WB-09</span><span class="body cc-clip" title="Pipeline tree collapses done subtrees">Pipeline tree collapses done subtrees</span></div></td><td class="cc-cell--num cc-num">49:56</td><td class="cc-cell--num cc-num cc-dash">—</td></tr><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--gate"><span>P</span></span><span class="body-strong">Pike</span><span class="small ar__r">security-reviewer</span><span class="cc-chip cc-chip--early micro">EARLY</span></div></td><td><span class="cc-phase cc-phase--reviewing micro">reviewing</span></td><td class="small">ledger-sync</td><td><div class="ar__t"><span class="id">LS-12</span><span class="body cc-clip" title="Token comparison moves to compare_digest">Token comparison moves to compare_digest</span></div></td><td class="cc-cell--num cc-num">03:57</td><td class="cc-cell--num cc-num cc-dash">—</td></tr><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--design"><span>T</span></span><span class="body-strong">Tess</span><span class="small ar__r">product-designer</span></div></td><td><span class="cc-phase cc-phase--working micro">working</span></td><td class="small">atlas-ui</td><td><div class="ar__t"><span class="id">AU-19</span><span class="body cc-clip" title="Empty and stale states for every panel">Empty and stale states for every panel</span></div></td><td class="cc-cell--num cc-num">37:20</td><td class="cc-cell--num cc-num cc-dash">—</td></tr><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--builder"><span>M</span></span><span class="body-strong">Mira</span><span class="small ar__r">backend-engineer</span></div></td><td><span class="cc-phase cc-phase--working micro">working</span></td><td class="small">company-os</td><td><div class="ar__t"><span class="id">TF-07</span><span class="body cc-clip" title="Staffing config gains a per-role advisor ...">Staffing config gains a per-role advisor ...</span></div></td><td class="cc-cell--num cc-num">24:22</td><td class="cc-cell--num cc-num cc-dash">—</td></tr><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--builder"><span>O</span></span><span class="body-strong">Osmo</span><span class="small ar__r">frontend-engineer</span></div></td><td><span class="cc-phase cc-phase--working micro">working</span></td><td class="small">atlas-ui</td><td><div class="ar__t"><span class="id">AU-21</span><span class="body cc-clip" title="Board row renders the flow strip inline">Board row renders the flow strip inline</span></div></td><td class="cc-cell--num cc-num">18:25</td><td class="cc-cell--num cc-num cc-dash">—</td></tr><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--builder"><span>J</span></span><span class="body-strong">Juno</span><span class="small ar__r">backend-engineer</span></div></td><td><span class="cc-phase cc-phase--working micro">working</span></td><td class="small">finos</td><td><div class="ar__t"><span class="id">FN-45</span><span class="body cc-clip" title="Fold exit events by day for spend">Fold exit events by day for spend</span></div></td><td class="cc-cell--num cc-num">12:40</td><td class="cc-cell--num cc-num cc-dash">—</td></tr><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--gate"><span>D</span></span><span class="body-strong">Dalia</span><span class="small ar__r">qa-engineer</span></div></td><td><span class="cc-phase cc-phase--waiting micro">waiting</span></td><td class="small">finos</td><td><div class="ar__t"><span class="id">FN-44</span><span class="body cc-clip" title="Regression pass on the escalation ranker">Regression pass on the escalation ranker</span></div></td><td class="cc-cell--num cc-num">06:58</td><td class="cc-cell--num cc-num cc-dash">—</td></tr></table>
+  <p class="sp__note">idle: mktg-site, orc-runner · settled spend is null until a worker exits, so every live row shows —</p>
+  </div>
+</div>
+</body>
+</html>

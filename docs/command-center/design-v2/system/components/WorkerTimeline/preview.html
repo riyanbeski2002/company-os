@@ -1,0 +1,35 @@
+<!-- @dsCard group="Charts" height=400 width=800 subtitle="Who ran when, from worker events plus the live agents" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>WorkerTimeline</title>
+<style>
+  body { margin: 0; padding: 20px 24px; background: var(--surface-000); color: var(--ink); font-family: var(--font-sans); }
+  .sp { display: grid; gap: 20px; }
+  .sp__g { display: grid; gap: 10px; }
+  .sp__h { font-family: var(--font-sans); font-size: 10.5px; line-height: 14px; font-weight: 600;
+            letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted);
+            padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .sp__row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .sp__note { font-size: 12px; line-height: 17px; color: var(--ink-faint); margin: 0; }
+  .sp__col { display: grid; gap: 6px; justify-items: center; }
+  .sp__two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .sp__w { max-width: 560px; }
+  .tl { display: grid; grid-template-columns: 150px 1fr; align-items: center; max-width: 760px; }
+  .tl__who { display: flex; align-items: center; gap: 6px; padding-right: 12px;
+             height: var(--size-row); border-bottom: 1px solid var(--line); }
+  .tl__sp { border: 0; }
+  .tl__t { color: var(--ink); }
+</style>
+</head>
+<body>
+<div class="sp">
+  <div class="sp__g">
+    <div class="sp__h">Today, 12:00 to 17:00 UTC</div>
+    <div class="tl"><div class="tl__who"><span class="cc-avatar cc-avatar--builder"><span>J</span></span><span class="small cc-clip">Juno</span></div><div class="cc-tl__lane"><div class="cc-tl__bar" style="--x1: 13.33%; --x2: 4.17%" tabindex="0" title="FN-41 · 12:40–12:52 · $0.34"><span class="id tl__t cc-clip">FN-41</span></div></div><div class="tl__who"><span class="cc-avatar cc-avatar--builder"><span>O</span></span><span class="small cc-clip">Osmo</span></div><div class="cc-tl__lane"><div class="cc-tl__bar" style="--x1: 25.00%; --x2: 15.67%" tabindex="0" title="AU-18 · 13:15–14:02 · $1.12"><span class="id tl__t cc-clip">AU-18</span></div></div><div class="tl__who"><span class="cc-avatar cc-avatar--gate"><span>D</span></span><span class="small cc-clip">Dalia</span></div><div class="cc-tl__lane"><div class="cc-tl__bar" style="--x1: 46.67%; --x2: 6.00%" tabindex="0" title="FN-43 · 14:20–14:38 · $0.46"><span class="id tl__t cc-clip">FN-43</span></div></div><div class="tl__who"><span class="cc-avatar cc-avatar--gate"><span>R</span></span><span class="small cc-clip">Reva</span></div><div class="cc-tl__lane"><div class="cc-tl__bar cc-tl__bar--live cc-tl__bar--stuck" style="--x1: 73.36%; --x2: 16.64%" tabindex="0" title="WB-09 · 15:40–now · $—"><span class="id tl__t cc-clip">WB-09</span></div></div><div class="tl__who"><span class="cc-avatar cc-avatar--gate"><span>P</span></span><span class="small cc-clip">Pike</span></div><div class="cc-tl__lane"><div class="cc-tl__bar cc-tl__bar--live cc-tl__bar--early" style="--x1: 88.68%; --x2: 1.32%" tabindex="0" title="LS-12 · 16:26–now · $—"><span class="id tl__t cc-clip">LS-12</span></div></div><div class="tl__who"><span class="cc-avatar cc-avatar--design"><span>T</span></span><span class="small cc-clip">Tess</span></div><div class="cc-tl__lane"><div class="cc-tl__bar cc-tl__bar--live" style="--x1: 77.56%; --x2: 12.44%" tabindex="0" title="AU-19 · 15:52–now · $—"><span class="id tl__t cc-clip">AU-19</span></div></div><div class="tl__who"><span class="cc-avatar cc-avatar--builder"><span>M</span></span><span class="small cc-clip">Mira</span></div><div class="cc-tl__lane"><div class="cc-tl__bar cc-tl__bar--live" style="--x1: 81.88%; --x2: 8.12%" tabindex="0" title="TF-07 · 16:05–now · $—"><span class="id tl__t cc-clip">TF-07</span></div></div><div class="tl__sp"></div><div class="cc-tl__ticks tick"><span>12:00</span><span>13:00</span><span>14:00</span><span>15:00</span><span>16:00</span><span>17:00</span></div></div>
+    <p class="cc-cap micro">workers[] from the event log, then agents[].elapsed_s for anyone still running · a dashed right edge means the worker has not exited</p>
+  </div>
+</div>
+</body>
+</html>

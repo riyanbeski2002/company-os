@@ -1,0 +1,51 @@
+<!-- @dsCard group="Charts" height=380 width=780 subtitle="Settled spend and gate outcomes, one bar per day" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>DayBars</title>
+<style>
+  body { margin: 0; padding: 20px 24px; background: var(--surface-000); color: var(--ink); font-family: var(--font-sans); }
+  .sp { display: grid; gap: 20px; }
+  .sp__g { display: grid; gap: 10px; }
+  .sp__h { font-family: var(--font-sans); font-size: 10.5px; line-height: 14px; font-weight: 600;
+            letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted);
+            padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .sp__row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .sp__note { font-size: 12px; line-height: 17px; color: var(--ink-faint); margin: 0; }
+  .sp__col { display: grid; gap: 6px; justify-items: center; }
+  .sp__two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .sp__w { max-width: 560px; }
+  .sp { grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .db { display: grid; gap: 8px; }
+  .db__head { display: flex; align-items: baseline; gap: 6px; }
+  .db__ticks { display: flex; justify-content: space-between; color: var(--chart-axis); max-width: 248px; }
+  .db__lab { position: absolute; top: -15px; left: 50%; transform: translateX(-50%); color: var(--warn); }
+  .cc-bar { position: relative; }
+  .cc-bars { max-width: 248px; }
+</style>
+</head>
+<body>
+<div class="sp">
+  <div class="sp__g">
+    <div class="sp__h">Settled spend</div>
+    <div class="db">
+      <div class="db__head"><span class="figure cc-num">$12.80</span><span class="micro" style="color: var(--ink-muted)">settled today</span></div>
+      <div class="cc-bars"><div class="cc-rule" style="--v: 51.3%"><span class="cc-rule__label tick cc-num">median $14.25</span></div><div class="cc-bar" style="--v: 41.0%" tabindex="0" title="12-02 · $11.40 settled"></div><div class="cc-bar cc-bar--over" style="--v: 52.5%" tabindex="0" title="12-03 · $14.60 settled"></div><div class="cc-bar" style="--v: 44.1%" tabindex="0" title="12-04 · $12.25 settled"></div><div class="cc-bar cc-bar--over" style="--v: 71.2%" tabindex="0" title="12-05 · $19.80 settled"></div><div class="cc-bar" style="--v: 14.9%" tabindex="0" title="12-06 · $4.15 settled"></div><div class="cc-bar" style="--v: 10.4%" tabindex="0" title="12-07 · $2.90 settled"></div><div class="cc-bar cc-bar--over" style="--v: 76.8%" tabindex="0" title="12-08 · $21.35 settled"></div><div class="cc-bar" style="--v: 48.9%" tabindex="0" title="12-09 · $13.60 settled"></div><div class="cc-bar cc-bar--over" style="--v: 87.1%" tabindex="0" title="12-10 · $24.20 settled"></div><div class="cc-bar cc-bar--over" style="--v: 59.2%" tabindex="0" title="12-11 · $16.45 settled"></div><div class="cc-bar" style="--v: 43.0%" tabindex="0" title="12-12 · $11.95 settled"></div><div class="cc-bar" style="--v: 22.7%" tabindex="0" title="12-13 · $6.30 settled"></div><div class="cc-bar" style="--v: 51.3%" tabindex="0" title="12-14 · $14.25 settled"></div><div class="cc-bar cc-bar--over" style="--v: 100.0%" tabindex="0" title="12-15 · $27.79 settled"><span class="db__lab tick cc-num">27.79</span></div></div>
+      <div class="db__ticks tick"><span>02 Dec</span><span>15 Dec</span></div>
+      <p class="cc-cap micro">days[].spend_settled · 5 of 14 days ran above the median</p>
+    </div>
+  <p class="sp__note">A bar that crosses the dashed line is over the median; the fill repeats it and the peak is labelled.</p>
+  </div>
+  <div class="sp__g">
+    <div class="sp__h">Gate outcomes</div>
+    <div class="db">
+      <div class="db__head"><span class="figure cc-num">18</span><span class="micro" style="color: var(--ink-muted)">gate runs today</span></div>
+      <div class="cc-bars"><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 9.1%" tabindex="0" title="12-02 · 3 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 39.4%" tabindex="0" title="12-02 · 13 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 6.1%" tabindex="0" title="12-03 · 2 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 51.5%" tabindex="0" title="12-03 · 17 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 15.2%" tabindex="0" title="12-04 · 5 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 33.3%" tabindex="0" title="12-04 · 11 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 12.1%" tabindex="0" title="12-05 · 4 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 66.7%" tabindex="0" title="12-05 · 22 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 0.0%" tabindex="0" title="12-06 · 0 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 15.2%" tabindex="0" title="12-06 · 5 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 0.0%" tabindex="0" title="12-07 · 0 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 6.1%" tabindex="0" title="12-07 · 2 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 21.2%" tabindex="0" title="12-08 · 7 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 60.6%" tabindex="0" title="12-08 · 20 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 6.1%" tabindex="0" title="12-09 · 2 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 45.5%" tabindex="0" title="12-09 · 15 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 15.2%" tabindex="0" title="12-10 · 5 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 78.8%" tabindex="0" title="12-10 · 26 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 9.1%" tabindex="0" title="12-11 · 3 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 57.6%" tabindex="0" title="12-11 · 19 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 12.1%" tabindex="0" title="12-12 · 4 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 39.4%" tabindex="0" title="12-12 · 13 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 6.1%" tabindex="0" title="12-13 · 2 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 24.2%" tabindex="0" title="12-13 · 8 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 15.2%" tabindex="0" title="12-14 · 5 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 51.5%" tabindex="0" title="12-14 · 17 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 21.2%" tabindex="0" title="12-15 · 7 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 78.8%" tabindex="0" title="12-15 · 26 passed"></div></div></div>
+      <div class="db__ticks tick"><span>02 Dec</span><span>15 Dec</span></div>
+      <div class="cc-legend micro"><span class="cc-legend__item"><span class="cc-legend__sw cc-strip__seg--shipped"></span>pass<span class="cc-legend__n cc-num">14</span></span><span class="cc-legend__item"><span class="cc-legend__sw cc-strip__seg--stuck"></span>fail<span class="cc-legend__n cc-num">4</span></span></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

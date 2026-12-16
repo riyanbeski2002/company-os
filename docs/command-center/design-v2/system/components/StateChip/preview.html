@@ -1,0 +1,42 @@
+<!-- @dsCard group="Identity" height=300 width=740 subtitle="Task state and gate marks" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>StateChip</title>
+<style>
+  body { margin: 0; padding: 20px 24px; background: var(--surface-000); color: var(--ink); font-family: var(--font-sans); }
+  .sp { display: grid; gap: 20px; }
+  .sp__g { display: grid; gap: 10px; }
+  .sp__h { font-family: var(--font-sans); font-size: 10.5px; line-height: 14px; font-weight: 600;
+            letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted);
+            padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .sp__row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .sp__note { font-size: 12px; line-height: 17px; color: var(--ink-faint); margin: 0; }
+  .sp__col { display: grid; gap: 6px; justify-items: center; }
+  .sp__two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .sp__w { max-width: 560px; }
+</style>
+</head>
+<body>
+<div class="sp">
+  <div class="sp__g">
+    <div class="sp__h">State chips — counts from company-os</div>
+    <div class="sp__row" style="gap: 8px"><span class="cc-state cc-state--backlog">PLANNED<span class="cc-num" style="color: var(--ink-muted)">9</span></span><span class="cc-state cc-state--backlog">READY<span class="cc-num" style="color: var(--ink-muted)">3</span></span><span class="cc-state cc-state--running">IN_PROGRESS<span class="cc-num" style="color: var(--ink-muted)">2</span></span><span class="cc-state cc-state--review">IMPLEMENTATION_READY<span class="cc-num" style="color: var(--ink-muted)">4</span></span><span class="cc-state cc-state--stuck">ESCALATED<span class="cc-num" style="color: var(--ink-muted)">1</span></span><span class="cc-state cc-state--stuck">BLOCKED<span class="cc-num" style="color: var(--ink-muted)">1</span></span><span class="cc-state cc-state--shipped">MERGED<span class="cc-num" style="color: var(--ink-muted)">2</span></span><span class="cc-state cc-state--shipped">DONE<span class="cc-num" style="color: var(--ink-muted)">61</span></span><span class="cc-state cc-state--abandoned">ABANDONED<span class="cc-num" style="color: var(--ink-muted)">2</span></span></div>
+  <p class="sp__note">The word is always printed. The bar is support, never the only signal.</p>
+  </div>
+  <div class="sp__g">
+    <div class="sp__h">Gate marks</div>
+    <div class="sp__row" style="gap: 10px"><span class="id" style="width: 56px">WB-01</span><span class="cc-gates id"><span class="cc-gate--pass">R✓</span><span class="cc-gate--pass">Q✓</span><span class="cc-gate--pass">S✓</span></span><span class="small" style="color: var(--ink-faint)">Server, verbs, Host and Origin checks</span></div>
+    <div class="sp__row" style="gap: 10px"><span class="id" style="width: 56px">WB-03</span><span class="cc-gates id"><span class="cc-gate--pass">R✓</span><span class="cc-gate--none">Q○</span><span class="cc-gate--pass">S✓</span></span><span class="small" style="color: var(--ink-faint)">Web command center screens</span></div>
+    <div class="sp__row" style="gap: 10px"><span class="id" style="width: 56px">WB-04</span><span class="cc-gates id"><span class="cc-gate--fail">R✗</span><span class="cc-gate--none">Q○</span><span class="cc-gate--none">S○</span></span><span class="small" style="color: var(--ink-faint)">History endpoint folds the event log by day</span></div>
+    <div class="sp__row" style="gap: 10px"><span class="id" style="width: 56px">WB-05</span><span class="cc-gates id"><span class="cc-gate--pass">R✓</span><span class="cc-gate--fail">Q✗</span><span class="cc-gate--none">S○</span></span><span class="small" style="color: var(--ink-faint)">Flow strip and throughput sparkline</span></div>
+  </div>
+  <div class="sp__g">
+    <div class="sp__h">A graph that will not behave</div>
+    <div class="sp__row"><span class="id cc-gate--none">↺ WB-08 (cycle)</span><span class="id cc-gate--none">? WB-12 (missing)</span></div>
+  <p class="sp__note">Both occur in the real graph. Label them; never crash on them.</p>
+  </div>
+</div>
+</body>
+</html>

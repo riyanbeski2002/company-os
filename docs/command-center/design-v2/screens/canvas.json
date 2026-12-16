@@ -1,0 +1,96 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 1120,
+      "title": "Home",
+      "expand": "fill"
+    },
+    {
+      "file": "NeedsYou.dc.html",
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 1060,
+      "title": "Needs you",
+      "expand": "fill"
+    },
+    {
+      "file": "Agents.dc.html",
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 1000,
+      "title": "Agents",
+      "expand": "fill"
+    },
+    {
+      "file": "Repos.dc.html",
+      "x": 4560,
+      "y": 0,
+      "w": 1440,
+      "h": 980,
+      "title": "Repos",
+      "expand": "fill"
+    },
+    {
+      "file": "HomeLight.dc.html",
+      "x": 0,
+      "y": 1460,
+      "w": 1440,
+      "h": 1120,
+      "title": "Home — light",
+      "expand": "fill"
+    }
+  ],
+  "annotations": [
+    {
+      "id": "t1",
+      "x": 0,
+      "y": -300,
+      "w": 240,
+      "maxW": 6000,
+      "text": "Mission Control",
+      "kind": "title1"
+    },
+    {
+      "id": "t2",
+      "x": 0,
+      "y": 1180,
+      "w": 240,
+      "maxW": 1440,
+      "text": "The same screen, light",
+      "kind": "title1"
+    },
+    {
+      "id": "n1",
+      "x": 6080,
+      "y": 0,
+      "w": 320,
+      "text": "These artboards load the design system's own tokens.css, bundle.css and IBM Plex files. What you see is the stylesheet the builders port, not a redrawing of it.",
+      "fill": "gray"
+    },
+    {
+      "id": "n2",
+      "x": 6080,
+      "y": 300,
+      "w": 320,
+      "text": "Every figure comes from the sample portfolio set out in the design system: 14 repos, 7 agents, 18 open escalations, 14 days of history. Five records in it are the brief's own.",
+      "fill": "gray"
+    },
+    {
+      "id": "n3",
+      "x": 6080,
+      "y": 620,
+      "w": 320,
+      "text": "One surface change per screen. The queue and the dialog sit on surface-100 because you act inside them; every other group is a heading, a hairline and its content.",
+      "fill": "gray"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

@@ -1,0 +1,122 @@
+{
+  "manifestVersion": 3,
+  "name": "Command Center",
+  "namespace": "CommandCenter",
+  "files": [
+    "charts.md",
+    "components/AgentRow/README.md",
+    "components/Avatar/README.md",
+    "components/DataState/README.md",
+    "components/DayBars/README.md",
+    "components/EscalationItem/README.md",
+    "components/FlowStrip/README.md",
+    "components/RepoRow/README.md",
+    "components/ResolveDialog/README.md",
+    "components/ScreenAgents/README.md",
+    "components/ScreenHome/README.md",
+    "components/ScreenNeedsYou/README.md",
+    "components/ScreenRepo/README.md",
+    "components/Sparkline/README.md",
+    "components/StateChip/README.md",
+    "components/Tag/README.md",
+    "components/WorkerTimeline/README.md",
+    "components/bundle.css",
+    "fonts/ibm-plex-mono-latin-400-normal.woff2",
+    "fonts/ibm-plex-mono-latin-500-normal.woff2",
+    "fonts/ibm-plex-sans-latin-400-normal.woff2",
+    "fonts/ibm-plex-sans-latin-500-normal.woff2",
+    "fonts/ibm-plex-sans-latin-600-normal.woff2",
+    "identity.md",
+    "sample.md",
+    "states.md",
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [
+    {
+      "name": "AgentRow",
+      "group": "Tables",
+      "summary": "A live agent as one line: who, what phase, which task, how long, and what it has cost."
+    },
+    {
+      "name": "Avatar",
+      "group": "Identity",
+      "summary": "The agent tile: a monogram, a role colour and a role shape, all generated from name and role and nothing else."
+    },
+    {
+      "name": "DataState",
+      "group": "States",
+      "summary": "The loading, empty and repo-error placeholders every panel needs before it needs a happy path."
+    },
+    {
+      "name": "DayBars",
+      "group": "Charts",
+      "summary": "One bar per day for settled spend, and the same geometry stacked for gate pass and fail."
+    },
+    {
+      "name": "EscalationItem",
+      "group": "Queue",
+      "summary": "One thing that needs a decision: its repo, age, need, options and age bar."
+    },
+    {
+      "name": "FlowStrip",
+      "group": "Charts",
+      "summary": "A repo's counts_by_state as one stacked bar on a backlog track, answering whether work is flowing or piling up."
+    },
+    {
+      "name": "RepoRow",
+      "group": "Tables",
+      "summary": "One row per repo on the board, with the four non-happy states it has to survive."
+    },
+    {
+      "name": "ResolveDialog",
+      "group": "Queue",
+      "summary": "The confirm dialog for the one write in the app: it shows the exact argv the server will run, in the folder it will run in."
+    },
+    {
+      "name": "ScreenAgents",
+      "group": "Screens",
+      "summary": "The live view of who is working, with the timeline that shows how today has gone.",
+      "page": true
+    },
+    {
+      "name": "ScreenHome",
+      "group": "Screens",
+      "summary": "The landing screen: what needs me, who is running, is it flowing, what has it cost — in that order, above the fold.",
+      "page": true
+    },
+    {
+      "name": "ScreenNeedsYou",
+      "group": "Screens",
+      "summary": "The full queue and the resolve dialog, which together are the only place the app writes anything.",
+      "page": true
+    },
+    {
+      "name": "ScreenRepo",
+      "group": "Screens",
+      "summary": "The board of all repos, and the dependency pipeline for the one that is selected.",
+      "page": true
+    },
+    {
+      "name": "Sparkline",
+      "group": "Charts",
+      "summary": "Tasks done and started per day over a 14-day window, drawn only for the days that have a record."
+    },
+    {
+      "name": "StateChip",
+      "group": "Identity",
+      "summary": "The task state as a word with a bucket-coloured bar, plus the gate marks that go beside it."
+    },
+    {
+      "name": "Tag",
+      "group": "Identity",
+      "summary": "The small status marks: agent flags, data freshness and worker phase."
+    },
+    {
+      "name": "WorkerTimeline",
+      "group": "Charts",
+      "summary": "A lane per worker showing when it ran, who it was and whether it is still going."
+    }
+  ],
+  "assetGroups": []
+}

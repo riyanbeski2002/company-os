@@ -1,0 +1,43 @@
+<!-- @dsCard group="States" height=360 width=780 subtitle="Loading, empty and a repo that will not read" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>DataState</title>
+<style>
+  body { margin: 0; padding: 20px 24px; background: var(--surface-000); color: var(--ink); font-family: var(--font-sans); }
+  .sp { display: grid; gap: 20px; }
+  .sp__g { display: grid; gap: 10px; }
+  .sp__h { font-family: var(--font-sans); font-size: 10.5px; line-height: 14px; font-weight: 600;
+            letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted);
+            padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .sp__row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .sp__note { font-size: 12px; line-height: 17px; color: var(--ink-faint); margin: 0; }
+  .sp__col { display: grid; gap: 6px; justify-items: center; }
+  .sp__two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .sp__w { max-width: 560px; }
+  .sp { grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .ds__r { display: flex; align-items: center; gap: 14px; height: var(--size-row);
+           border-bottom: 1px solid var(--line); }
+  .ds__ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<div class="sp">
+  <div class="sp__g">
+    <div class="sp__h">Loading — rows arrive per repo</div>
+    <div class="ds__r"><span class="body-strong">finos</span><span class="cc-skel" style="--w: 150px"></span><span class="cc-skel" style="--w: 24px"></span><span class="cc-skel" style="--w: 40px"></span></div><div class="ds__r"><span class="cc-skel" style="--w: 68px"></span><span class="cc-skel" style="--w: 120px"></span><span class="cc-skel" style="--w: 24px"></span><span class="cc-skel" style="--w: 40px"></span></div><div class="ds__r"><span class="cc-skel" style="--w: 68px"></span><span class="cc-skel" style="--w: 164px"></span><span class="cc-skel" style="--w: 24px"></span><span class="cc-skel" style="--w: 40px"></span></div><div class="ds__r"><span class="cc-skel" style="--w: 68px"></span><span class="cc-skel" style="--w: 138px"></span><span class="cc-skel" style="--w: 24px"></span><span class="cc-skel" style="--w: 40px"></span></div>
+    <p class="cc-cap micro">reading 7 of 14 repos</p>
+  <p class="sp__note">No page spinner and no shimmer. The only spinner in the app is inside the Run button.</p>
+  </div>
+  <div class="sp__g">
+    <div class="sp__h">Empty</div>
+    <div class="cc-empty"><div class="cc-empty__line body">Nothing needs you <span class="ds__ok">✓</span></div><div class="cc-empty__note small cc-num">last checked 16:30:02</div></div><div class="cc-empty"><div class="cc-empty__line body">No agents running.</div><div class="cc-empty__note small">idle: finos, company-os, atlas-ui, webcc</div></div>
+  </div>
+  <div class="sp__g">
+    <div class="sp__h">A repo that will not read</div>
+    <div class="cc-banner small"><span class="body-strong">orc-runner</span><span>unreadable: fatal: detected dubious ownership in repository</span></div><p class="sp__note">Its 2 open escalations are still counted in the header. They are never silently dropped.</p>
+  </div>
+</div>
+</body>
+</html>

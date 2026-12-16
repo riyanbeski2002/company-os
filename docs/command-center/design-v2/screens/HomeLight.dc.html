@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8"><style data-dc-design-system-vars>@layer{:root{--surface-000:#0f1316;--surface-100:#151a1e;--surface-200:#1d2429;--surface-300:#262f35;--surface-danger:#2a1613;--surface-accent:#10292c;--line:#2b343a;--line-strong:#6a7881;--ink:#e6ecec;--ink-muted:#a3b0b4;--ink-faint:#8a989d;--accent:#3ecfd9;--on-accent:#06272b;--danger:#ff7a6b;--on-danger:#2b0d08;--warn:#eba93f;--ok:#55c47f;--flow-backlog:#262f35;--flow-running:#2aa3b8;--flow-review:#a673e4;--flow-stuck:#e8584a;--flow-shipped:#3fab65;--flow-abandoned:#3b444b;--chart-grid:#232b30;--chart-axis:#8a989d;--chart-rule:#8a989d;--chart-spend:#a3b0b4;--chart-spend-over:#eba93f;--chart-done:#3fab65;--chart-started:#2aa3b8;--chart-gate-pass:#55c47f;--chart-gate-fail:#ff7a6b;--role-backend:#6f8fd6;--role-frontend:#4fb3a4;--role-review:#c58ae0;--role-qa:#d4a24a;--role-security:#93a1b2;--role-design:#e0809f;--role-unknown:#8a989d;--shadow-dialog:0 18px 48px rgba(0,0,0,0.64), 0 0 0 1px rgba(255,255,255,0.07);--shadow-pop:0 6px 18px rgba(0,0,0,0.50);--space-2xs:2px;--space-xs:4px;--space-sm:6px;--space-md:8px;--space-lg:12px;--space-xl:16px;--space-2xl:24px;--space-3xl:32px;--space-4xl:48px;--radius-xs:2px;--radius-sm:3px;--radius-md:5px;--radius-lg:8px;--radius-pill:999px;--size-row:34px;--size-row-lg:52px;--size-control:28px;--size-avatar:24px;--size-avatar-lg:32px;--size-strip:10px;--size-spark:30px;--size-chart:128px;--size-bar:14px;--size-agebar:3px;--size-dialog:560px;--size-queue:60%;--size-page:1680px;--font-sans:ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;--font-mono:ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;--text-state-line:600 27px/32px var(--font-sans);--text-title:600 19px/24px var(--font-sans);--text-section:600 11px/14px var(--font-sans);--text-body:400 14px/20px var(--font-sans);--text-body-strong:600 14px/20px var(--font-sans);--text-small:400 12.5px/17px var(--font-sans);--text-micro:500 11px/15px var(--font-sans);--text-figure:500 25px/28px var(--font-mono);--text-num:500 13px/18px var(--font-mono);--text-id:500 12px/16px var(--font-mono);--text-code:400 12.5px/18px var(--font-mono);--text-tick:500 10.5px/13px var(--font-mono);}}</style>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Home, light — Command Center</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./assets/f0b7905b6875cce71fb4233b59a99314.css">
+<link rel="stylesheet" href="./assets/44a9cd86b2458ed6c41231c6d410de44.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--surface-000);color:var(--ink);font-family:var(--font-sans)}
+a{color:var(--accent)}a:hover{color:var(--accent)}
+.s__muted { color: var(--ink-muted); }
+.s__faint { color: var(--ink-faint); }
+.s__t { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.s__gap { margin-top: 16px; }
+.s__tail { padding: 12px 16px 4px; margin: 0; }
+.s__at { table-layout: fixed; }
+.s__task { max-width: 190px; }
+.s__rr { white-space: nowrap; }
+.s__fig { display: flex; align-items: baseline; gap: 6px; }
+.s__flow { display: grid; gap: 10px; }
+.s__fr { display: grid; grid-template-columns: 96px 1fr 30px; align-items: center; gap: 12px; }
+.s__r { text-align: right; }
+.s__band { margin-top: 28px; }
+.s__f { margin: 0; }
+.s__bars { max-width: 248px; }
+</style>
+</helmet>
+<div class="cc-app">
+  <header class="cc-header">
+    <span class="title">Command Center</span>
+    <nav class="cc-nav small"><button type="button" class="cc-tab cc-tab--on">Home</button><button type="button" class="cc-tab">Needs you<span class="cc-tab__count cc-num">6</span></button><button type="button" class="cc-tab">Agents</button><button type="button" class="cc-tab">Repos</button></nav>
+    <span class="cc-header__spacer"></span>
+    <span class="cc-freshness micro cc-num">read 2s ago</span>
+  </header>
+
+  <p class="cc-state-line state-line cc-state-line--alert"><span class="cc-num">6</span> blocking &nbsp;·&nbsp; <span class="cc-num">7</span> running &nbsp;·&nbsp; <span class="cc-num">1</span> stuck</p>
+
+  <div class="cc-grid">
+    <section class="cc-panel cc-panel--flush cc-span-7">
+      <div class="cc-head"><span class="section cc-section">Needs you</span><span class="cc-head__note micro">blocking first, then oldest</span></div>
+            <div class="cc-head"><span class="section cc-section">Blocking</span><span class="micro cc-num">6</span></div>
+      <div class="cc-item cc-item--sel" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">finos</span><span class="id">ESC-035</span><span class="cc-num" style="margin-left:auto">2h 14m</span></div><div class="cc-item__need body">Approve dropping the legacy costs table before FN-38 merges</div><div class="cc-item__more micro"><span>approval</span><span>raised by finos-pm</span><span class="id">FN-38</span></div><div class="cc-opts"><button type="button" class="cc-opt body">Approve</button><button type="button" class="cc-opt body">Hold for review</button><button type="button" class="cc-opt body">Reject</button></div></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">finos</span><span class="id">ESC-036</span><span class="cc-num" style="margin-left:auto">1h 52m</span></div><div class="cc-item__need body">FN-39 and FN-40 both touch the ranker; pick which lands first</div></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">atlas-ui</span><span class="id">ESC-041</span><span class="cc-num" style="margin-left:auto">1h 27m</span></div><div class="cc-item__need body">Two gates disagree on AU-17; pick the verdict that stands</div></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">finos</span><span class="id">ESC-039</span><span class="cc-num" style="margin-left:auto">48m</span></div><div class="cc-item__need body">Approve the schema migration on FN-40 before merge</div></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">webcc</span><span class="id">ESC-040</span><span class="cc-num" style="margin-left:auto">32m</span></div><div class="cc-item__need body">WB-09 has stalled 50 min; keep waiting or reassign</div></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">finos</span><span class="id">ESC-037</span><span class="cc-num" style="margin-left:auto">24m</span></div><div class="cc-item__need body">Which branch should FN-42 target</div></div>
+            <div class="cc-head s__gap"><span class="section cc-section">Other</span><span class="micro cc-num">12</span></div>
+      <div class="cc-item" tabindex="0"><div class="cc-item__meta micro"><span class="body-strong">company-os</span><span class="id">ESC-038</span><span class="cc-num" style="margin-left:auto">1h 9m</span></div><div class="cc-item__need body">Pick the web command center v2 direction</div></div>
+            <p class="small s__faint s__tail">11 more open, none blocking.</p>
+    </section>
+
+    <div class="cc-span-5">
+      <section class="cc-group">
+        <div class="cc-head"><span class="section cc-section">Now running</span><span class="micro cc-num">7</span><span class="cc-head__note micro">stuck first</span></div>
+        <table class="cc-table small s__at"><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--gate"><span>R</span></span><span class="body-strong">Reva</span><span class="cc-phase cc-phase--reviewing micro"></span><span class="cc-chip cc-chip--stuck micro">STUCK</span></div></td><td class="small s__muted s__rr">code-reviewer</td><td><span class="id">WB-09</span></td><td class="cc-cell--num cc-num">49:56</td></tr><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--gate"><span>P</span></span><span class="body-strong">Pike</span><span class="cc-phase cc-phase--reviewing micro"></span><span class="cc-chip cc-chip--early micro">EARLY</span></div></td><td class="small s__muted s__rr">security-reviewer</td><td><span class="id">LS-12</span></td><td class="cc-cell--num cc-num">03:57</td></tr><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--design"><span>T</span></span><span class="body-strong">Tess</span><span class="cc-phase cc-phase--working micro"></span></div></td><td class="small s__muted s__rr">product-designer</td><td><span class="id">AU-19</span></td><td class="cc-cell--num cc-num">37:20</td></tr><tr class="cc-row"><td><div class="cc-name"><span class="cc-avatar cc-avatar--builder"><span>M</span></span><span class="body-strong">Mira</span><span class="cc-phase cc-phase--working micro"></span></div></td><td class="small s__muted s__rr">backend-engineer</td><td><span class="id">TF-07</span></td><td class="cc-cell--num cc-num">24:22</td></tr></table>
+        <p class="small s__faint">3 more running · idle: mktg-site, orc-runner</p>
+      </section>
+
+      <section class="cc-group">
+        <div class="cc-head"><span class="section cc-section">Settled spend today</span></div>
+        <div class="s__fig"><span class="figure cc-num">$27.79</span><span class="micro s__muted">across 6 repos · settled</span></div>
+        <p class="small s__faint">7-day median $14.25 · live agent spend is null and is not counted</p>
+      </section>
+
+      <section class="cc-group">
+        <div class="cc-head"><span class="section cc-section">Flow</span></div>
+        <div class="s__flow"><div class="s__fr"><span class="body-strong cc-clip">finos</span><div class="cc-strip "><div class="cc-strip__seg cc-strip__seg--stuck" style="--seg: 1.47%" title="Stuck 1 of 68"></div><div class="cc-strip__seg cc-strip__seg--running" style="--seg: 1.47%" title="Running 1 of 68"></div><div class="cc-strip__seg cc-strip__seg--review" style="--seg: 17.65%" title="Awaiting gate 12 of 68"></div><div class="cc-strip__seg cc-strip__seg--shipped" style="--seg: 66.18%" title="Shipped 45 of 68"></div></div><span class="cc-num s__r">68</span></div><div class="s__fr"><span class="body-strong cc-clip">company-os</span><div class="cc-strip "><div class="cc-strip__seg cc-strip__seg--stuck" style="--seg: 2.41%" title="Stuck 2 of 83"></div><div class="cc-strip__seg cc-strip__seg--running" style="--seg: 2.41%" title="Running 2 of 83"></div><div class="cc-strip__seg cc-strip__seg--review" style="--seg: 4.82%" title="Awaiting gate 4 of 83"></div><div class="cc-strip__seg cc-strip__seg--shipped" style="--seg: 75.90%" title="Shipped 63 of 83"></div></div><span class="cc-num s__r">83</span></div><div class="s__fr"><span class="body-strong cc-clip">atlas-ui</span><div class="cc-strip "><div class="cc-strip__seg cc-strip__seg--stuck" style="--seg: 4.35%" title="Stuck 2 of 46"></div><div class="cc-strip__seg cc-strip__seg--running" style="--seg: 4.35%" title="Running 2 of 46"></div><div class="cc-strip__seg cc-strip__seg--review" style="--seg: 6.52%" title="Awaiting gate 3 of 46"></div><div class="cc-strip__seg cc-strip__seg--shipped" style="--seg: 41.30%" title="Shipped 19 of 46"></div></div><span class="cc-num s__r">46</span></div><div class="s__fr"><span class="body-strong cc-clip">webcc</span><div class="cc-strip "><div class="cc-strip__seg cc-strip__seg--stuck" style="--seg: 6.25%" title="Stuck 1 of 16"></div><div class="cc-strip__seg cc-strip__seg--running" style="--seg: 6.25%" title="Running 1 of 16"></div><div class="cc-strip__seg cc-strip__seg--review" style="--seg: 12.50%" title="Awaiting gate 2 of 16"></div><div class="cc-strip__seg cc-strip__seg--shipped" style="--seg: 56.25%" title="Shipped 9 of 16"></div></div><span class="cc-num s__r">16</span></div><div class="s__fr"><span class="body-strong cc-clip">ledger-sync</span><div class="cc-strip "><div class="cc-strip__seg cc-strip__seg--stuck" style="--seg: 4.26%" title="Stuck 2 of 47"></div><div class="cc-strip__seg cc-strip__seg--running" style="--seg: 2.13%" title="Running 1 of 47"></div><div class="cc-strip__seg cc-strip__seg--review" style="--seg: 17.02%" title="Awaiting gate 8 of 47"></div><div class="cc-strip__seg cc-strip__seg--shipped" style="--seg: 65.96%" title="Shipped 31 of 47"></div></div><span class="cc-num s__r">47</span></div></div>
+        <div class="cc-legend micro"><span class="cc-legend__item"><span class="cc-legend__sw cc-strip__seg--stuck"></span>Stuck<span class="cc-legend__n cc-num">1</span></span><span class="cc-legend__item"><span class="cc-legend__sw cc-strip__seg--running"></span>Running<span class="cc-legend__n cc-num">1</span></span><span class="cc-legend__item"><span class="cc-legend__sw cc-strip__seg--review"></span>Awaiting gate<span class="cc-legend__n cc-num">12</span></span><span class="cc-legend__item"><span class="cc-legend__sw cc-strip__seg--shipped"></span>Shipped<span class="cc-legend__n cc-num">45</span></span><span class="cc-legend__item"><span class="cc-legend__sw cc-legend__sw--track"></span>Backlog<span class="cc-legend__n cc-num">9</span></span><span class="cc-legend__item cc-dash">1 abandoned</span></div>
+        <p class="cc-cap micro">legend counts are finos · hover any band for its repo</p>
+      </section>
+    </div>
+  </div>
+
+  <div class="cc-grid s__band">
+    <figure class="cc-group cc-span-8 s__f">
+      <div class="cc-head"><span class="section cc-section">Throughput</span></div>
+      <svg class="cc-spark" viewBox="0 0 560 30" preserveAspectRatio="none" role="img" aria-label="Tasks done and started per day over fourteen days; 11 done and 16 started on 15 December." style="height: var(--size-spark)"><line class="cc-spark__grid" x1="0" y1="29" x2="560" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="6.0" y1="26" x2="6.0" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="48.2" y1="26" x2="48.2" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="90.3" y1="26" x2="90.3" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="132.5" y1="26" x2="132.5" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="174.6" y1="26" x2="174.6" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="216.8" y1="26" x2="216.8" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="258.9" y1="26" x2="258.9" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="301.1" y1="26" x2="301.1" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="343.2" y1="26" x2="343.2" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="385.4" y1="26" x2="385.4" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="427.5" y1="26" x2="427.5" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="469.7" y1="26" x2="469.7" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="511.8" y1="26" x2="511.8" y2="29" vector-effect="non-scaling-stroke"></line><line class="cc-spark__grid" x1="554.0" y1="26" x2="554.0" y2="29" vector-effect="non-scaling-stroke"></line><path class="cc-spark__started" d="M6.0 16.1 L48.2 18.9 L90.3 13.2 L132.5 16.1 L174.6 24.7 L216.8 26.1 L258.9 8.9 L301.1 20.4 L343.2 11.8 L385.4 14.6 L427.5 18.9 L469.7 24.7 L511.8 16.1 L554.0 6.0" vector-effect="non-scaling-stroke"></path><path class="cc-spark__done" d="M6.0 20.4 L48.2 16.1 L90.3 23.2 L132.5 11.8 L174.6 26.1 L216.8 27.6 L258.9 14.6 L301.1 18.9 L343.2 8.9 L385.4 16.1 L427.5 20.4 L469.7 23.2 L511.8 17.5 L554.0 13.2" vector-effect="non-scaling-stroke"></path></svg>
+      <div class="cc-legend micro"><span class="cc-legend__item"><span class="cc-legend__sw cc-strip__seg--shipped"></span>done<span class="cc-legend__n cc-num">11</span></span><span class="cc-legend__item"><span class="cc-legend__sw cc-strip__seg--running"></span>started<span class="cc-legend__n cc-num">16</span></span><span class="cc-legend__item s__faint">02 Dec → 15 Dec</span></div>
+    </figure>
+    <figure class="cc-group cc-span-4 s__f">
+      <div class="cc-head"><span class="section cc-section">Gate outcomes</span></div>
+      <div class="cc-bars s__bars"><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 9.1%" title="12-02 · 3 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 39.4%" title="12-02 · 13 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 6.1%" title="12-03 · 2 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 51.5%" title="12-03 · 17 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 15.2%" title="12-04 · 5 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 33.3%" title="12-04 · 11 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 12.1%" title="12-05 · 4 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 66.7%" title="12-05 · 22 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 0.0%" title="12-06 · 0 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 15.2%" title="12-06 · 5 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 0.0%" title="12-07 · 0 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 6.1%" title="12-07 · 2 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 21.2%" title="12-08 · 7 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 60.6%" title="12-08 · 20 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 6.1%" title="12-09 · 2 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 45.5%" title="12-09 · 15 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 15.2%" title="12-10 · 5 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 78.8%" title="12-10 · 26 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 9.1%" title="12-11 · 3 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 57.6%" title="12-11 · 19 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 12.1%" title="12-12 · 4 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 39.4%" title="12-12 · 13 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 6.1%" title="12-13 · 2 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 24.2%" title="12-13 · 8 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 15.2%" title="12-14 · 5 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 51.5%" title="12-14 · 17 passed"></div></div><div class="cc-barstack"><div class="cc-bar cc-bar--fail" style="--v: 21.2%" title="12-15 · 7 failed"></div><div class="cc-bar cc-bar--pass" style="--v: 78.8%" title="12-15 · 26 passed"></div></div></div>
+      <figcaption class="cc-cap micro">pass 26 · fail 7 · today</figcaption>
+    </figure>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1120}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+<!-- @dsCard group="Queue" height=470 width=980 subtitle="The one modal: dry run, then run" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ResolveDialog</title>
+<style>
+  body { margin: 0; padding: 20px 24px; background: var(--surface-000); color: var(--ink); font-family: var(--font-sans); }
+  .sp { display: grid; gap: 20px; }
+  .sp__g { display: grid; gap: 10px; }
+  .sp__h { font-family: var(--font-sans); font-size: 10.5px; line-height: 14px; font-weight: 600;
+            letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted);
+            padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .sp__row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .sp__note { font-size: 12px; line-height: 17px; color: var(--ink-faint); margin: 0; }
+  .sp__col { display: grid; gap: 6px; justify-items: center; }
+  .sp__two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .sp__w { max-width: 560px; }
+  .sp { grid-template-columns: 580px 1fr; gap: 28px; align-items: start; }
+  .rd { width: 100%; box-shadow: var(--shadow-dialog); }
+  .rd__p, .rd__lab { color: var(--ink-faint); margin: 0 0 6px; }
+  .rd__argv { display: grid; gap: 2px; }
+  .rd__argv span { display: block; }
+  .rd__s { display: grid; gap: 18px; }
+  .rd__run { display: flex; align-items: center; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="sp">
+  <div class="sp__g">
+    <div class="sp__h">After the dry run returns</div>
+    <div class="cc-dialog__sheet rd" role="dialog" aria-modal="true" aria-labelledby="t1">
+      <div class="title" id="t1">Resolve ESC-041</div>
+      <p class="small rd__p">Runs in that repo's folder, with COMPANY_ROOT set to it. One resolve runs at a time.</p>
+      <dl class="cc-kv small">
+        <dt>Repo</dt><dd class="body-strong">atlas-ui</dd>
+        <dt>Need</dt><dd class="body">Two gates disagree on AU-17; pick the verdict that stands</dd>
+        <dt>Option</dt><dd class="body">Take the security verdict</dd>
+        <dt>Folder</dt><dd class="code">/Users/User/dev/atlas-ui</dd>
+      </dl>
+      <div>
+        <div class="micro rd__lab">ARGV — RUN WITHOUT A SHELL</div>
+        <code class="cc-code code rd__argv"><span>company</span><span>resolve</span><span>--resolution</span><span>Take the security verdict</span><span>--</span><span>ESC-041</span></code>
+      </div>
+      <div class="cc-dialog__foot">
+        <button type="button" class="cc-btn body">Cancel</button>
+        <button type="button" class="cc-btn cc-btn--run body">Run</button>
+      </div>
+    </div>
+  </div>
+  <div class="sp__g">
+    <div class="sp__h">The other three states</div>
+    <div class="rd__s">
+      <div><p class="micro rd__lab">RUNNING — THE BUTTON KEEPS ITS WIDTH</p>
+        <div class="cc-dialog__foot"><button type="button" class="cc-btn body" disabled>Cancel</button>
+          <button type="button" class="cc-btn cc-btn--run body rd__run" disabled>
+            <span class="cc-spin" aria-hidden="true"></span>Run</button></div></div>
+      <div><p class="micro rd__lab">DISARMED — UNTIL THE USER ENTERS THE DIALOG</p>
+        <div class="cc-dialog__foot"><button type="button" class="cc-btn body">Cancel</button>
+          <button type="button" class="cc-btn cc-btn--run body" disabled>Run</button></div></div>
+      <div><p class="micro rd__lab">RETURNED WITH ok: false — STILL A RESULT, NOT A CRASH</p>
+        <code class="cc-code code">exit 2
+escalation ESC-041 is already resolved</code></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
