@@ -15,6 +15,9 @@
 # ("index file open failed: Not a directory").
 set -e
 cd "$(dirname "$0")/.."
+# The machine home, read before the COMPANY_* variables are cleared below
+# (tools/company/machine.py home()).
+TUI_PY="${COMPANY_HOME:-$HOME/.company}/tui-venv/bin/python"
 for v in $(env | sed -n 's/^\(COMPANY_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 # The guard hooks log a blocked command to $COMPANY_ROOT, or else to the
@@ -40,3 +43,16 @@ if [ "${1:-}" = "--smoke" ]; then
     tests.test_cli_json_contract tests.test_engines tests.test_deps_manifest tests.test_onboard
 fi
 python3 -m unittest discover -q tests "$@"
+# The TUI tests skip themselves under python3, which has no textual: the
+# commit hook and `verify` would pass them untested. They run under the
+# tui-venv, when there is one. Not when arguments pick tests for the main run.
+if [ $# -eq 0 ]; then
+  if [ -x "$TUI_PY" ] && "$TUI_PY" -c "import textual" >/dev/null 2>&1; then
+    # A checkout without any (a scratch repo in a test) has nothing to run: unittest exits 5.
+    if ls tests/test_tui_*.py >/dev/null 2>&1; then
+      "$TUI_PY" -m unittest discover -q tests -p "test_tui_*.py"
+    fi
+  else
+    echo "TUI tests were not run: no tui-venv with textual at $TUI_PY"
+  fi
+fi
