@@ -959,7 +959,8 @@ def build_command(task: dict, role: str, model: str | None = None,
                    effort: str | None = None, skip_permissions: bool = False,
                    harness_spec: dict | None = None, company_root: Path | None = None,
                    sandbox: dict | None = None,
-                   plugin_root: Path | None = None, resume: str | None = None) -> list[str]:
+                   plugin_root: Path | None = None, resume: str | None = None,
+                   advisor: str | None = None) -> list[str]:
     """Fill the role's configured harness command template (config/harness.yaml).
 
     Model/effort come from staffing.yaml's tier policy (D11), not a default —
@@ -979,7 +980,29 @@ def build_command(task: dict, role: str, model: str | None = None,
         allowed_tools=role_tools(role),
         schema=RESULT_SCHEMA, model=model, effort=effort,
         skip_permissions=skip_permissions, settings=sandbox, resume=resume,
+        advisor=advisor,
     )
+
+
+def resolve_advisor(policy_cfg: dict, role: str, model: str | None, harness_spec: dict,
+                    override: str | None, task_id: str) -> str | None:
+    """The advisor model this launch uses, or None (ESC-039). staffing.yaml's
+    row, or `override` ("off" turns it off). Dropped, with a stderr note rather
+    than a failed launch, when it is asked of a gate, when the harness has no
+    advisor flag, or when it is not at least as capable as the worker's model."""
+    if override:
+        advisor = None if override == "off" else staffing.valid_advisor_model(override, "--advisor")
+    else:
+        advisor = staffing.advisor_for(policy_cfg, role)
+    if not advisor or not harness.advisor_flag(harness_spec):
+        return None
+    problem = ("a gate verdict must be an independent judgment" if role in staffing.GATE_ROLES
+               else staffing.advisor_pairing_problem(model, advisor))
+    if problem:
+        print(f"company: dropping advisor {advisor!r} for {role} on {task_id} ({problem})",
+              file=sys.stderr)
+        return None
+    return advisor
 
 
 # A run that stopped for a reason outside the work — the API failed, the login
@@ -1595,7 +1618,7 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
            model_override: str | None = None, effort_override: str | None = None,
            override_reason: str | None = None, skip_permissions: bool = False,
            review_sha: str | None = None, fresh: bool = False,
-           resume: str | None = None) -> dict:
+           resume: str | None = None, advisor_override: str | None = None) -> dict:
     """Run one Tier-2 worker to completion. Returns a result record.
 
     An implementer whose latest run on this task was interrupted (API error,
@@ -1607,6 +1630,9 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
 
     For a gate role, `review_sha` is the branch SHA the packet's diff was
     taken at (cli reads it once, branch_sha); read here if not given.
+
+    `advisor_override` (a model, or "off") replaces staffing.yaml's advisor row
+    for this launch only; a gate never gets one (see resolve_advisor).
 
     model_override/effort_override replace staffing.yaml's tier policy for
     this one launch only — never persisted, never changes the policy for any
@@ -1686,9 +1712,12 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
         if effort_override:
             policy["effort"] = effort_override
 
+        advisor = resolve_advisor(policy_cfg, role, policy.get("model"), harness_spec,
+                                  advisor_override, task["id"])
         event_data = {"role": role, "tier": 2, "branch": branch, "worktree": str(wt),
                       "timeout_s": timeout, "model": policy.get("model"),
                       "effort": policy.get("effort"), "model_reason": model_reason,
+                      "advisor": advisor,
                       "harness": harness_spec["_name"],
                       "guards": harness_spec["_guards"],
                       "provider": harness_spec["_provider"]["_name"],
@@ -1727,7 +1756,8 @@ def launch(repo: Path, company_root: Path, task: dict, packet: str,
         def argv_for(session_id):
             argv = build_command(task, role, model=policy.get("model"), effort=policy.get("effort"),
                                  skip_permissions=skip_permissions, harness_spec=harness_spec,
-                                 sandbox=sandbox, plugin_root=plugin_root, resume=session_id)
+                                 sandbox=sandbox, plugin_root=plugin_root, resume=session_id,
+                                 advisor=advisor)
             return rendered.wrap(argv) if rendered else argv
 
         def run_once(argv, message):
@@ -1923,6 +1953,7 @@ def launch_group(repo: Path, company_root: Path, group_id: str, tasks: list[dict
             data={"role": role, "tier": 2, "gate_group": group_id, "tasks": task_ids,
                   "worktree": str(worktree), "timeout_s": timeout,
                   "model": policy.get("model"), "effort": policy.get("effort"),
+                  "advisor": None,  # a gate is an independent judgment (staffing.GATE_ROLES)
                   "harness": harness_spec["_name"], "guards": harness_spec["_guards"],
                   "provider": harness_spec["_provider"]["_name"],
                   **(rendered.started_data if rendered else {})},
@@ -2167,6 +2198,7 @@ def launch_readonly(repo: Path, company_root: Path, project: str, packet: str,
             event="WORKER_STARTED", actor=actor, project=project,
             data={"role": role, "tier": 1, "readonly": True, "timeout_s": timeout,
                   "model": policy.get("model"), "effort": policy.get("effort"),
+                  "advisor": None,  # a gate is an independent judgment (staffing.GATE_ROLES)
                   "harness": harness_spec["_name"], "guards": harness_spec["_guards"],
                   "provider": harness_spec["_provider"]["_name"],
                   **(rendered.started_data if rendered else {})}))
