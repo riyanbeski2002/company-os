@@ -48,12 +48,13 @@ Job: answer "which doc, is it current". Input: `git ls-files docs`. Check: every
 | `terminal-app/smoke/PHASE-A.md` | Phase A smoke evidence. |
 | `terminal-app/smoke/PHASE-C.md` | Phase C smoke evidence. |
 | `terminal-app/smoke/PHASE-C2.md` | Phase C2 smoke evidence. |
-| `tracker-sources/a-git-todo.md` | Audit scaffolding for the 19 Nov tracker (git and todo sources). |
-| `tracker-sources/b-docs.md` | Audit scaffolding (docs source). |
-| `tracker-sources/c-conversations.md` | Audit scaffolding (conversation source). |
-| `verification/PLAN.md` | 19-20 Nov verification-pass plan. |
-| `verification/OPUS-CRITIQUE.md` | Critique of that plan. |
-| `verification/batch-1.md` | Verification batch 1. |
-| `verification/batch-2.md` | Verification batch 2. |
-| `verification/batch-3.md` | Verification batch 3. |
-| `verification/batch-4.md` | Verification batch 4. |
+| `archive/tracker-sources/a-git-todo.md` | Audit scaffolding for the 19 Nov tracker (git and todo sources). |
+| `archive/tracker-sources/b-docs.md` | Audit scaffolding (docs source). |
+| `archive/tracker-sources/c-conversations.md` | Audit scaffolding (conversation source). |
+| `archive/verification/PLAN.md` | 19-20 Nov verification-pass plan. |
+| `archive/verification/OPUS-CRITIQUE.md` | Critique of that plan. |
+| `archive/verification/batch-1.md` | Verification batch 1. |
+| `archive/verification/batch-2.md` | Verification batch 2. |
+| `archive/verification/batch-3.md` | Verification batch 3. |
+| `archive/verification/batch-4.md` | Verification batch 4. |
+| `archive/CONTEXT.md` | Old path to new path map for the nine docs moved here, with why and what replaced each. |

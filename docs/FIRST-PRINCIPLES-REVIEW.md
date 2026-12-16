@@ -9,7 +9,7 @@
 the review says so. Part 3 is what the lessons and corrections added; it
 changed several of Part 2's verdicts. Part 4 is the redesign.*
 
-*Revised 20 Nov after an independent Opus critique (`verification/OPUS-CRITIQUE.md`). It corrected the November trend (a denominator artifact), the idle-time framing and the redesign's scope. Corrections are marked **[corrected]**.*
+*Revised 20 Nov after an independent Opus critique (`archive/verification/OPUS-CRITIQUE.md`). It corrected the November trend (a denominator artifact), the idle-time framing and the redesign's scope. Corrections are marked **[corrected]**.*
 
 ---
 
