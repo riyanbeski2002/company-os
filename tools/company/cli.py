@@ -1107,6 +1107,8 @@ def cmd_run(args):
             argv += ["--model", args.model]
         if args.effort:
             argv += ["--effort", args.effort]
+        if args.advisor:
+            argv += ["--advisor", args.advisor]
         if args.fresh:
             argv += ["--fresh"]
         if args.resume:
@@ -1138,7 +1140,7 @@ def cmd_run(args):
         result = worker_mod.launch(repo, root, task, body, args.role, actor,
                                    timeout=args.timeout,
                                    model_override=args.model, effort_override=args.effort,
-                                   override_reason=args.why, review_sha=review_sha,
+                                   advisor_override=args.advisor, override_reason=args.why, review_sha=review_sha,
                                    fresh=args.fresh, resume=args.resume)
     except worker_mod.WorkerError as exc:
         slots.release(slot)
@@ -2899,6 +2901,9 @@ def build_parser():
                                      "in WORKER_STARTED as a policy_override, D11")
     rn.add_argument("--effort", help="override staffing.yaml's tier policy effort for this "
                                       "launch only -- requires --why, recorded the same way")
+    rn.add_argument("--advisor", metavar="MODEL|off",
+                    help="override staffing.yaml's advisor for this launch only: a model "
+                         "(e.g. opus) or `off`; never applies to a gate (ESC-039)")
     rn.add_argument("--detach", action="store_true",
                     help="return immediately; the worker survives the calling turn "
                          "(required when launching from a `claude -p` PM)")

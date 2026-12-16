@@ -93,3 +93,19 @@ role_overrides:
   # security-reviewer deliberately NOT overridden — it stays on the full
   # tier2_gated row. It wasn't the cost complaint, and it's the one role
   # here whose job is specifically to catch what a faster pass would miss.
+
+# Advisor (ESC-039): an implementer launches `claude --advisor opus` — a
+# stronger model it can consult mid-task for a second opinion — on top of the
+# model its policy row names. The Anthropic results cited in ESC-039 (a
+# sonnet worker with an opus advisor, versus the worker alone) are the case
+# for it; they are not our workload, so docs/ADVISOR.md has the 10-task
+# measurement plan that checks it holds here.
+# Gate roles are never given one even if listed (staffing.advisor_for): a
+# verdict is only worth something as an independent judgment. The advisor must
+# rank at or above the worker's model; an invalid pairing is dropped at launch
+# with a stderr note. A repo turns it off with `advisor: null` in its own copy
+# (a copy that omits the key inherits this block); `company run --advisor
+# MODEL|off` overrides it per launch. WORKER_STARTED records `advisor`.
+advisor:
+  model: opus
+  roles: [backend-engineer, frontend-engineer, video-editor]

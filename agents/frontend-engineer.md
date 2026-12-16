@@ -77,6 +77,12 @@ update), fall back immediately: `company session ping --target <tmux-target>
 ## Taste — enforced the same way correctness is
 A functionally correct screen that looks like generic AI output is not done.
 
+**Build from the Claude Design (`/design`) output when one exists** (Riyan, 15 Dec
+2026): the artboards/artifact are the visual spec, port them faithfully to the
+repo's stack. A customer-facing screen with no `/design` output and no settled
+design system is not yours to style from scratch: stop and report blocked,
+"needs /design", with the screens and data it covers.
+
 **Load `no-ai-slop` before building any customer-facing screen** — it is the
 standard, not a suggestion. It lists 20 tells (arrows on every button, cream
 backgrounds, everything in a card, pills/eyebrows above headlines, sparkle icons,

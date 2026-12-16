@@ -216,10 +216,21 @@ def resume_flag(spec: dict) -> str | None:
     return "--resume" if spec.get("binary") == "claude" else None
 
 
+def advisor_flag(spec: dict) -> str | None:
+    """The flag that gives a launch an advisor model (`--advisor opus`), or None
+    for a harness without one. Declared per harness as `advisor_flag`; a claude
+    entry written before the field existed gets claude's own, as with
+    resume_flag()."""
+    if spec.get("advisor_flag"):
+        return spec["advisor_flag"]
+    return "--advisor" if spec.get("binary") == "claude" else None
+
+
 def build_command(spec: dict, *, role: str, plugin_root: Path, allowed_tools: str,
                    schema: dict | None = None, model: str | None = None,
                    effort: str | None = None, skip_permissions: bool = False,
-                   settings: dict | None = None, resume: str | None = None) -> list[str]:
+                   settings: dict | None = None, resume: str | None = None,
+                   advisor: str | None = None) -> list[str]:
     """Fill the harness's command template.
 
     A template token that is EXACTLY a `{placeholder}` (nothing else in the
@@ -256,6 +267,9 @@ def build_command(spec: dict, *, role: str, plugin_root: Path, allowed_tools: st
     `resume` (a session id) continues that session through the harness's
     `resume_flag`; a harness without one raises rather than quietly starting a
     fresh conversation the caller believes is a continuation.
+
+    `advisor` (a model name) is passed through the harness's `advisor_flag`, on
+    a resumed launch as on a fresh one; a harness without one ignores it.
     """
     subs = {
         "role": role,
@@ -302,6 +316,8 @@ def build_command(spec: dict, *, role: str, plugin_root: Path, allowed_tools: st
 
     if model and spec.get("model_flag"):
         cmd += [spec["model_flag"], translate_model(spec, model)]
+    if advisor and advisor_flag(spec):
+        cmd += [advisor_flag(spec), translate_model(spec, advisor)]
     if effort and spec.get("effort_flag"):
         cmd += [spec["effort_flag"], translate_effort(spec, effort)]
     if skip_permissions and spec.get("skip_permissions_flag"):
